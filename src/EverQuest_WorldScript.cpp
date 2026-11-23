@@ -69,6 +69,7 @@ public:
         EverQuest->LoadCreatureEmoteData();
         EverQuest->LoadCreatureOnkillReputations();
         EverQuest->LoadItemTemplateData();
+        EverQuest->LoadItemFocusDataFromDB();
         EverQuest->LoadItemWoWToEQSwapData();
         EverQuest->LoadSpellData();
         EverQuest->LoadSpellMovementCastSnareData();
@@ -80,8 +81,13 @@ public:
         EverQuest->LoadQuestReactions();
         EverQuest->LoadQuestFactionRequirements();
         EverQuest->LoadGossipReactions();
+        EverQuest->LoadTimedPortData();
         EverQuest->LoadPetData();
         EverQuest->LoadPetSilentDisplayData();
+        EverQuest->LoadWarderLookData();
+        EverQuest->LoadEQRaceStartData();
+        EverQuest->LoadDisciplineData();
+        EverQuest->LoadTrapData();
         EverQuest->LoadDruidFormDisplayData();
         EverQuest->LoadCreatePlayerData();
         EverQuest->LoadCreatureLootData();
@@ -108,6 +114,7 @@ public:
             return;
 
         EverQuest->UpdateRestrictedMapPlayerCheck(diff);
+        EverQuest->UpdateTimedPorts(diff);
         EverQuest->ProcessPendingEquipmentStorageTransactions();
         EverQuest->ProcessPendingGateReturns();
         EverQuest->ProcessPendingReactionSpawnCreations();

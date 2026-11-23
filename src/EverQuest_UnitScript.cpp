@@ -30,6 +30,15 @@
 
 using namespace std;
 
+// A heal over time can never take a worn heal focus, as TAKP never focuses a heal over time tick.  The core ticks both of these auras through
+// ModifyHealReceived, so a spell with either is never focused, its direct part included (a worn heal focus only covers instant spells in any case)
+static bool CanHealSpellTakeItemFocus(SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return false;
+    return spellInfo->HasAura(SPELL_AURA_PERIODIC_HEAL) == false && spellInfo->HasAura(SPELL_AURA_OBS_MOD_HEALTH) == false;
+}
+
 class EverQuest_UnitScript : public UnitScript
 {
 public:
@@ -95,6 +104,9 @@ public:
 
         // Class auras: a shadow knight stores a share of the damage they take for Blood Debt
         EverQuest->HandleClassAuraShadowKnightBloodDebtOnDamage(attacker, victim, damage);
+
+        // Divine Intervention and Death Pact
+        EverQuest->HandleDeathSaveOnDamage(attacker, victim, damage);
     }
 
     void OnUnitUpdate(Unit* unit, uint32 /*diff*/) override
@@ -400,6 +412,9 @@ public:
 
             EverQuest->HandleIllusionFormAuraRemove(unit->ToPlayer(), aurApp->GetBase()->GetId());
 
+            // A parry discipline's stand-in dodge goes with it
+            EverQuest->RemoveDisciplineStandInsOnAuraRemove(unit->ToPlayer(), aurApp->GetBase());
+
             // Tell the player which spell a dispel just took off of them, if they asked to be told
             if (mode == AURA_REMOVE_BY_ENEMY_SPELL)
                 EverQuest->NotifyPlayerOfDispelledAura(unit->ToPlayer(), aurApp);
@@ -425,6 +440,13 @@ public:
                 return;
             if (aurApp->GetBase()->GetEffect(0)->GetAuraType() != SPELL_AURA_DUMMY && aurApp->GetBase()->GetEffect(0)->GetAuraType() != SPELL_AURA_PERIODIC_DUMMY)
                 return;
+
+            // A translocate waits for its aura to run out, then goes where a gate does (and fails as a gate does with no bind in Norrath)
+            if (mode == AURA_REMOVE_BY_EXPIRE && aurApp->GetBase()->GetEffect(0)->GetMiscValue() == EQ_SPELLDUMMYTYPE_TRANSLOCATETOBIND)
+            {
+                EverQuest->SendPlayerToEQBindHome(unit->ToPlayer());
+                return;
+            }
 
             // Handle gate and hearthstone recall
             if (mode == AURA_REMOVE_BY_CANCEL && aurApp->GetBase()->GetEffect(0)->GetMiscValue() == EQ_SPELLDUMMYTYPE_GATE)
@@ -475,6 +497,16 @@ public:
             return;
 
         uint32 spellID = spellInfo->Id;
+
+        // A worn focus adds to the caster's periodic damage.  The same hook carries periodic heals, so a spell that does both only counts as damage on a non-friendly target,
+        // as with the creature multiplier below
+        if (target != nullptr && EverQuestSpellTalentAlignment::DoesSpellInfoDealPeriodicDamage(spellInfo) == true && attacker->IsFriendlyTo(target) == false
+            && EverQuest->IsSpellDamageFixed(spellID) == false)
+        {
+            int32 focusedDamage = int32(damage);
+            EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, focusedDamage);
+            damage = uint32(focusedDamage);
+        }
 
         // Per creature hand tuned spell damage (bosses mostly).  This hook also carries periodic heal ticks, which must not scale, so the spell has to be a periodic damage one landing on a non-friendly target
         if (target != nullptr && EverQuestSpellTalentAlignment::DoesSpellInfoDealPeriodicDamage(spellInfo) == true && attacker->IsFriendlyTo(target) == false)
@@ -561,6 +593,14 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         ApplyTalentHealingMods(target, healer, heal, spellInfo);
+
+        // A worn focus adds to the healer's own direct heals.  The core passes the caster as 'target' on a direct heal (Unit::HealBySpell)
+        if (CanHealSpellTakeItemFocus(spellInfo) == true)
+        {
+            int32 focusedHeal = int32(heal);
+            EverQuest->ApplyItemFocusToSpellAmount(target, EQ_ITEM_FOCUS_TYPE_HEALING, spellInfo, focusedHeal);
+            heal = uint32(focusedHeal);
+        }
 
         // A buff that raises maximum health never heals for more than it raised it, so this comes after everything that grows the heal.  The core hands over the
         // unit doing the healing as 'target'
@@ -700,6 +740,9 @@ public:
         if (EverQuest->IsSpellDamageFixed(spellInfo->Id) == true)
             return;
 
+        // A worn focus adds to the caster's own spells
+        EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, damage);
+
         // Class auras: the Ranger's Compound Injury mark, the Paladin's double damage against undead and demons, the Necromancer's marks and the Druid's impaired target bonus (any spell, EQ or WoW)
         EverQuest->ApplyClassAuraDirectSpellDamageMods(target, attacker, damage, spellInfo);
 
@@ -809,6 +852,9 @@ public:
             parry_chance = 30000; // This makes parry always win the roll
             return;
         }
+
+        // A discipline's crit chance against this kind of victim
+        crit_chance += EverQuest->GetDisciplineMeleeCritChanceBonus(attacker, victim);
 
         if (victim->IsPlayer() == false)
             return;

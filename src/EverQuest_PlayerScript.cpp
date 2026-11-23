@@ -472,6 +472,14 @@ public:
         EverQuest->HandleLevelCapOnBeforeExperienceGain(player, level);
     }
 
+    void OnPlayerBeforeGetContentLevelsForXPGain(Unit const* victim, uint8& contentLevels) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        contentLevels = EverQuest->GetContentLevelsForEQCreatureKill(victim, contentLevels);
+    }
+
     bool OnPlayerCanGiveLevel(Player* player, uint8 newLevel) override
     {
         if (EverQuest->IsEnabled == false)
@@ -512,6 +520,7 @@ public:
 
         // Armor type, shield and held instruments drive the Monk and Bard class auras
         EverQuest->RefreshClassAuraGearAurasForPlayer(player);
+        EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
 
         // Prevent any left over buffs from other gear
         EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
@@ -530,6 +539,7 @@ public:
 
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
         EverQuest->RefreshClassAuraGearAurasForPlayer(player);
+        EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
         EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
     }
@@ -577,6 +587,8 @@ public:
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
         EverQuest->UpdateClassAurasForPlayer(player, p_time);
+        EverQuest->UpdateTrapsForPlayer(player, p_time);
+        EverQuest->UpdateEQMountRulesForPlayer(player);
         EverQuest->CancelMovementCastForMovingPlayer(player, player->isMoving());
         EverQuest->UpdateMovementCastSnareForPlayer(player);
         EverQuest->TeachPetOverflowTemplateSpells(player);
@@ -793,6 +805,9 @@ public:
         for (uint8 effectIndex = EFFECT_0; effectIndex < MAX_SPELL_EFFECTS; effectIndex++)
         {
             auto const& succorEffect = spell->m_spellInfo->Effects[effectIndex];
+            // Shadow Step moves the caster once the cast has passed its last checks and paid its cost, in the spell script's OnSpellCast.  This hook runs before those
+            if (succorEffect.Effect == SPELL_EFFECT_DUMMY && succorEffect.MiscValue == EQ_SPELLDUMMYTYPE_SHADOWSTEP)
+                return;
             if ((succorEffect.Effect == SPELL_EFFECT_DUMMY ||
                 (succorEffect.Effect == SPELL_EFFECT_APPLY_AURA && succorEffect.ApplyAuraName == SPELL_AURA_DUMMY)) &&
                 succorEffect.MiscValue == EQ_SPELLDUMMYTYPE_SUCCOR)
@@ -893,6 +908,7 @@ public:
             {
                 EverQuest->TurnPlayerToFaceNorth(player);
             }
+            // Reclaim Energy is in the spell script's OnSpellCast, as it must wait for the cast's last checks and its cost
         }
     }
 
@@ -911,6 +927,30 @@ public:
             return;
 
         EverQuest->SetInitialCreatePositionForPlayer(player);
+    }
+
+    void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->HandleCharacterFactionOrRaceChange(guid, factionChange, modData);
+    }
+
+    void OnPlayerCharCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->HandleCharacterCustomize(guid, oldGender, newGender);
+    }
+
+    void OnPlayerCharEnum(std::vector<ObjectGuid> const& guids, WorldPacket& data) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AddCharacterOriginsToEnumPacket(guids, data);
     }
 
     bool OnPlayerCheckItemInSlotAtLoadInventory(Player* player, Item* item, uint8 slot, uint8& err, uint16& dest) override
@@ -937,13 +977,27 @@ public:
         return true;
     }
 
+    // A quest combiner with more than one combine makes the one the player has the components for
+    bool OnPlayerCanCastItemUseSpell(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+        return EverQuest->HandleCombinerItemUse(player, item, targets, castCount, glyphIndex) == false;
+    }
+
     void OnPlayerLogin(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
+        // Faction.dbc starts a character by its WoW race, so an EQ race's alignment goes on now, and again after a race or faction change
+        EverQuest->ApplyEQOriginFactionStandingForPlayer(player);
+
         // Characters always log in standing
         EverQuest->RemoveCrouchAtLogin(player);
+        EverQuest->RemoveEQMountAtLogin(player);
+        EverQuest->RemoveActiveDisciplines(player);
+        EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
 
         // Handle odd edge cases where a player logs in but the server doesn't know where to put them
         EverQuest->EnforceWorldDomainAtLogin(player);
@@ -1000,9 +1054,11 @@ public:
 
             if (EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
             {
-                EverQuestPlayerCreateInfo createInfo = EverQuest->GetPlayerCreateInfo(player->getRace(), player->getClass());
+                EverQuestPlayerCreateInfo createInfo = EverQuest->GetPlayerCreateInfoForPlayer(player);
                 EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
                     createInfo.PositionY, createInfo.PositionZ);
+                if (createInfo.ExtraStartItemID != 0)
+                    player->AddItem(createInfo.ExtraStartItemID, 1);
                 if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && player->getClass() == CLASS_DEATH_KNIGHT)
                 {
                     player->RemoveAura(48266); // Take off Blood Presence
@@ -1020,9 +1076,22 @@ public:
             EverQuest->GrantClassStartItemsForPlayer(player, EverQuest->GetCurrentSecondEQClassForPlayer(player));
         }
 
+        // Vah Shir Instincts go with the people, which a race change can move a character into or out of
+        uint32 vahShirInstinctsSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS);
+        if (vahShirInstinctsSpellID != 0 && EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+        {
+            bool isVahShir = EverQuest->GetPlayerCreateInfoForPlayer(player).StartOption == EQ_START_OPTION_SHAR_VAHL;
+            if (isVahShir == true && player->HasSpell(vahShirInstinctsSpellID) == false)
+                player->learnSpell(vahShirInstinctsSpellID);
+            else if (isVahShir == false && player->HasSpell(vahShirInstinctsSpellID) == true)
+                player->removeSpell(vahShirInstinctsSpellID, SPEC_MASK_ALL, false);
+        }
+
         // Give players the ability to see invis vs undead
         if (EverQuest->ConfigSystemInvisVsUndeadDetectSpellID != 0 && player->HasAura(EverQuest->ConfigSystemInvisVsUndeadDetectSpellID) == false)
             player->CastSpell(player, EverQuest->ConfigSystemInvisVsUndeadDetectSpellID, true);
+        if (EverQuest->ConfigSystemInvisVsAnimalsDetectSpellID != 0 && player->HasAura(EverQuest->ConfigSystemInvisVsAnimalsDetectSpellID) == false)
+            player->CastSpell(player, EverQuest->ConfigSystemInvisVsAnimalsDetectSpellID, true);
 
         // Catch any level that was reached without Player::GiveLevel, which is the only thing that updates the criteria behind the "Level 10" through "Level 60" achievements
         player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_REACH_LEVEL);
@@ -1109,6 +1178,14 @@ public:
         EverQuest->ReapplyClassAurasForPlayer(player);
     }
 
+    void OnPlayerLearnSpell(Player* player, uint32 spellID) override
+    {
+        if (EverQuest->IsEnabled == false || EverQuest->IsDisciplineSpell(spellID) == false)
+            return;
+        // A discipline learned in the world joins the tooltips' reuse list
+        EverQuest->SendDisciplineReusesToPlayer(player);
+    }
+
     void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
     {
         if (EverQuest->IsEnabled == false)
@@ -1122,6 +1199,9 @@ public:
 
         // Track range scales with level, so push the new range to any active tracking and the client addon
         EverQuest->HandleTrackingRangeChangeForPlayer(player);
+
+        // Discipline reuse shortens with level, and the spell tooltips show it
+        EverQuest->SendDisciplineReusesToPlayer(player);
 
         // Autolearn may have just granted a class aura passive
         EverQuest->RefreshClassAurasForPlayer(player);
@@ -1253,6 +1333,21 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return;
+
+        // A horse can't follow into an indoor zone, and fades on a map that doesn't take one
+        EverQuest->RemoveEQMountWhereNotAllowed(player);
+
+        // Some zones hold everyone to the ground.  This is also the login into one, since logging in adds the player to the map
+        EverQuest->RemoveEQLevitationWhereNotAllowed(player);
+
+        // Some zones have no air, so the breath bar runs everywhere in them
+        EverQuest->UpdateAirlessZoneForPlayer(player);
+
+        // A discipline ends at a zone line, as a camp does
+        EverQuest->RemoveActiveDisciplines(player);
+
+        // A timed port's token, taken as the player left, comes back if the port didn't land where it was going
+        EverQuest->SettleTimedPortTokenOnMapChange(player);
 
         // Catch map switches that bypass TeleportTo
         EverQuest->ClearTempFactionBonusForPlayer(player);

@@ -106,6 +106,88 @@ class EverQuest_ClassAuraRogueAuraScript : public AuraScript
 static const uint32 EQ_CLASSAURA_PALADIN_TAKEN_ATTACK_PROC_MASK = PROC_FLAG_TAKEN_MELEE_AUTO_ATTACK | PROC_FLAG_TAKEN_SPELL_MELEE_DMG_CLASS
     | PROC_FLAG_TAKEN_RANGED_AUTO_ATTACK | PROC_FLAG_TAKEN_SPELL_RANGED_DMG_CLASS;
 
+// A discipline waiting on the next melee strike: the strike has its bonus by the time this fires, so it can go
+class EverQuest_DisciplineNextStrikeAuraScript : public AuraScript
+{
+    PrepareAuraScript(EverQuest_DisciplineNextStrikeAuraScript);
+
+    void HandleProc(ProcEventInfo& /*eventInfo*/)
+    {
+        PreventDefaultAction();
+        Remove();
+    }
+
+    void Register() override
+    {
+        OnProc += AuraProcFn(EverQuest_DisciplineNextStrikeAuraScript::HandleProc);
+    }
+};
+
+// Leechcurse heals for all the melee damage its holder deals
+class EverQuest_DisciplineLeechAuraScript : public AuraScript
+{
+    PrepareAuraScript(EverQuest_DisciplineLeechAuraScript);
+
+    void HandleProc(ProcEventInfo& eventInfo)
+    {
+        PreventDefaultAction();
+        DamageInfo* damageInfo = eventInfo.GetDamageInfo();
+        if (damageInfo == nullptr || damageInfo->GetDamage() == 0)
+            return;
+        HealInfo healInfo(GetTarget(), GetTarget(), damageInfo->GetDamage(), GetSpellInfo(), GetSpellInfo()->GetSchoolMask());
+        GetTarget()->HealBySpell(healInfo);
+    }
+
+    void Register() override
+    {
+        OnProc += AuraProcFn(EverQuest_DisciplineLeechAuraScript::HandleProc);
+    }
+};
+
+// Holyforge: a share of melee crits are crippling blows, which hit harder and stagger the target out of its cast (TAKP attack.cpp, CrippBlowChance).  The
+// crit has already landed when this fires, so the rest of the blow's damage follows it under the discipline's name
+class EverQuest_DisciplineCripplingBlowAuraScript : public AuraScript
+{
+    PrepareAuraScript(EverQuest_DisciplineCripplingBlowAuraScript);
+
+    void HandleProc(ProcEventInfo& eventInfo)
+    {
+        PreventDefaultAction();
+        DamageInfo* damageInfo = eventInfo.GetDamageInfo();
+        Unit* attacker = GetTarget();
+        Unit* victim = eventInfo.GetActionTarget();
+        if (damageInfo == nullptr || damageInfo->GetDamage() == 0 || attacker == nullptr || victim == nullptr || victim->IsAlive() == false)
+            return;
+        int32 chancePercent = 0;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        {
+            if (GetSpellInfo()->Effects[i].ApplyAuraName == SPELL_AURA_DUMMY && GetEffect(i) != nullptr)
+                chancePercent = GetEffect(i)->GetAmount();
+        }
+        if (chancePercent <= 0 || roll_chance_i(chancePercent) == false)
+            return;
+
+        // The stagger first, as the damage can kill
+        if (victim->IsCreature() == true && victim->GetLevel() <= EQ_DISCIPLINE_CRIPPLING_BLOW_STAGGER_MAX_LEVEL
+            && victim->ToCreature()->HasMechanicTemplateImmunity(1ULL << MECHANIC_STUN) == false && roll_chance_i(EQ_DISCIPLINE_CRIPPLING_BLOW_STAGGER_PERCENT) == true)
+        {
+            victim->InterruptNonMeleeSpells(false);
+            victim->TextEmote(victim->GetName() + " staggers.", nullptr);
+        }
+
+        uint32 extraDamage = damageInfo->GetDamage() * EQ_DISCIPLINE_CRIPPLING_BLOW_EXTRA_NUMERATOR / EQ_DISCIPLINE_CRIPPLING_BLOW_EXTRA_DENOMINATOR;
+        if (extraDamage == 0)
+            return;
+        attacker->SendSpellNonMeleeDamageLog(victim, GetSpellInfo(), extraDamage, SPELL_SCHOOL_MASK_NORMAL, 0, 0, true, 0, true);
+        Unit::DealDamage(attacker, victim, extraDamage, nullptr, SPELL_DIRECT_DAMAGE, SPELL_SCHOOL_MASK_NORMAL, GetSpellInfo(), false);
+    }
+
+    void Register() override
+    {
+        OnProc += AuraProcFn(EverQuest_DisciplineCripplingBlowAuraScript::HandleProc);
+    }
+};
+
 class EverQuest_ClassAuraPaladinAuraScript : public AuraScript
 {
     PrepareAuraScript(EverQuest_ClassAuraPaladinAuraScript);
@@ -725,6 +807,9 @@ void AddEverQuestClassAuraScripts()
     RegisterSpellScript(EverQuest_ClassAuraRogueAuraScript);
     RegisterSpellScript(EverQuest_ClassAuraRangerCompoundInjuryMovingAuraScript);
     RegisterSpellScript(EverQuest_ClassAuraPaladinAuraScript);
+    RegisterSpellScript(EverQuest_DisciplineNextStrikeAuraScript);
+    RegisterSpellScript(EverQuest_DisciplineLeechAuraScript);
+    RegisterSpellScript(EverQuest_DisciplineCripplingBlowAuraScript);
     RegisterSpellScript(EverQuest_ClassAuraWarriorAuraScript);
     RegisterSpellScript(EverQuest_ClassAuraShadowKnightAuraScript);
     RegisterSpellScript(EverQuest_ClassAuraShadowKnightFocusAuraScript);

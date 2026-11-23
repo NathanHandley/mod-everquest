@@ -87,6 +87,10 @@ public:
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleBardSongRangedSlotInstrumentOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
+        // EQ horses keep to outdoor EQ zones
+        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleEQMountOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
         // Crouch is a toggle, and nothing else can be cast while crouched
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCrouchOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
@@ -132,8 +136,28 @@ public:
             return;
         }
 
-        // Levitation on top of an object illusion form crashes the client, so it is refused while the form is up
+        // Disciplines have their own rules for when they can start
+        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleDisciplineOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
+        // EQ's destroy spells only work on creatures.  The level limit is applied as the spell hits, as TAKP's is
+        if (EverQuest->IsDestroySpellBlockedByTarget(spell->GetSpellInfo(), target) == true)
+        {
+            res = SPELL_FAILED_BAD_TARGETS;
+            return;
+        }
+
+        // Some zones hold everyone to the ground
         Unit* levitationTarget = (target != nullptr) ? target : casterUnit;
+        if (EverQuest->IsLevitationBlockedByZone(spell->GetSpellInfo(), levitationTarget) == true)
+        {
+            if (spell->GetCaster()->IsPlayer() == true)
+                ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
+            res = SPELL_FAILED_DONT_REPORT;
+            return;
+        }
+
+        // Levitation on top of an object illusion form crashes the client, so it is refused while the form is up
         if (EverQuest->IsLevitationBlockedByIllusionObjectForm(spell->GetSpellInfo(), levitationTarget) == true)
         {
             if (spell->GetCaster()->IsPlayer() == true)
@@ -362,8 +386,28 @@ public:
 
         CalculateEQSpellMaxDuration(aura, maxDuration);
 
+        // A worn focus lengthens the caster's spells, except an intensifying ("Splurt") one, as TAKP's ApplyDurationFocus skips those: their ramp is worked out over
+        // the EQ duration
+        if (maxDuration > 0 && aura->GetCaster() != nullptr && aura->GetCaster()->IsPlayer() == true && IsIntensifyingSpell(aura->GetId()) == false)
+        {
+            uint32 focusPercent = EverQuest->GetItemFocusPercentForPlayer(aura->GetCaster()->ToPlayer(), EQ_ITEM_FOCUS_TYPE_DURATION, aura->GetSpellInfo());
+            if (focusPercent != 0)
+                maxDuration += int32(float(maxDuration) * float(focusPercent) / 100.0f);
+        }
+
         // Crowd control between players is capped
         EverQuest->ApplyPvPCrowdControlRulesToAuraMaxDuration(aura, maxDuration);
+    }
+
+    // The converter marks an EQ intensifying formula effect with the ramp it starts at
+    static bool IsIntensifyingSpell(uint32 spellID)
+    {
+        for (uint8 effectIndex = EFFECT_0; effectIndex < MAX_SPELL_EFFECTS; effectIndex++)
+        {
+            if (EverQuest->GetSpellIntensifyingRampStartMultiplier(spellID, effectIndex) != 0.0f)
+                return true;
+        }
+        return false;
     }
 
     void CalculateEQSpellMaxDuration(Aura const* aura, int32& maxDuration)
@@ -391,7 +435,7 @@ public:
             maxDuration = curSpell.AuraDurationMaxInMS;
             return;
         }
-        uint8 casterLevel = caster->GetLevel();
+        uint8 casterLevel = EverQuest->GetLevelForEQRules(caster);
         if (casterLevel < curSpell.AuraDurationCalcMinLevel)
         {
             maxDuration = curSpell.AuraDurationBaseInMS;
@@ -468,6 +512,10 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // A discipline sets its own reuse by level
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuest->HandleDisciplineCast(caster->ToPlayer(), spellInfo);
+
         // The secondary class change cast ran its full time (this is only reached by a cast that went through)
         if (spellInfo != nullptr && EverQuest->ConfigSystemClassChangeSpellID != 0 && spellInfo->Id == EverQuest->ConfigSystemClassChangeSpellID
             && caster != nullptr && caster->IsPlayer() == true && spell->IsTriggered() == false)
@@ -496,6 +544,25 @@ public:
             return;
         if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
             return;
+
+        // Shadow Step and Reclaim Energy act here rather than in OnPlayerSpellCast, which the core calls before the cast's last check and before it takes the
+        // mana and reagents, so a cast that fails there would still have moved the caster or taken the pet
+        if (caster != nullptr && caster->IsPlayer() == true)
+        {
+            Player* player = caster->ToPlayer();
+            for (uint8 effectIndex = EFFECT_0; effectIndex < MAX_SPELL_EFFECTS; effectIndex++)
+            {
+                if (spellInfo->Effects[effectIndex].Effect == SPELL_EFFECT_DUMMY && spellInfo->Effects[effectIndex].MiscValue == EQ_SPELLDUMMYTYPE_SHADOWSTEP)
+                {
+                    EverQuest->ShadowStepPlayer(player);
+                    break;
+                }
+            }
+            if ((spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY || (spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_APPLY_AURA && spellInfo->Effects[EFFECT_0].ApplyAuraName == SPELL_AURA_DUMMY))
+                && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_RECLAIMPET)
+                EverQuest->ReclaimPetForPlayer(player);
+        }
+
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)
             return;
         EverQuestSpell curSpell = EverQuest->GetSpellDataForSpellID(spellInfo->Id);

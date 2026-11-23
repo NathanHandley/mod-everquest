@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              140
+#define EQ_MOD_VERSION                              146
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -63,6 +63,50 @@ struct BuildValuesCachePosPointers;
 #define EQ_CLIENT_DATA_VERSION_MASK                 0x00FFFFFF // The client data version CMSG_AUTH_SESSION carries; its high byte is the client's optional content (mod-rowow)
 
 #define EQ_VENDOR_PRICE_MOD_SCALE                   10000 // A greedy vendor's price changes are in ten-thousandths (converter EQMerchantPricing)
+
+// Worn item focus types.  Values must match ItemFocusEffect.cs in the converter
+#define EQ_ITEM_FOCUS_TYPE_DAMAGE                   1
+#define EQ_ITEM_FOCUS_TYPE_HEALING                  2
+#define EQ_ITEM_FOCUS_TYPE_CAST_TIME                3
+#define EQ_ITEM_FOCUS_TYPE_DURATION                 4
+#define EQ_ITEM_FOCUS_TYPE_MANA_COST                5
+#define EQ_ITEM_FOCUS_TYPE_RANGE                    6
+#define EQ_ITEM_FOCUS_TYPE_REAGENT                  7
+#define EQ_ITEM_FOCUS_TYPE_HATE_INCREASE            8
+#define EQ_ITEM_FOCUS_TYPE_HATE_DECREASE            9
+#define EQ_ITEM_FOCUS_RANGE_SPELL_ID_SHORT          97693   // A worn range focus keeps one of these on the wearer: the client only reads range from a spell mod
+#define EQ_ITEM_FOCUS_RANGE_SPELL_ID_LONG           97694
+#define EQ_ITEM_FOCUS_RANGE_PERCENT_SHORT           8
+#define EQ_ITEM_FOCUS_RANGE_PERCENT_LONG            10
+#define EQ_SPELL_FOCUS_TRAIT_SELF_TARGET            2       // EverQuestSpell::FocusTraits: an EQ self only spell.  Must match SpellFocusTraits.SelfTarget in the converter's ItemFocusEffect.cs
+
+// The reagents a reagent focus never keeps (TAKP's Mob::HasSpellReagent, from EQ's client).  These are the WoW item IDs the converter's WorldData
+// ItemTemplates.csv gives EQ items 9963 (Essence Emerald), 10092 (Fuligan Soulstone of Innoruuk) and 10094 (Cloudy Stone of Veeshan).  The mod's item
+// table holds no EQ item ID to find them by, so a change to their wowid there must be made here too
+#define EQ_REAGENT_CONSERVATION_EXEMPT_ITEM_ID_ESSENCE_EMERALD      92435
+#define EQ_REAGENT_CONSERVATION_EXEMPT_ITEM_ID_FULIGAN_SOULSTONE    92537
+#define EQ_REAGENT_CONSERVATION_EXEMPT_ITEM_ID_CLOUDY_STONE         92538
+
+#define EQ_DISCIPLINE_REUSE_SECONDS_PER_LEVEL       54
+#define EQ_DISCIPLINE_UNHOLY_AURA_SPELL_ID          97687
+#define EQ_DISCIPLINE_UNHOLY_AURA_DAMAGE_PERCENT    150
+#define EQ_DISCIPLINE_NIMBLE_SPELL_ID               97680
+#define EQ_DISCIPLINE_PURETONE_SPELL_ID             97690
+#define EQ_DISCIPLINE_PURETONE_BOOST_PERCENT        180
+#define EQ_DISCIPLINE_HOLYFORGE_SPELL_ID            97683
+#define EQ_DISCIPLINE_HOLYFORGE_UNDEAD_CRIT_PERCENT 2       // Melee crit chance against undead
+#define EQ_DISCIPLINE_CRIPPLING_BLOW_EXTRA_NUMERATOR   12   // TAKP: a crippling blow is 2.9 times damage where a crit is 1.7, so 12/17 more than the crit
+#define EQ_DISCIPLINE_CRIPPLING_BLOW_EXTRA_DENOMINATOR 17
+#define EQ_DISCIPLINE_CRIPPLING_BLOW_STAGGER_MAX_LEVEL 55   // TAKP staggers nothing past this level
+#define EQ_DISCIPLINE_CRIPPLING_BLOW_STAGGER_PERCENT   85
+#define EQ_INSTRUMENT_MAX_BOOST_PERCENT             260     // EQ stops instrument mods at 3.6 times
+#define EQ_DISCIPLINE_MIN_REUSE_SECONDS             234
+#define EQ_DISCIPLINE_MAX_REUSE_SECONDS             4320    // TAKP's 72:00 most
+#define EQ_DISCIPLINE_REUSE_LEVEL_CAP               60      // Short reuses stop shortening at this level, and on a Luclin server (EQ's level cap then) every reuse does
+#define EQ_DISCIPLINE_REUSE_LEVEL_CAP_BELOW_SECONDS 1620
+
+// The converter writes no expansion setting, so a Shadows of Luclin server is told apart by its zones: the converter leaves out every zone past its expansion
+#define EQ_EXPANSION_ID_SHADOWS_OF_LUCLIN           3
 
 #define EQ_MOVEMENT_CAST_SNARE_DURATION_BUFFER_IN_MS 2000 // How much longer than the remaining cast time the casting slow is given, so a pushed-back cast keeps it
 
@@ -240,6 +284,16 @@ struct BuildValuesCachePosPointers;
 #define EQ_SPELLDUMMYTYPE_TELESCOPE                 28  // The channeled caster aura that carries a telescope far sight
 #define EQ_SPELLDUMMYTYPE_CLASSCHANGE               29  // The cast a secondary class change waits out
 #define EQ_SPELLDUMMYTYPE_RANGERFOCUS               30  // Ranger's Focus is up: the client (EQRangerFocus.h) drops ranged attacks' minimum range
+#define EQ_SPELLDUMMYTYPE_TRANSLOCATETOBIND         31  // 31 to 34 only exist from Luclin on: the converter leaves these EQ effects out before it
+#define EQ_SPELLDUMMYTYPE_DEATHSAVE                 32      // MiscValueB 1 is a partial heal, 2 a full one
+#define EQ_SPELLDUMMYTYPE_SHADOWSTEP                33
+#define EQ_SPELLDUMMYTYPE_RECLAIMPET                34
+#define EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT      75
+#define EQ_SHADOW_STEP_DISTANCE_IN_YARDS            10.0f
+#define EQ_DEATH_SAVE_CHANCE_PERCENT                48      // TAKP's formula at 150 Charisma, which WoW has no stat for
+#define EQ_DEATH_SAVE_PARTIAL_HEAL_PERCENT          15      // Death Pact's 300 of a level 60's health in EQ.  Divine Intervention's 8000 is more than any player has, so it fills
+#define EQ_DEATH_SAVE_TRIGGER_HEALTH_PERCENT        16      // TAKP rolls on a hit that leaves its target alive below 16% health, never on the killing blow
+#define EQ_DESTROY_MAX_TARGET_LEVEL                 52
 #define EQ_EYE_OF_ZOMM_LIFETIME_SLACK_IN_MS         2000
 #define EQ_LULL_CORE_AGGRO_LEVEL_TERM_MAX_IN_YARDS   25.0f   // How far Creature::GetAggroRange can widen a radius for a lower level target
 
@@ -256,6 +310,20 @@ struct BuildValuesCachePosPointers;
 #define EQ_FACTION_ALIGNMENT_NEUTRAL                1
 #define EQ_FACTION_ALIGNMENT_GOOD                   2
 #define EQ_FACTION_ALIGNMENT_EVIL                   3
+#define EQ_PLAYER_CREATE_DATA_VERSION               2
+#define EQ_PLAYER_CREATE_DATA_SIZE                  9
+#define EQ_CHARACTER_ORIGIN_SIZE                    8 // Per character in the character list's block
+#define EQ_PLAYABLE_RACE_MASK                       1791 // Every WoW race a player can be
+#define EQ_RACE_VAH_SHIR                            130
+#define EQ_RACE_TROLL                               9
+#define EQ_RACE_OGRE                                10
+#define EQ_ILLUSION_HAIR_STYLE_LUCLIN_FIRST         4 // Mirror data hair style: 0 is the bare head, 1-3 the helmed heads, these are a Luclin model's hair
+#define EQ_ILLUSION_HAIR_STYLE_LUCLIN_LAST          7
+#define EQ_ILLUSION_HAIR_COLOR_LAST                 24 // 0 is the default, then 1 + EQ hair color
+#define EQ_ILLUSION_FACIAL_HAIR_LUCLIN_FIRST        2 // Below this is no beard.  2 + beard (0-4) + 5 * the beard's color (0 the default, 1 + EQ hair color)
+#define EQ_ILLUSION_FACIAL_HAIR_LUCLIN_LAST         126
+#define EQ_ILLUSION_FACE_HEAD_VARIANT_STEP          10 // Face is head variant * 10 + face, as EQ keeps it (the Barbarian wode, the Erudite heads)
+#define EQ_ILLUSION_EYE_COLOR_LAST                  9 // Eye color rides the skin byte: EQ's eye color 1-10
 
 #define EQ_BARDSONGAURATARGET_ENEMYAREA             1
 #define EQ_BARDSONGAURATARGET_FRIENDLYPARTY         2
@@ -283,10 +351,12 @@ struct BuildValuesCachePosPointers;
 #define EQ_HASTE_TYPE_WORNITEM                      1
 #define EQ_HASTE_TYPE_SPELL_V1                      2
 #define EQ_HASTE_TYPE_SPELL_V2                      3
+#define EQ_HASTE_TYPE_SPELL_V3                      4
 
 #define EQ_WOW_FLAT_ATTACK_POWER_BUFF_SPELL_GROUP_ID    1004 // WOW's stock "Flat AP Buffs" group (Battle Shout, Blessing of Might)
 #define EQ_WOW_FLAT_ATTACK_POWER_DEBUFF_SPELL_GROUP_ID  1062 // WOW's stock "AP Debuffs" group (Demoralizing Shout/Roar, Vindication, Curse of Weakness)
 
+#define EQ_START_OPTION_SHAR_VAHL                   1
 #define EQ_PET_NAMING_TYPE_PET                      0
 #define EQ_PET_NAMING_TYPE_FAMILIAR                 1
 #define EQ_PET_NAMING_TYPE_WARDER                   2
@@ -312,6 +382,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_QUEST_REACTION_SPAWNOBJECT               12
 #define EQ_QUEST_REACTION_ATTACKNPC                 13
 #define EQ_QUEST_REACTION_NPCSAY                    14  // Another creature (by template) says the line instead of the one being talked to
+#define EQ_QUEST_REACTION_GIVEITEM                  15  // Gossip only, the player is handed an item
 
 #define EQ_GOSSIP_SENDER_VENDOR                     1001 // Marks the 'browse goods' line on a reaction menu, which shares its action numbers with the option IDs
 
@@ -496,10 +567,14 @@ enum EverQuestLossOfControlCategory
 #define EQ_TRACKING_SCAN_MIN_INTERVAL_MS            2000    // Minimum time between track scans for one player (guards against command spam)
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
+#define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
 #define EQ_PLAYER_CUSTOMDATA_ITEMENCHANTMEMORY      "EQItemEnchantMemory"
 #define EQ_PLAYER_CUSTOMDATA_CLIENTMOVESTATE        "EQClientMoveState"
+#define EQ_PLAYER_CUSTOMDATA_TRAP                   "EQTrap"
+#define EQ_PLAYER_CUSTOMDATA_TIMEDPORTTOKEN         "EQTimedPortToken"
+#define EQ_TIMED_PORT_ARRIVAL_TOLERANCE_IN_YARDS    10.0f   // How far from a timed port's destination an arrival still counts as the port landing
 #define EQ_ITEM_ENCHANT_MEMORY_MAX_PER_CHARACTER    100     // Ceiling on enchantments one character can have owed back to them
 #define EQ_SLOTSHIFT_MAX_RING_SIZE                  16      // More versions than any slotshift ring has, so a bad ring in the data can't loop forever
 #define EQ_QUEST_FACTION_RECHECK_INTERVAL_IN_MS     1000
@@ -559,6 +634,9 @@ public:
     uint32 CasterVisualKitID = 0; // SpellVisualKit played on a creature caster when the spell goes off (instant dragon breaths, whose own visual leaves it out)
     bool CreatureLossOfControlGrantsImmunity = false; // When a creature lands this spell's stun, fear, charm or mesmerize on a player, the player gets a short immunity to it
     uint8 EQResistType = 0; // EQ resist type (1 Magic, 2 Fire, 3 Cold, 4 Poison, 5 Disease) whose resist the target rolls against, 0 = no EQ resist roll
+    uint32 LearnLevel = 0; // The level a player learns it at, which BaseLevel doesn't hold for a spell whose growth is anchored at level 60
+    uint32 EQSpellID = 0;
+    uint32 FocusTraits = 0; // What item focus limits ask about the EQ spell, set by the converter's SpellFocusTraits
     bool IsEQPartialResistCapable = false; // TAKP IsPartialCapableSpell, so only a deep resist roll fully resists it
 };
 
@@ -602,6 +680,8 @@ public:
     uint32 DifficultyType = EQ_CREATURE_DIFFICULTY_NORMAL;
     bool GossipIsOnlyFromHailText = false;
     float SpellDamageMultiplier = 1.0f;
+    uint8 LevelEQ = 0;
+    uint8 MaxLevelEQ = 0;
     uint32 GossipHelloAchievementID = 0;
     uint32 DefaultHeldMainhandItemID = 0; // Shown when the loot gives nothing to hold (EQ's d_melee_texture weapon models)
     uint32 DefaultHeldOffhandItemID = 0;
@@ -990,6 +1070,22 @@ public:
     uint32 RecheckRemainingMS = 0;
 };
 
+class EverQuestItemFocus
+{
+public:
+    uint32 FocusType = 0;
+    uint32 Percent = 0;
+    uint32 MaxSpellLevel = 255;
+    uint32 SpellType = 0;
+    uint32 ResistType = 0;
+    uint32 MinDurationInMS = 0;
+    uint32 InstantType = 0;
+    uint32 MinCastTimeInMS = 0;
+    uint32 RequiredTraits = 0;      // Every one of these has to be in the spell's FocusTraits
+    uint32 ExcludedTraits = 0;      // None of these can be
+    uint32 RequiredEQSpellID = 0;   // A focus for one spell
+};
+
 class EverQuestItemTemplate
 {
 public:
@@ -1159,7 +1255,11 @@ enum EverQuestClassAuraSpellType : uint32
     EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_ARCANE = 72,
     EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS = 73,
     EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS_MANA = 74,
-    EQ_CLASSAURA_SPELL_TYPE_COUNT = 75
+    EQ_CLASSAURA_SPELL_BEASTLORD_PASSIVE = 75,
+    EQ_CLASSAURA_SPELL_BEASTLORD_AURA = 76,
+    EQ_CLASSAURA_SPELL_BEASTLORD_PET_PASSIVE = 77,
+    EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS = 78,
+    EQ_CLASSAURA_SPELL_TYPE_COUNT = 79
 };
 
 class EverQuestPlayerClientMoveState : public DataMap::Base
@@ -1200,6 +1300,33 @@ struct EverQuestNaturesBalanceRainPayout
     uint32 Percent = 0;
     uint64 CastAtMS = 0;
     uint32 PayoutWindowInMS = 0;
+};
+
+class EverQuestPlayerStartOptionState : public DataMap::Base
+{
+public:
+    uint8 StartOption = 0;
+    uint16 EQRaceID = 0;
+    uint8 EQStartChoice = 0;
+    uint8 EQStartSecondClass = 0;
+    uint8 EQHairStyle = 0;
+    uint8 EQHairColor = 0;
+    uint8 EQFacialHair = 0;
+    uint8 EQEyeColor = 0;
+};
+
+// What the EverQuest character creation page adds to the end of the create, race change and faction change packets
+class EverQuestPlayerCreateData
+{
+public:
+    uint8 EQRaceID = 0;
+    uint8 StartChoice = 0;
+    uint8 SecondClass = 0;
+    uint8 Face = 0;
+    uint8 HairStyle = 0; // These four are the character bytes the illusion character's mirror data sends
+    uint8 HairColor = 0;
+    uint8 FacialHair = 0;
+    uint8 EyeColor = 0; // The skin byte
 };
 
 class EverQuestPlayerClassAuraState : public DataMap::Base
@@ -1277,6 +1404,10 @@ public:
     float Orientation = 0;
     uint32 IllusionItemID = 0;
     uint32 StartAchievementID = 0;
+    uint8 StartOption = 0;
+    uint8 DefaultSecondClass = 0;
+    uint32 ExtraStartItemID = 0;
+    uint8 Alignment = EQ_FACTION_ALIGNMENT_NONE; // Only for a start from the EverQuest character creation page, which goes by EQ race
 };
 
 class EverQuestQuestCompletionReputation
@@ -1368,6 +1499,42 @@ public:
     bool MovementIsRun = false;
     bool FiresOnArrival = false;
     uint32 SpellID = 0;
+    uint32 ItemTemplateID = 0;
+};
+
+// A place that sends whoever is standing there to another zone on a fixed schedule, like the spires in Norrath and the Nexus
+class EverQuestTimedPort
+{
+public:
+    uint32 MapID = 0;
+    float X = 0;
+    float Y = 0;
+    float Z = 0;
+    float Radius = 0;
+    uint32 DestinationMapID = 0;
+    float DestinationX = 0;
+    float DestinationY = 0;
+    float DestinationZ = 0;
+    float DestinationOrientation = 0;
+    uint32 CycleInSeconds = 0;
+    uint32 OffsetInSeconds = 0;
+    uint32 RequiredItemTemplateID = 0; // Destroyed on use, and anyone without one is left behind
+    string MissingItemText;
+    uint64 LastCycleNumber = 0;
+};
+
+// A line shown ahead of a timed port.  With no radius, it reaches everyone on the map
+class EverQuestTimedPortWarning
+{
+public:
+    uint32 MapID = 0;
+    float X = 0;
+    float Y = 0;
+    float Radius = 0;
+    uint32 CycleInSeconds = 0;
+    uint32 OffsetInSeconds = 0;
+    string Text;
+    uint64 LastCycleNumber = 0;
 };
 
 class EverQuestTriggeredQuestKillSpawn
@@ -1449,6 +1616,57 @@ public:
     uint32 PauseInSec = 0;
     float Heading = -1.0f; // WoW orientation to face on arrival, or -1 to keep facing the way it walked
     bool IsCenterPoint = false;
+};
+
+#define EQ_MOUNT_SADDLE_REST_SPELL_ID               97695
+#define EQ_SPELL_ID_YAULP_V                         94243   // Yaulp V and VI have a mana regen part, and EQ doesn't let it run from a saddle
+#define EQ_SPELL_ID_YAULP_VI                        95021
+#define EQ_TRAP_CHECK_INTERVAL_IN_MS                1000
+#define EQ_TRAP_TRIGGER_LIFETIME_IN_MS              10000
+#define EQ_TRAP_TRIGGER_FACTION                     14      // Monster: it needs to count as an enemy of whoever walked in
+#define EQ_TRAP_REARM_PRUNE_INTERVAL_IN_SECONDS     600     // How often re-arm times that have run out are dropped, as instance copies come and go
+#define EQ_TRAP_MESSAGE_RANGE_IN_EQ_UNITS           100.0f  // TAKP's Trap::Trigger tells everyone this close to whoever set it off (times the world scale for yards)
+
+class EverQuestTrap
+{
+public:
+    uint32 ID = 0;
+    float X = 0;
+    float Y = 0;
+    float Z = 0;
+    float Radius = 0;
+    float MaxZDifference = 0;
+    uint32 ChancePercent = 0;
+    uint32 SpellID = 0;
+    uint32 LevelEQ = 0;     // TAKP's trap level, which it casts at (stretched like a creature's)
+    uint32 RespawnInSeconds = 0;
+    uint32 RespawnVarianceInSeconds = 0;
+};
+
+class EverQuestPlayerTrapState : public DataMap::Base
+{
+public:
+    uint32 MSSinceCheck = 0;
+};
+
+// A timed port's token, taken as the player leaves and given back unless they land on the far side, since a far teleport can still be turned back on arrival
+class EverQuestPlayerTimedPortTokenState : public DataMap::Base
+{
+public:
+    uint32 ItemTemplateID = 0;
+    uint32 DestinationMapID = 0;
+    float DestinationX = 0.0f;
+    float DestinationY = 0.0f;
+    float DestinationZ = 0.0f;
+};
+
+class EverQuestDiscipline
+{
+public:
+    uint32 SpellID = 0;
+    uint32 ReuseInSeconds = 0;
+    bool IsTimed = true;                                    // One at a time: a running timed discipline holds the next one back, a waiting one is replaced
+    unordered_map<uint8, uint8> UseLevelsByEQClassID;
 };
 
 class EverQuestAutoLearnSpell
@@ -1541,6 +1759,9 @@ public:
     bool AllowBind = true;
     int32 ExpansionID = 0;
     float MaxAgroZDistance = -1.0f;
+    bool AllowEQMount = true;
+    bool AllowEQLevitate = true;
+    bool IsAirless = false;
     uint32 InstanceRaidLowMapID = 0;
     uint32 InstanceDungeonMapID = 0;
     uint32 RequiredKeyItemID = 0;
@@ -1790,6 +2011,7 @@ public:
     uint32 ConfigSystemShipEntryTemplateIDMin;
     uint32 ConfigSystemShipEntryTemplateIDMax;
     uint32 ConfigSystemInvisVsUndeadDetectSpellID;
+    uint32 ConfigSystemInvisVsAnimalsDetectSpellID;
     uint32 ConfigSystemRangedAttackSpellID;
     uint32 ConfigSystemResistAdjustmentSpellID;
     uint32 ConfigSystemBlindWanderSpellID;
@@ -1920,6 +2142,7 @@ public:
     bool ConfigSpellMovementCastSnareEnabled;
     bool ConfigSpellMovementCastJumpCancelEnabled;
     bool ConfigSpellClassAurasEnabled = true;
+    bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
     bool ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast;
     bool ConfigCombatSkillsRangedAttackEnabled;
@@ -1965,6 +2188,8 @@ public:
     float ConfigSecondaryExpPoolGainPercent;
     uint32 ConfigSecondaryExpPoolMaxPooled;
     uint32 ConfigPlayerLevelCap;
+    uint32 ConfigExperienceBurningCrusadeBaseCreatureLevel;
+    uint32 ConfigExperienceNorthrendBaseCreatureLevel;
     bool ConfigPlayerHeavyArmorIgnoresBearFormMultiplier;
     bool ConfigPlayerAddHearthstoneToNewCharacters;
     bool ConfigPlayerAddMasterTotemToShamans;
@@ -2036,6 +2261,14 @@ public:
     std::atomic<uint32> EventSpawnLifetimeCount{ 0 };
     unordered_map<uint64, vector<EverQuestTriggeredQuestKillSpawn>> TriggeredQuestKillSpawnsByMapInstanceKey;
     unordered_map<uint32, EverQuestItemTemplate> ItemTemplatesByEntryID;
+    unordered_map<uint32, EverQuestItemFocus> ItemFocusByItemTemplateID;
+    unordered_map<uint32, unordered_map<uint8, uint32>> ScrollLearnLevelByEQClassIDBySpellID; // Filled at startup with the item focus data, and only read after
+    unordered_map<uint32, EverQuestDiscipline> DisciplinesBySpellID;    // Filled at startup, and only read after
+    unordered_map<uint32, vector<EverQuestTrap>> TrapsByMapID;          // Filled at startup, and only read after
+    std::mutex TrapRearmTimesMutex;
+    unordered_map<uint64, time_t> TrapRearmTimesByMapInstanceAndTrapKey;    // Under TrapRearmTimesMutex, as is the prune time
+    time_t TrapRearmTimesNextPruneTime = 0;
+    unordered_map<uint32, uint32> WarderLookCreatureTemplateIDsByKey; // (owner race, start option), filled at startup and only read after
     unordered_map<uint64, vector<EverQuestGearSwapCandidate>> GearSwapCandidatesByLookupKey;
     unordered_set<uint32> WornEffectSpellIDs;
     unordered_set<uint32> EQWeaponPoisonProcSpellIDs;
@@ -2062,6 +2295,9 @@ public:
     unordered_map<uint32, vector<EverQuestGossipReaction>> GossipReactionsByGossipCreatureTemplateID;
     unordered_map<uint32, EverQuestPet> PetDataByCreatureTemplateID;
     unordered_map<uint8, unordered_map<uint8, EverQuestPlayerCreateInfo>> PlayerCreateInfoByRaceIDThenClassID;
+    unordered_map<uint32, EverQuestPlayerCreateInfo> PlayerCreateInfoStartOptionsByKey;
+    unordered_map<uint32, EverQuestPlayerCreateInfo> EQRaceStartsByKey; // (EQ race, EQ class, start choice), filled at startup and only read after
+    unordered_map<uint32, uint32> EQRaceIDsByGuiseItemID; // Filled at startup and only read after
     unordered_map<uint8, list<uint32>> PlayerAutoLearnSkillsByEQClassID;
     unordered_map<uint8, list<EverQuestAutoLearnSpell>> PlayerAutoLearnSpellsByClassID;
     unordered_map<uint8, vector<uint32>> PlayerClassStartItemWOWIDsByEQClassID;
@@ -2073,6 +2309,9 @@ public:
     std::mutex CycleSpawnCheckTimerMutex;
     unordered_map<uint64, int32> CycleSpawnCheckTimerInMSByMapInstanceKey;
     uint32 RestrictedMapCheckTimerInMS = 0;
+    vector<EverQuestTimedPort> TimedPorts;
+    vector<EverQuestTimedPortWarning> TimedPortWarnings;
+    uint32 TimedPortCheckTimerInMS = 0;
     // The client data version an account has to log in with, 0 when the check is off.  Logins read this on a network thread, while a live
     // ".reload config" rewrites the config values it comes from on the world thread, so it is its own atomic copy
     std::atomic<uint32> RequiredClientDataVersion{ 0 };
@@ -2110,6 +2349,7 @@ public:
     unordered_map<uint32, EverQuestZoneLineKeepFlags> ZoneLineKeepFlagsByAreaTriggerID;
     unordered_map<uint32, vector<EverQuestZoneLineBox>> ZoneLineBoxesByMapID;
     unordered_map<uint32, EverQuestZone> ZoneByMapID;
+    int32 HighestZoneExpansionID = -1; // The newest expansion any converted zone is from, set with ZoneByMapID at startup and only read after
     unordered_map<uint32, vector<EverQuestZoneTeleportDestination>> ZoneTeleportDestinationsByMapID;
     unordered_set<uint32> InstanceRaidLowMapIDs;
     unordered_set<uint32> InstanceDungeonMapIDs;
@@ -2301,6 +2541,9 @@ public:
     bool IsUnitLevitating(Unit* unit);
     bool DoesSpellApplyLevitation(SpellInfo const* spellInfo);
     bool IsLevitationBlockedByIllusionObjectForm(SpellInfo const* spellInfo, Unit* target);
+    bool IsLevitationBlockedByZone(SpellInfo const* spellInfo, Unit* target);
+    void RemoveEQLevitationWhereNotAllowed(Player* player);
+    void UpdateAirlessZoneForPlayer(Player* player);
     bool IsIllusionObjectFormBlockedByLevitation(uint32 spellID, Unit* target);
     void ClearStaleMirrorImageFlagForPlayer(Player* player);
     bool IsSpellBlockedByMinTargetLevel(uint32 spellID, Unit* target, Unit* caster, bool isCastFromItem);
@@ -2420,8 +2663,8 @@ public:
     uint32 ConsumeClassAuraPaladinFullBlockAmount(Player* paladin, Unit* attacker);
     bool HandlePaladinFullBlockSwingLogPacketSend(WorldSession* session, WorldPacket const& packet);
     void UpdateWizardFocusMovementForPlayer(Player* player, uint32 diffInMS);
-    void RefreshMagicianPetAuraForPlayer(Player* player);
-    void ApplyMagicianPetAuraToPet(Pet* pet);
+    void RefreshClassPetAurasForPlayer(Player* player);
+    void ApplyClassPetAurasToPet(Pet* pet);
     void HandleClassAuraPetStrike(Unit* attacker, Unit* victim);
     void HandleClassAuraRangerDirectDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
     void HandleClassAuraShamanStrike(Unit* attacker, Unit* victim);
@@ -2446,6 +2689,7 @@ public:
     Pet* GetClassAuraMagicianDetonatePet(Player* player);
     void DoClassAuraMagicianDetonateSummoned(Player* player);
     void ApplyClassAuraCastAdjustmentsOnCheckCast(Player* player, Spell* spell, bool strict);
+    void ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier);
     void FinishClassAuraCastAdjustmentsOnPrepare(Player* player, Spell* spell);
     void HandleClassAuraSpellCastCancel(Player* player, Spell* spell);
     void ClearClassAuraCastAdjustmentsForPlayer(Player* player);
@@ -2504,11 +2748,18 @@ public:
     void RefreshFactionGatedQuestsForPlayer(Player* player);
     bool AreNonFactionQuestObjectivesMetForPlayer(Player* player, Quest const* quest, uint16 questLogSlot);
     void LoadGossipReactions();
+    void LoadTimedPortData();
     bool HandleGossipHello(Player* player, Creature* creature);
     bool HandleGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action);
     string FormatGossipTextForPlayer(Player* player, const string& text);
     void LoadPetData();
     void LoadPetSilentDisplayData();
+    void LoadWarderLookData();
+    void LoadEQRaceStartData();
+    void ApplyWarderLookToPet(Pet* pet);
+    void RefreshPetScalingFromOwner(Pet* pet);
+    bool ShouldPetLoadAtOwnerWhenPositionInvalid(Pet const* pet);
+    void RemoveDisciplineStandInsOnAuraRemove(Player* player, Aura const* aura);
     void RemoveInvalidPetSilentDisplays();
     void LoadDruidFormDisplayData();
     void RemoveInvalidDruidFormDisplays();
@@ -2526,6 +2777,24 @@ public:
     void LoadCreatePlayerData();
     bool HasCreatePlayerData(uint8 raceID, uint8 classID);
     const EverQuestPlayerCreateInfo& GetPlayerCreateInfo(uint8 raceID, uint8 classID);
+    const EverQuestPlayerCreateInfo& GetPlayerCreateInfoForPlayer(Player* player);
+    uint32 GetPlayerCreateInfoStartOptionKey(uint8 raceID, uint8 classID, uint8 startOption);
+    uint8 GetPlayerStartOption(Player* player);
+    EverQuestPlayerStartOptionState GetPlayerOriginState(Player* player);
+    uint32 GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 startChoice) const;
+    bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
+    void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
+    bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
+    void HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData);
+    void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
+    bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
+    void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
+    uint32 GetEQRaceIDForGuiseItem(uint32 guiseItemID) const;
+    uint32 GetRaceMaskForAlignment(uint8 alignment) const;
+    int32 GetBaseReputationForMasks(FactionEntry const* factionEntry, uint32 raceMask, uint32 classMask) const;
+    void ApplyEQOriginFactionStandingForPlayer(Player* player);
+    void GetIllusionLookBytesForPlayer(Player* player, uint8 chrRaceID, uint8& hairStyleOut, uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut);
+    bool IsIllusionFaceValid(EverQuestIllusionCharacter const* illusionCharacter, uint32 faceID) const;
     void LoadAutoLearnSkillsData();
     const list<uint32>& GetAutoLearnSkillsForClass(uint8 classID);
     void LoadAutoLearnSpellsData();
@@ -2548,6 +2817,8 @@ public:
     void RestoreNativeDisplayAfterCorpseIllusion(Player* player);
     void GrantLegacyAchievementIfEligible(Player* player);
     void GrantStartAchievementIfMissing(Player* player);
+    uint8 GetLevelForEQRules(Unit const* unit);
+    uint8 GetContentLevelsForEQCreatureKill(Unit const* victim, uint8 contentLevels);
     void GrantCreatureGossipHelloAchievement(Player* player, Creature* creature);
     void ApplyAdventurerAuraStateOnLogin(Player* player);
     void UpdateAdventurerAuraAfterGameIdentityForm(Player* player);
@@ -2646,6 +2917,37 @@ public:
     int32 GetLullAggroRangeAmountForNewEffect(Unit* unit, AuraEffect const* newLullEffect);
     void RefreshLullAggroRanges(Unit* unit, Aura const* excludedAura);
     float GetMaxAgroZDistanceForMap(uint32 mapID);
+
+    // EQ horses: they stay on EQ maps and off indoor zones, and fade where they can't go
+    bool HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+
+    // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ
+    void LoadItemFocusDataFromDB();
+    uint32 GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo);
+    bool IsReagentExemptFromConservation(uint32 itemTemplateID);
+    uint32 GetSpellLevelForPlayerEQClasses(Player* player, SpellInfo const* spellInfo, EverQuestSpell const& spellData);
+    int32 GetEQSpellAuraDurationInMSForLevel(EverQuestSpell const& spellData, uint8 level);
+    void RefreshItemFocusRangeAuraForPlayer(Player* player);
+    void LoadDisciplineData();
+    void HandleDeathSaveOnDamage(Unit* attacker, Unit* victim, uint32& damage);
+    bool IsEQDestroySpell(SpellInfo const* spellInfo);
+    bool IsDestroySpellBlockedByTarget(SpellInfo const* spellInfo, Unit* target);
+    bool HandleDestroySpellHit(Spell* spell, Unit* target);
+    void ShadowStepPlayer(Player* player);
+    void ReclaimPetForPlayer(Player* player);
+    void UpdateEQMountRulesForPlayer(Player* player);
+    void LoadTrapData();
+    void UpdateTrapsForPlayer(Player* player, uint32 diffInMS);
+    bool IsDisciplineSpell(uint32 spellID);
+    bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+    void HandleDisciplineCast(Player* player, SpellInfo const* spellInfo);
+    uint32 GetDisciplineReuseInSecondsForPlayer(Player* player, uint32 spellID);
+    void SendDisciplineReusesToPlayer(Player* player);
+    void RemoveActiveDisciplines(Player* player);
+    int32 GetDisciplineMeleeCritChanceBonus(Unit const* attacker, Unit const* victim);
+    void ApplyItemFocusToSpellAmount(Unit* caster, uint32 focusType, SpellInfo const* spellInfo, int32& amount);
+    void RemoveEQMountWhereNotAllowed(Player* player);
+    void RemoveEQMountAtLogin(Player* player);
     bool IsBlockedByAgroZDistance(WorldObject const* source, WorldObject const* target, float maxAgroZDistance);
     bool IsSocialAggroOverrideNeededForCreature(Creature* creature, float& scaleOut, float& maxAgroZDistanceOut);
     void MarkCreatureAgroZBlockOnEngage(Creature* creature, Unit* victim);
@@ -2716,9 +3018,14 @@ public:
     std::string GetRequiredKeyItemName(uint32 requiredKeyItemID);
     std::string GetZoneNameForMap(uint32 mapID);
     bool IsMapRestrictedByExpansion(uint32 mapID);
+    bool IsLuclinServer() const;
     bool IsMapRestrictedForPlayers(uint32 mapID);
     bool RelocatePlayerOutOfRestrictedMap(Player* player);
     void UpdateRestrictedMapPlayerCheck(uint32 diff);
+    void UpdateTimedPorts(uint32 diff);
+    void ApplyTimedPortToPlayer(Player* player, const EverQuestTimedPort& timedPort);
+    void SettleTimedPortTokenOnMapChange(Player* player);
+    void GiveBackTimedPortToken(Player* player, uint32 itemTemplateID);
     void UpdateRequiredClientDataVersion();
     bool IsClientDataVersionAllowed(AccountTypes security, uint32 clientDataVersion, uint32& expectedClientDataVersion) const;
     void LoadFactionData();

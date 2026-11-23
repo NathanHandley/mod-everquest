@@ -203,6 +203,23 @@ EverQuest.AlternateGroupExperienceFormula.AddPercentPerMember = 20
 
 ###################################################################################################
 #
+# 	EverQuest.Experience.BurningCrusadeBaseCreatureLevel
+#		EverQuest creatures this level or higher pay the Burning Crusade base kill experience
+#       instead of the classic one that every Norrath map has.  0 turns this off
+#	Default: 0 (nothing sets it for you: a Shadows of Luclin or later server should set 58 here)
+#
+# 	EverQuest.Experience.NorthrendBaseCreatureLevel
+#		EverQuest creatures this level or higher pay the Northrend base kill experience instead,
+#       which wins over the setting above.  0 turns this off
+#	Default: 0 (nothing sets it for you: a Shadows of Luclin or later server should set 68 here)
+#
+###################################################################################################
+
+EverQuest.Experience.BurningCrusadeBaseCreatureLevel = 0
+EverQuest.Experience.NorthrendBaseCreatureLevel = 0
+
+###################################################################################################
+#
 # 	EverQuest.Mentorship.Enabled
 #		If true, two grouped characters can tether themselves together so that they are semi-near in
 #        level and can tackle content together.  Started from the right click menu on a targeted group
@@ -362,6 +379,15 @@ EverQuest.Spells.CreatureWoWStunImmunityEnabled = True
 ###################################################################################################
 
 EverQuest.Spells.ClassAurasEnabled = True
+
+#
+# 	EverQuest.Spells.DisciplinesEnabled
+#         Description: If true, EQ melee and hybrid classes learn and can use their disciplines (Luclin and later).  If false, they aren't
+#                      learned, and any already known refuse to start
+#         Default:     1 (Enabled)
+#
+
+EverQuest.Spells.DisciplinesEnabled = True
 
 ###################################################################################################
 #
