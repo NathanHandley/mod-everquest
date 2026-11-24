@@ -178,6 +178,8 @@ public:
             res = SPELL_FAILED_LOWLEVEL;
         else if (EverQuest->IsSpellBlockedByMaxCreatureTargetLevel(spell->GetSpellInfo()->Id, target, casterUnit) == true)
             res = SPELL_FAILED_HIGHLEVEL;
+        else if (EverQuest->IsSpellBlockedOnRaidBossTarget(spell->GetSpellInfo()->Id, target, casterUnit) == true)
+            res = SPELL_FAILED_IMMUNE;
     }
 
     void OnScaleAuraUnitAdd(Spell* spell, Unit* target, uint32 effectMask, bool /*checkIfValid*/, bool /*implicit*/, uint32 /*auraScaleMask*/, TargetInfo& targetInfo) override
