@@ -281,6 +281,17 @@ public:
         // Slows needs to be weaker on boss creatures
         EverQuest->ApplyEQSlowBossReductionOnAuraApply(unit, aura);
 
+        // A class's highest crowd control (no level cap) still doesn't take on raid bosses and minibosses, which chained stuns only meet here
+        if (EverQuest->IsSpellBlockedOnRaidBossTarget(aura->GetId(), unit, aura->GetCaster()) == true)
+        {
+            Unit* ccAuraCaster = aura->GetCaster();
+            bool isSilentFailure = EverQuest->IsCastingWeaponProcSpell() == true;
+            unit->RemoveAura(aura);
+            if (isSilentFailure == false && ccAuraCaster != nullptr && ccAuraCaster->IsPlayer() == true)
+                ChatHandler(ccAuraCaster->ToPlayer()->GetSession()).PSendSysMessage("Your target is immune to your spell.");
+            return;
+        }
+
         if (EverQuest->IsSpellBlockedByMaxCreatureTargetLevel(aura->GetId(), unit, aura->GetCaster()) == true)
         {
             // Weapon proc stuns (like Holy Shock) fail on nearly every high level creature, so they fail silently.  Check mechanic since mez is also a ModStun aura

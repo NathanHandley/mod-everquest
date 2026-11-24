@@ -1027,6 +1027,7 @@ public:
 
         // Copy the move while casting setting onto the player for the map thread, and set the in game options page with what this character is actually set to
         EverQuest->RefreshMoveWhileCastingStateForPlayer(player);
+        EverQuest->RefreshMountInertiaStateForPlayer(player);
         EverQuest->SendPlayerOptionsToPlayer(player);
 
         // A character that logged out inside a private dungeon copy is still in it, and the map entry announcement could not be sent while loading

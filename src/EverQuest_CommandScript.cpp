@@ -131,6 +131,7 @@ public:
             { "eqgps",  HandleEQGPSCommand,                     SEC_PLAYER, Console::No },
             { "eqface", HandleEQFaceCommand,                    SEC_PLAYER, Console::No },
             { "eqmovecast", HandleEQMoveCastCommand,            SEC_PLAYER, Console::No },
+            { "eqhorseinertia", HandleEQHorseInertiaCommand,    SEC_PLAYER, Console::No },
             { "eqshowbardpulse", HandleEQShowBardPulseCommand,  SEC_PLAYER, Console::No },
             { "eqhidewowgear", HandleEQHideWoWGearCommand,      SEC_PLAYER, Console::No },
             { "eqdungeonmode", HandleEQDungeonModeCommand,      SEC_PLAYER, Console::No },
@@ -458,6 +459,52 @@ public:
             handler->PSendSysMessage("Right clicking a creature that only answers hails now |cff4CFF00opens its reply|r.");
         else
             handler->PSendSysMessage("Right clicking a creature that only answers hails now |cff4CFF00attacks it|r.");
+        return true;
+    }
+
+    static bool HandleEQHorseInertiaCommand(ChatHandler* handler, const char* args)
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        Player* player = handler->GetPlayer();
+        if (player == nullptr)
+            return true;
+
+        // Validate the passed value is either "on" or "off"
+        bool isValidValue = false;
+        bool mountInertia = true;
+        if (*args)
+        {
+            std::string valueString = GetFirstCommandArg(args);
+            boost::algorithm::to_lower(valueString);
+            if (valueString == "on")
+            {
+                mountInertia = true;
+                isValidValue = true;
+            }
+            else if (valueString == "off")
+            {
+                mountInertia = false;
+                isValidValue = true;
+            }
+        }
+        if (isValidValue == false)
+        {
+            string currentStateString = EverQuest->GetMountInertiaForPlayer(player) == true ? "on" : "off";
+            handler->PSendSysMessage(".eqhorseinertia 'on' or 'off'");
+            handler->PSendSysMessage("When on, EverQuest horses build up to speed and slow down as they do in EverQuest, and casting from the saddle while the horse moves takes no casting slow. When off, they have full speed from the first step. Example: '.eqhorseinertia off'");
+            handler->PSendSysMessage("Horse inertia is currently |cff4CFF00{}|r for you.", currentStateString);
+            return true;
+        }
+
+        // Store the setting and push it to the options page, which hands it to the client's horse movement
+        EverQuest->SetMountInertiaForPlayer(player, mountInertia);
+        EverQuest->SendPlayerOptionsToPlayer(player);
+        if (mountInertia == true)
+            handler->PSendSysMessage("Horse inertia is now |cff4CFF00on|r for you.");
+        else
+            handler->PSendSysMessage("Horse inertia is now |cff4CFF00off|r for you.");
         return true;
     }
 
@@ -896,6 +943,7 @@ public:
         handler->PSendSysMessage("Open hail replies on right click (.eqhailwindow): |cff4CFF00{}|r", EverQuest->GetHailWindowOnRightClickForPlayer(player) == true ? "on" : "off");
         handler->PSendSysMessage("Dispel messages (.eqdispelmessage): |cff4CFF00{}|r, in |cff{:06X}this color|r", EverQuest->GetShowDispelMessageForPlayer(player) == true ? "on" : "off", EverQuest->GetDispelMessageColorForPlayer(player));
         handler->PSendSysMessage("Mesmerize break messages (.eqmezbreakmessage): |cff4CFF00{}|r", EverQuest->GetShowMezBreakMessageForPlayer(player) == true ? "on" : "off");
+        handler->PSendSysMessage("Horse inertia (.eqhorseinertia): |cff4CFF00{}|r", EverQuest->GetMountInertiaForPlayer(player) == true ? "on" : "off");
         // Shapeshift forms only belong to WoW druids, so nobody else is shown a list of looks they can never wear
         if (player->getClass() == CLASS_DRUID)
         {

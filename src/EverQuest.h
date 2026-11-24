@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              146
+#define EQ_MOD_VERSION                              147
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -357,6 +357,8 @@ struct BuildValuesCachePosPointers;
 #define EQ_WOW_FLAT_ATTACK_POWER_DEBUFF_SPELL_GROUP_ID  1062 // WOW's stock "AP Debuffs" group (Demoralizing Shout/Roar, Vindication, Curse of Weakness)
 
 #define EQ_START_OPTION_SHAR_VAHL                   1
+#define EQ_START_OPTION_WOW                         2   // The World of Warcraft start of the race, only offered on the EverQuest page
+#define EQ_START_CHOICE_WOW_FLAG                    0x80 // Set on the EverQuest page's start choice when the character starts at its World of Warcraft start
 #define EQ_PET_NAMING_TYPE_PET                      0
 #define EQ_PET_NAMING_TYPE_FAMILIAR                 1
 #define EQ_PET_NAMING_TYPE_WARDER                   2
@@ -570,6 +572,7 @@ enum EverQuestLossOfControlCategory
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
+#define EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA           "EQMountInertia"
 #define EQ_PLAYER_CUSTOMDATA_ITEMENCHANTMEMORY      "EQItemEnchantMemory"
 #define EQ_PLAYER_CUSTOMDATA_CLIENTMOVESTATE        "EQClientMoveState"
 #define EQ_PLAYER_CUSTOMDATA_TRAP                   "EQTrap"
@@ -621,6 +624,7 @@ public:
     bool AuraStaysOnSecondaryClassSwitch = false;
     uint32 MinTargetLevel = 0;
     uint32 MaxCreatureTargetLevel = 0;
+    bool BlockedOnRaidBossTargets = false;  // A class's highest crowd control, which has no level cap but can't be used on raid bosses or minibosses
     int32 ResistDiff = 0;
     uint32 HasteType = EQ_HASTE_TYPE_NONE;
     int32 ModFactionRepValue = 0;
@@ -1276,6 +1280,13 @@ public:
     bool Enabled = true;
 };
 
+// The horse inertia setting, copied onto the player so the map thread reads it without the runtime state lock
+class EverQuestPlayerMountInertiaState : public DataMap::Base
+{
+public:
+    bool Enabled = true;
+};
+
 class EverQuestRememberedItemEnchant
 {
 public:
@@ -1869,6 +1880,7 @@ struct EverQuestPlayerControllerData
     uint32 DispelMessageColor = EQ_DISPEL_MESSAGE_DEFAULT_COLOR;
     bool ShowMezBreakMessage = true;
     bool MoveWhileCasting = true;
+    bool MountInertia = true;
     bool AdventurerDisqualified = false;
     uint32 DeathExpLost = 0;
     uint32 DeathExpRestGranted = 0;
@@ -2548,6 +2560,7 @@ public:
     void ClearStaleMirrorImageFlagForPlayer(Player* player);
     bool IsSpellBlockedByMinTargetLevel(uint32 spellID, Unit* target, Unit* caster, bool isCastFromItem);
     bool IsSpellBlockedByMaxCreatureTargetLevel(uint32 spellID, Unit* target, Unit* caster);
+    bool IsSpellBlockedOnRaidBossTarget(uint32 spellID, Unit* target, Unit* caster);
     void CastWeaponProcSpell(Player* player, Unit* victim, uint32 spellID);
     bool IsCastingWeaponProcSpell();
     bool IsCreatureCharmBlockedByCharmLimits(uint32 spellID, Unit* target, Unit* caster);
@@ -3170,6 +3183,11 @@ public:
     void SaveMoveWhileCastingForPlayer(Player* player);
     void RefreshMoveWhileCastingStateForPlayer(Player* player);
     bool IsMoveWhileCastingEnabledForPlayer(Player* player);
+    bool GetMountInertiaForPlayer(Player* player);
+    void SetMountInertiaForPlayer(Player* player, bool mountInertia);
+    void SaveMountInertiaForPlayer(Player* player);
+    void RefreshMountInertiaStateForPlayer(Player* player);
+    bool IsMountInertiaEnabledForPlayer(Player* player);
     bool GetShowDispelMessageForPlayer(Player* player);
     void SetShowDispelMessageForPlayer(Player* player, bool showDispelMessage);
     void SaveShowDispelMessageForPlayer(Player* player);
