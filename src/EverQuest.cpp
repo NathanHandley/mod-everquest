@@ -17729,6 +17729,7 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
     // Calculate the boost amount based on caster's auras
     EverQuestSpell curSpell = EverQuest->GetSpellDataForSpellID(spellID);
     uint32 boostValue = 0;
+    int32 singingAmplification = 0;
     Unit::AuraMap const& auras = caster->GetOwnedAuras();
     for (auto const& aurIter : auras)
     {
@@ -17744,6 +17745,15 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
             if (auraInfo->Effects[effIndex].ApplyAuraName != SPELL_AURA_DUMMY)
                 continue;
             int auraDummyType = auraInfo->Effects[effIndex].MiscValue;
+
+            // Amplification, Resonance and Harmonize add to each other and to whatever else boosts a sung song
+            if (auraDummyType == EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION)
+            {
+                if (curSpell.FocusBoostType == EQ_SPELLFOCUSBOOSTTYPE_BARDSINGING)
+                    if (AuraEffect const* amplificationEffect = aura->GetEffect(effIndex))
+                        singingAmplification += amplificationEffect->GetAmount();
+                continue;
+            }
 
             // Match up focus types and add the boost
             bool focusMatchesSong = false;
@@ -17773,6 +17783,9 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
                 boostValue = auraInfo->Effects[effIndex].MiscValueB;
         }
     }
+
+    if (singingAmplification > 0)
+        boostValue = std::min<uint32>(boostValue + uint32(singingAmplification), EQ_INSTRUMENT_MAX_BOOST_PERCENT);
 
     // Puretone adds to whatever is being played, or to no instrument at all
     switch (curSpell.FocusBoostType)

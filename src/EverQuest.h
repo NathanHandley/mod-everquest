@@ -288,6 +288,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_SPELLDUMMYTYPE_DEATHSAVE                 32      // MiscValueB 1 is a partial heal, 2 a full one
 #define EQ_SPELLDUMMYTYPE_SHADOWSTEP                33
 #define EQ_SPELLDUMMYTYPE_RECLAIMPET                34
+#define EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION  35      // Amount is the percent added to sung songs (Luclin on too)
 #define EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT      75
 #define EQ_SHADOW_STEP_DISTANCE_IN_YARDS            10.0f
 #define EQ_DEATH_SAVE_CHANCE_PERCENT                48      // TAKP's formula at 150 Charisma, which WoW has no stat for
