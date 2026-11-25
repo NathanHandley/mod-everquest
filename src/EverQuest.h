@@ -3313,6 +3313,9 @@ public:
     void BuildDeathKnightSpellMinLevels(const unordered_set<uint32>& autoGrantedSpellIDs);
     bool IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLevel);
     bool IsSkillExemptFromClassMove(uint32 skillID);
+    bool IsCrossClassSkillID(uint32 skillID);
+    bool IsProfessionOrRidingSpellID(uint32 spellID);
+    void RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction);
     void MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction);
     void ReplaceModClassActionCopy(Player* player, CharacterDatabaseTransaction& transaction);
     void MoveGlyphsToModGlyhpsTable(Player* player, CharacterDatabaseTransaction& transaction);
