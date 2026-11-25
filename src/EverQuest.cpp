@@ -2451,6 +2451,14 @@ void EverQuestMod::CastScriptedSpellAtUnit(Creature* caster, Unit* spellTarget, 
     }
     uint32 originalFactionTemplateID = caster->GetFaction();
     bool madeHostileForCast = false;
+
+    // The hidden triggers are immune to players, and an area spell passes over everyone its caster is immune to
+    bool liftedImmunityForCast = false;
+    if (spellInfo->IsPositive() == false && caster != spellTarget && caster->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) == true)
+    {
+        caster->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_PC);
+        liftedImmunityForCast = true;
+    }
     if (spellInfo->IsPositive() == false && caster != spellTarget && caster->IsValidAttackTarget(spellTarget) == false)
     {
         caster->SetFaction(2300); // Make Kill-on-sight
@@ -2460,6 +2468,8 @@ void EverQuestMod::CastScriptedSpellAtUnit(Creature* caster, Unit* spellTarget, 
     caster->CastSpell(spellTarget, spellID, true);
     if (madeHostileForCast == true)
         caster->SetFaction(originalFactionTemplateID);
+    if (liftedImmunityForCast == true)
+        caster->SetUnitFlag(UNIT_FLAG_IMMUNE_TO_PC);
 
     // The spell puts the two in combat with each other, but the creature holds no threat and so never evades to end it.  It is let go of from the map's own update, and
     // again for a while after, since every tick of a spell that lingers brings it back
@@ -18391,8 +18401,9 @@ bool EverQuestMod::SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCre
     return true;
 }
 
-// Runs for a character that isn't in the world.  Nothing but the race change can move the EQ race
-void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData)
+// Runs for a character that isn't in the world, on the world thread from the character screen.  A race change and a faction change both go through the
+// EverQuest page, so both move the EQ race, its town (which is only its alignment here, as nobody is moved to it) and the look.  The classes stay as they are
+void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData)
 {
     EverQuestPlayerCreateData createData;
     if (ReadPlayerCreateData(modData, createData) == false)
@@ -18408,26 +18419,6 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool fact
         return;
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(characterEntry->Class);
     uint32 lowGuid = guid.GetCounter();
-    // This runs on the world thread, from the character screen.  The client asks for the character list as soon as it hears of the change, and that list reads
-    // this row straight away, so these writes are made before the success goes out rather than queued (as character creation does)
-    if (factionChange == true)
-    {
-        QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);
-        if (!queryResult)
-            return;
-        uint32 eqRaceID = queryResult->Fetch()[0].Get<uint16>();
-
-        // A character from before the EverQuest page goes by the guise it was given, as the character list shows it, and from now on it keeps that race
-        if (eqRaceID == 0)
-            eqRaceID = GetEQRaceIDForGuiseItem(queryResult->Fetch()[1].Get<uint32>());
-        if (eqRaceID == 0)
-            return;
-        ValidatePlayerCreateLook(eqRaceID, characterEntry->Sex, createData);
-        CharacterDatabase.DirectExecute("UPDATE `mod_everquest_character_settings` SET `eqRace` = {}, `illusionFaceId` = {}, `eqHairStyle` = {}, `eqHairColor` = {}, `eqFacialHair` = {}, `eqEyeColor` = {} WHERE `guid` = {}",
-            eqRaceID, createData.Face, createData.HairStyle, createData.HairColor, createData.FacialHair, createData.EyeColor, lowGuid);
-        return;
-    }
-
     auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, classMap.EQClassIDBase, createData.StartChoice));
     if (eqRaceStartItr == EQRaceStartsByKey.end())
     {
@@ -18436,13 +18427,57 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool fact
     }
     ValidatePlayerCreateLook(createData.EQRaceID, characterEntry->Sex, createData);
 
+    // A guise still worn shows over the EverQuest identity, so the old race's comes off.  The character keeps the spell, and any other race's guise it wears
+    uint32 oldEQRaceID = 0;
+    QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);
+    if (queryResult)
+    {
+        oldEQRaceID = queryResult->Fetch()[0].Get<uint16>();
+        if (oldEQRaceID == 0) // A character from before the EverQuest page goes by the guise it was given
+            oldEQRaceID = GetEQRaceIDForGuiseItem(queryResult->Fetch()[1].Get<uint32>());
+    }
+    if (oldEQRaceID != 0 && oldEQRaceID != createData.EQRaceID)
+        DeleteRacialGuiseAurasForCharacter(lowGuid, oldEQRaceID);
+
     // The EverQuest identity follows the new race, and no guise goes out for it (AddRacialGuiseItemForPlayer); one already given stays with the character.  The row
-    // can be missing for a character that has never been in the world
+    // can be missing for a character that has never been in the world.  The client asks for the character list as soon as it hears of the change, and that list
+    // reads this row straight away, so it's written before the success goes out rather than queued (as character creation does)
     CharacterDatabase.DirectExecute("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`, `startOption`, `illusionFaceId`, `issuedIllusionItemId`, `eqRace`, `eqStartChoice`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`) "
         "VALUES ({0}, {1}, {1}, 0, {2}, {3}, 0, {4}, {5}, {6}, {7}, {8}, {10}) ON DUPLICATE KEY UPDATE `startOption` = {2}, `illusionFaceId` = {3}, "
         "`issuedIllusionItemId` = IF(`issuedIllusionItemId` = {9}, `issuedIllusionItemId`, 0), `eqRace` = {4}, `eqStartChoice` = {5}, `eqHairStyle` = {6}, `eqHairColor` = {7}, `eqFacialHair` = {8}, `eqEyeColor` = {10}",
         lowGuid, classMap.EQClassIDDefaultSecond, eqRaceStartItr->second.StartOption, createData.Face, createData.EQRaceID, createData.StartChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
         eqRaceStartItr->second.IllusionItemID, createData.EyeColor);
+}
+
+// The saved auras of a race's guise, for a character that isn't in the world
+void EverQuestMod::DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID)
+{
+    std::string spellList;
+    for (auto const& guiseItemPair : EQRaceIDsByGuiseItemID)
+    {
+        if (guiseItemPair.second != eqRaceID)
+            continue;
+        ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemPair.first);
+        if (guiseItemTemplate == nullptr)
+            continue;
+        for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+        {
+            int32 guiseSpellID = guiseItemTemplate->Spells[i].SpellId;
+            if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
+                continue;
+            EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
+            for (uint32 spellID : { uint32(guiseSpellID), guiseSpell.MaleFormSpellID, guiseSpell.FemaleFormSpellID })
+            {
+                if (spellID == 0)
+                    continue;
+                if (spellList.empty() == false)
+                    spellList += ',';
+                spellList += std::to_string(spellID);
+            }
+        }
+    }
+    if (spellList.empty() == false)
+        CharacterDatabase.DirectExecute("DELETE FROM `character_aura` WHERE `guid` = {} AND `spell` IN ({})", lowGuid, spellList);
 }
 
 // Runs for a character that isn't in the world, on the world thread from the character screen, once a paid appearance change is committed.  The EQ look was

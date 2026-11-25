@@ -929,12 +929,12 @@ public:
         EverQuest->SetInitialCreatePositionForPlayer(player);
     }
 
-    void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData) override
+    void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool /*factionChange*/, std::vector<uint8> const& modData) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->HandleCharacterFactionOrRaceChange(guid, factionChange, modData);
+        EverQuest->HandleCharacterFactionOrRaceChange(guid, modData);
     }
 
     void OnPlayerCharCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender) override
