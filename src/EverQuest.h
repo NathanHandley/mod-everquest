@@ -2799,7 +2799,8 @@ public:
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
-    void HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData);
+    void HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData);
+    void DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID);
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
