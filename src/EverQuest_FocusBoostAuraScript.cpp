@@ -52,6 +52,10 @@ class EverQuest_FocusBoostAuraScript: public AuraScript
         if (auraType == SPELL_AURA_DUMMY && (aurEff->GetMiscValue() == EQ_SPELLDUMMYTYPE_WIPEHATELIST || aurEff->GetMiscValue() == EQ_SPELLDUMMYTYPE_HARMONY))
             return;
 
+        // An amplification boosts the other sung songs, never itself
+        if (auraType == SPELL_AURA_DUMMY && aurEff->GetMiscValue() == EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION)
+            return;
+
         // Nor is a lull's aggro radius, which the lull script works out on its own
         if (auraType == SPELL_AURA_MOD_DETECT_RANGE)
             return;

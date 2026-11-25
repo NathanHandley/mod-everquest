@@ -17729,6 +17729,7 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
     // Calculate the boost amount based on caster's auras
     EverQuestSpell curSpell = EverQuest->GetSpellDataForSpellID(spellID);
     uint32 boostValue = 0;
+    int32 singingAmplification = 0;
     Unit::AuraMap const& auras = caster->GetOwnedAuras();
     for (auto const& aurIter : auras)
     {
@@ -17744,6 +17745,15 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
             if (auraInfo->Effects[effIndex].ApplyAuraName != SPELL_AURA_DUMMY)
                 continue;
             int auraDummyType = auraInfo->Effects[effIndex].MiscValue;
+
+            // Amplification, Resonance and Harmonize add to each other and to whatever else boosts a sung song
+            if (auraDummyType == EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION)
+            {
+                if (curSpell.FocusBoostType == EQ_SPELLFOCUSBOOSTTYPE_BARDSINGING)
+                    if (AuraEffect const* amplificationEffect = aura->GetEffect(effIndex))
+                        singingAmplification += amplificationEffect->GetAmount();
+                continue;
+            }
 
             // Match up focus types and add the boost
             bool focusMatchesSong = false;
@@ -17773,6 +17783,9 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
                 boostValue = auraInfo->Effects[effIndex].MiscValueB;
         }
     }
+
+    if (singingAmplification > 0)
+        boostValue = std::min<uint32>(boostValue + uint32(singingAmplification), EQ_INSTRUMENT_MAX_BOOST_PERCENT);
 
     // Puretone adds to whatever is being played, or to no instrument at all
     switch (curSpell.FocusBoostType)
@@ -22195,7 +22208,7 @@ void EverQuestMod::EnsureCrossClassExemptSpellIDsBuilt()
     {
         if (skillLineAbility == nullptr)
             continue;
-        if (ConfigCrossClassIncludeSkillIDs.find(skillLineAbility->SkillLine) != ConfigCrossClassIncludeSkillIDs.end())
+        if (IsCrossClassSkillID(skillLineAbility->SkillLine) == true)
             CrossClassExemptSpellIDs.insert(skillLineAbility->Spell);
         if (IsRacialSkillID(skillLineAbility->SkillLine) == true)
             RacialSpellIDs.insert(skillLineAbility->Spell);
@@ -22321,7 +22334,7 @@ bool EverQuestMod::IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLev
         {
             if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
                 continue;
-            if (ConfigCrossClassIncludeSkillIDs.find((uint32)spellInfo->Effects[i].MiscValue) != ConfigCrossClassIncludeSkillIDs.end())
+            if (IsCrossClassSkillID((uint32)spellInfo->Effects[i].MiscValue) == true)
                 return true;
         }
 
@@ -22388,11 +22401,74 @@ bool EverQuestMod::IsSkillExemptFromClassMove(uint32 skillID)
     if (IsRacialSkillID(skillID) == true)
         return true;
 
-    // Shared skills (mounts/riding, tradeskills, etc.) configured to persist across secondary classes
-    if (ConfigCrossClassIncludeSkillIDs.find(skillID) != ConfigCrossClassIncludeSkillIDs.end())
-        return true;
+    // Shared skills (mounts/riding, tradeskills, etc.) persist across secondary classes
+    return IsCrossClassSkillID(skillID);
+}
 
+// Professions and riding belong to the character whatever the config says (a config with no list of shared skills used to take every profession
+// away at a class change).  The config adds to them
+bool EverQuestMod::IsCrossClassSkillID(uint32 skillID)
+{
+    if (IsProfessionOrRidingSkill(skillID) == true)
+        return true;
+    return ConfigCrossClassIncludeSkillIDs.find(skillID) != ConfigCrossClassIncludeSkillIDs.end();
+}
+
+// A spell that teaches a profession or riding, or belongs to one (recipes, gathering and the like)
+bool EverQuestMod::IsProfessionOrRidingSpellID(uint32 spellID)
+{
+    SkillLineAbilityMapBounds skillLineBounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellID);
+    for (SkillLineAbilityMap::const_iterator itr = skillLineBounds.first; itr != skillLineBounds.second; ++itr)
+        if (IsProfessionOrRidingSkill(itr->second->SkillLine) == true)
+            return true;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+    if (spellInfo == nullptr)
+        return false;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
+            continue;
+        if (IsProfessionOrRidingSkill((uint32)spellInfo->Effects[i].MiscValue) == true)
+            return true;
+    }
     return false;
+}
+
+// Gives back the professions and riding that were set aside with a secondary class (see IsCrossClassSkillID), whichever class that was
+void EverQuestMod::RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction)
+{
+    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
+    QueryResult skillQueryResult = CharacterDatabase.Query("SELECT DISTINCT `skill` FROM `mod_everquest_character_class_skills` WHERE `guid` = {}", playerGUIDCounter);
+    if (skillQueryResult)
+    {
+        do
+        {
+            uint32 skillID = skillQueryResult->Fetch()[0].Get<uint32>();
+            if (IsProfessionOrRidingSkill(skillID) == false)
+                continue;
+
+            // One learned again since keeps the better of the two
+            transaction->Append("INSERT INTO `character_skills` (`guid`, `skill`, `value`, `max`) SELECT `guid`, `skill`, MAX(`value`), MAX(`max`) FROM `mod_everquest_character_class_skills` WHERE `guid` = {} AND `skill` = {} GROUP BY `guid`, `skill` "
+                "ON DUPLICATE KEY UPDATE `value` = GREATEST(`character_skills`.`value`, VALUES(`value`)), `max` = GREATEST(`character_skills`.`max`, VALUES(`max`))", playerGUIDCounter, skillID);
+            transaction->Append("DELETE FROM `mod_everquest_character_class_skills` WHERE `guid` = {} AND `skill` = {}", playerGUIDCounter, skillID);
+        } while (skillQueryResult->NextRow());
+    }
+
+    QueryResult spellQueryResult = CharacterDatabase.Query("SELECT DISTINCT `spell` FROM `mod_everquest_character_class_spell` WHERE `guid` = {}", playerGUIDCounter);
+    if (spellQueryResult)
+    {
+        do
+        {
+            uint32 spellID = spellQueryResult->Fetch()[0].Get<uint32>();
+            if (IsProfessionOrRidingSpellID(spellID) == false)
+                continue;
+
+            // From the rows as they are by then, as the outgoing class's old ones are cleared earlier in the transaction
+            transaction->Append("INSERT IGNORE INTO `character_spell` (`guid`, `spell`, `specMask`) SELECT DISTINCT `guid`, `spell`, {} FROM `mod_everquest_character_class_spell` WHERE `guid` = {} AND `spell` = {}", (uint32)SPEC_MASK_ALL, playerGUIDCounter, spellID);
+            transaction->Append("DELETE FROM `mod_everquest_character_class_spell` WHERE `guid` = {} AND `spell` = {}", playerGUIDCounter, spellID);
+        } while (spellQueryResult->NextRow());
+    }
 }
 
 void EverQuestMod::MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction)
@@ -22671,6 +22747,7 @@ void EverQuestMod::AppendClassSwitchToTransaction(Player* player, uint8 nextSeco
     MoveAuraToModAuraTable(player, transaction);
     MoveEquipToModInventoryTable(player, transaction);
     MoveQuestDataToModQuestTables(player, transaction);
+    RestoreStoredProfessions(player, transaction);
 
     // Update pet references
     transaction->Append("UPDATE character_pet SET eq_owner = {}, eq_eqclass = {} WHERE owner = {}", player->GetGUID().GetCounter(), GetCurrentSecondEQClassForPlayer(player), player->GetGUID().GetCounter());
