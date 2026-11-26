@@ -14668,12 +14668,23 @@ static bool IsEQHorseSpell(SpellInfo const* spellInfo)
     return false;
 }
 
+// An EQ horse goes only to the EQ zones that take one.  Those are EQ's outdoor zones, where its outdoor only spells (Spirit of Wolf, Summon Horse) can be cast,
+// and WoW can't tell the rest are indoors, as every EQ zone is built as outdoors.  So in them nothing outdoor only is cast, a WoW mount included
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
-    if (IsEQHorseSpell(spell->GetSpellInfo()) == false)
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
+    if (isEQHorseSpell == false && spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
         return false;
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
-    if (zoneIter == ZoneByMapID.end() || zoneIter->second.AllowEQMount == false)
+    if (zoneIter == ZoneByMapID.end())
+    {
+        if (isEQHorseSpell == false)
+            return false;
+        res = SPELL_FAILED_ONLY_OUTDOORS;
+        return true;
+    }
+    if (zoneIter->second.AllowEQMount == false)
     {
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -14690,12 +14701,13 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
-    if (HasEQHorseMountAura(player) == true)
+    if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
         player->RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
 
