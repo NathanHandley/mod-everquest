@@ -1335,7 +1335,7 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // A horse can't follow into an indoor zone, and fades on a map that doesn't take one
+        // No mount follows into an indoor EQ zone, and an EQ horse fades on a map that doesn't take one
         EverQuest->RemoveEQMountWhereNotAllowed(player);
 
         // Some zones hold everyone to the ground.  This is also the login into one, since logging in adds the player to the map
