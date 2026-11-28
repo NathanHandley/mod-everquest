@@ -87,7 +87,7 @@ public:
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleBardSongRangedSlotInstrumentOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
-        // EQ horses keep to outdoor EQ zones
+        // EQ horses keep to outdoor EQ zones, and nothing outdoor only is cast in an indoor one
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleEQMountOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
@@ -178,6 +178,8 @@ public:
             res = SPELL_FAILED_LOWLEVEL;
         else if (EverQuest->IsSpellBlockedByMaxCreatureTargetLevel(spell->GetSpellInfo()->Id, target, casterUnit) == true)
             res = SPELL_FAILED_HIGHLEVEL;
+        else if (EverQuest->IsSpellBlockedOnRaidBossTarget(spell->GetSpellInfo()->Id, target, casterUnit) == true)
+            res = SPELL_FAILED_IMMUNE;
     }
 
     void OnScaleAuraUnitAdd(Spell* spell, Unit* target, uint32 effectMask, bool /*checkIfValid*/, bool /*implicit*/, uint32 /*auraScaleMask*/, TargetInfo& targetInfo) override

@@ -2451,6 +2451,14 @@ void EverQuestMod::CastScriptedSpellAtUnit(Creature* caster, Unit* spellTarget, 
     }
     uint32 originalFactionTemplateID = caster->GetFaction();
     bool madeHostileForCast = false;
+
+    // The hidden triggers are immune to players, and an area spell passes over everyone its caster is immune to
+    bool liftedImmunityForCast = false;
+    if (spellInfo->IsPositive() == false && caster != spellTarget && caster->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) == true)
+    {
+        caster->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_PC);
+        liftedImmunityForCast = true;
+    }
     if (spellInfo->IsPositive() == false && caster != spellTarget && caster->IsValidAttackTarget(spellTarget) == false)
     {
         caster->SetFaction(2300); // Make Kill-on-sight
@@ -2460,6 +2468,8 @@ void EverQuestMod::CastScriptedSpellAtUnit(Creature* caster, Unit* spellTarget, 
     caster->CastSpell(spellTarget, spellID, true);
     if (madeHostileForCast == true)
         caster->SetFaction(originalFactionTemplateID);
+    if (liftedImmunityForCast == true)
+        caster->SetUnitFlag(UNIT_FLAG_IMMUNE_TO_PC);
 
     // The spell puts the two in combat with each other, but the creature holds no threat and so never evades to end it.  It is let go of from the map's own update, and
     // again for a while after, since every tick of a spell that lingers brings it back
@@ -5489,7 +5499,7 @@ void EverQuestMod::LoadSpellData()
 {
     SpellDataBySpellID.clear();
     BardSongTickSpellIDs.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits FROM mod_everquest_spell ORDER BY SpellID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
         do
@@ -5535,6 +5545,7 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.LearnLevel = fields[33 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.EQSpellID = fields[34 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.FocusTraits = fields[35 + MAX_SPELL_EFFECTS].Get<uint32>();
+            everQuestSpell.BlockedOnRaidBossTargets = fields[36 + MAX_SPELL_EFFECTS].Get<bool>();
             SpellDataBySpellID[everQuestSpell.SpellID] = everQuestSpell;
             if (everQuestSpell.PeriodicAuraSpellID != 0)
                 BardSongTickSpellIDs.insert(everQuestSpell.PeriodicAuraSpellID);
@@ -5920,6 +5931,9 @@ void EverQuestMod::ApplyMovementCastSnareForPlayer(Player* player, Spell* spell)
         return;
     // The Wizard class aura casts on the move at full speed
     if (IsMovementCastSnareExemptForPlayer(player) == true)
+        return;
+    // So does a rider on an EverQuest horse with horse inertia on: the horse carries the speed, and its ramp already holds it back
+    if (player->IsMounted() == true && EQMount::IsRidingEQHorse(player) == true && IsMountInertiaEnabledForPlayer(player) == true)
         return;
     // A character that turned casting on the move off has the cast broken instead
     if (IsMoveWhileCastingEnabledForPlayer(player) == false)
@@ -6727,6 +6741,22 @@ bool EverQuestMod::IsSpellBlockedByMaxCreatureTargetLevel(uint32 spellID, Unit* 
     if (GetLevelForEQRules(target) <= spellData.MaxCreatureTargetLevel)
         return false;
     return true;
+}
+
+// A class's highest crowd control has no level cap, but doesn't work on raid bosses or minibosses.  The same casters as the level cap
+bool EverQuestMod::IsSpellBlockedOnRaidBossTarget(uint32 spellID, Unit* target, Unit* caster)
+{
+    if (ConfigSpellCrowdControlLevelRestrictionsEnabled == false)
+        return false;
+    if (target == nullptr || target->IsCreature() == false)
+        return false;
+    if (caster == nullptr || caster->IsPlayer() == false)
+        return false;
+    if (caster->ToPlayer()->IsGameMaster() == true)
+        return false;
+    if (GetSpellDataForSpellID(spellID).BlockedOnRaidBossTargets == false)
+        return false;
+    return IsEQBossTierCreature(target);
 }
 
 static thread_local bool IsCastingWeaponProc = false;
@@ -14638,12 +14668,23 @@ static bool IsEQHorseSpell(SpellInfo const* spellInfo)
     return false;
 }
 
+// An EQ horse goes only to the EQ zones that take one.  Those are EQ's outdoor zones, where its outdoor only spells (Spirit of Wolf, Summon Horse) can be cast,
+// and WoW can't tell the rest are indoors, as every EQ zone is built as outdoors.  So in them nothing outdoor only is cast, a WoW mount included
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
-    if (IsEQHorseSpell(spell->GetSpellInfo()) == false)
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
+    if (isEQHorseSpell == false && spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
         return false;
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
-    if (zoneIter == ZoneByMapID.end() || zoneIter->second.AllowEQMount == false)
+    if (zoneIter == ZoneByMapID.end())
+    {
+        if (isEQHorseSpell == false)
+            return false;
+        res = SPELL_FAILED_ONLY_OUTDOORS;
+        return true;
+    }
+    if (zoneIter->second.AllowEQMount == false)
     {
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -14660,12 +14701,13 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
-    if (HasEQHorseMountAura(player) == true)
+    if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
         player->RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
 
@@ -17709,6 +17751,7 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
     // Calculate the boost amount based on caster's auras
     EverQuestSpell curSpell = EverQuest->GetSpellDataForSpellID(spellID);
     uint32 boostValue = 0;
+    int32 singingAmplification = 0;
     Unit::AuraMap const& auras = caster->GetOwnedAuras();
     for (auto const& aurIter : auras)
     {
@@ -17724,6 +17767,15 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
             if (auraInfo->Effects[effIndex].ApplyAuraName != SPELL_AURA_DUMMY)
                 continue;
             int auraDummyType = auraInfo->Effects[effIndex].MiscValue;
+
+            // Amplification, Resonance and Harmonize add to each other and to whatever else boosts a sung song
+            if (auraDummyType == EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION)
+            {
+                if (curSpell.FocusBoostType == EQ_SPELLFOCUSBOOSTTYPE_BARDSINGING)
+                    if (AuraEffect const* amplificationEffect = aura->GetEffect(effIndex))
+                        singingAmplification += amplificationEffect->GetAmount();
+                continue;
+            }
 
             // Match up focus types and add the boost
             bool focusMatchesSong = false;
@@ -17753,6 +17805,9 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
                 boostValue = auraInfo->Effects[effIndex].MiscValueB;
         }
     }
+
+    if (singingAmplification > 0)
+        boostValue = std::min<uint32>(boostValue + uint32(singingAmplification), EQ_INSTRUMENT_MAX_BOOST_PERCENT);
 
     // Puretone adds to whatever is being played, or to no instrument at all
     switch (curSpell.FocusBoostType)
@@ -18312,6 +18367,10 @@ void EverQuestMod::ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQ
 bool EverQuestMod::SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData)
 {
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
+
+    // The World of Warcraft start comes as the EverQuest town it goes with (whose guise, alignment and second class the character still takes) and a flag
+    bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
+    createData.StartChoice &= ~EQ_START_CHOICE_WOW_FLAG;
     auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, classMap.EQClassIDBase, createData.StartChoice));
     if (eqRaceStartItr == EQRaceStartsByKey.end())
     {
@@ -18319,6 +18378,17 @@ bool EverQuestMod::SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCre
         return false;
     }
     const EverQuestPlayerCreateInfo& createInfo = eqRaceStartItr->second;
+    const EverQuestPlayerCreateInfo* positionInfo = &createInfo;
+    if (isWoWStart == true)
+    {
+        auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(player->getRace(true), player->getClass(), EQ_START_OPTION_WOW));
+        if (wowStartItr == PlayerCreateInfoStartOptionsByKey.end() || IsMapRestrictedForPlayers(wowStartItr->second.MapID) == true)
+        {
+            LOG_ERROR("module.EverQuest", "EverQuestMod::SetEQRaceStartForNewPlayer got a World of Warcraft start for player {}, whose race {} and class {} have none it can use, so it starts in its EverQuest town", player->GetName(), player->getRace(true), player->getClass());
+        }
+        else
+            positionInfo = &wowStartItr->second;
+    }
 
     uint8 secondClass = createData.SecondClass;
     if (secondClass == 0 || secondClass > 32 || (classMap.EQClassIDEligibleSecondMask & (uint32(1) << (secondClass - 1))) == 0)
@@ -18334,16 +18404,18 @@ bool EverQuestMod::SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCre
         "`eqStartSecondClass` = {1}, `eqHairStyle` = {6}, `eqHairColor` = {7}, `eqFacialHair` = {8}, `eqEyeColor` = {9}",
         guid, secondClass, createInfo.StartOption, createData.Face, createData.EQRaceID, createData.StartChoice, createData.HairStyle, createData.HairColor, createData.FacialHair, createData.EyeColor);
 
-    // The bind is the hall, as it is for a town picked in the Origins box
+    // The Hearthstone's bind is the hall (or the World of Warcraft start), as it is for a town picked in the Origins box.  The EverQuest bind is set at first login,
+    // and is always the EverQuest town
     CharacterDatabase.Execute("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) VALUES ({}, {}, {}, {}, {}, {})",
-        guid, createInfo.MapID, createInfo.ZoneID, createInfo.PositionX, createInfo.PositionY, createInfo.PositionZ);
+        guid, positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
     CharacterDatabase.DirectExecute("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
-        createInfo.MapID, createInfo.ZoneID, createInfo.PositionX, createInfo.PositionY, createInfo.PositionZ, createInfo.Orientation, guid);
+        positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ, positionInfo->Orientation, guid);
     return true;
 }
 
-// Runs for a character that isn't in the world.  Nothing but the race change can move the EQ race
-void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData)
+// Runs for a character that isn't in the world, on the world thread from the character screen.  A race change and a faction change both go through the
+// EverQuest page, so both move the EQ race, its town (which is only its alignment here, as nobody is moved to it) and the look.  The classes stay as they are
+void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData)
 {
     EverQuestPlayerCreateData createData;
     if (ReadPlayerCreateData(modData, createData) == false)
@@ -18359,26 +18431,6 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool fact
         return;
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(characterEntry->Class);
     uint32 lowGuid = guid.GetCounter();
-    // This runs on the world thread, from the character screen.  The client asks for the character list as soon as it hears of the change, and that list reads
-    // this row straight away, so these writes are made before the success goes out rather than queued (as character creation does)
-    if (factionChange == true)
-    {
-        QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);
-        if (!queryResult)
-            return;
-        uint32 eqRaceID = queryResult->Fetch()[0].Get<uint16>();
-
-        // A character from before the EverQuest page goes by the guise it was given, as the character list shows it, and from now on it keeps that race
-        if (eqRaceID == 0)
-            eqRaceID = GetEQRaceIDForGuiseItem(queryResult->Fetch()[1].Get<uint32>());
-        if (eqRaceID == 0)
-            return;
-        ValidatePlayerCreateLook(eqRaceID, characterEntry->Sex, createData);
-        CharacterDatabase.DirectExecute("UPDATE `mod_everquest_character_settings` SET `eqRace` = {}, `illusionFaceId` = {}, `eqHairStyle` = {}, `eqHairColor` = {}, `eqFacialHair` = {}, `eqEyeColor` = {} WHERE `guid` = {}",
-            eqRaceID, createData.Face, createData.HairStyle, createData.HairColor, createData.FacialHair, createData.EyeColor, lowGuid);
-        return;
-    }
-
     auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, classMap.EQClassIDBase, createData.StartChoice));
     if (eqRaceStartItr == EQRaceStartsByKey.end())
     {
@@ -18387,13 +18439,57 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool fact
     }
     ValidatePlayerCreateLook(createData.EQRaceID, characterEntry->Sex, createData);
 
+    // A guise still worn shows over the EverQuest identity, so the old race's comes off.  The character keeps the spell, and any other race's guise it wears
+    uint32 oldEQRaceID = 0;
+    QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);
+    if (queryResult)
+    {
+        oldEQRaceID = queryResult->Fetch()[0].Get<uint16>();
+        if (oldEQRaceID == 0) // A character from before the EverQuest page goes by the guise it was given
+            oldEQRaceID = GetEQRaceIDForGuiseItem(queryResult->Fetch()[1].Get<uint32>());
+    }
+    if (oldEQRaceID != 0 && oldEQRaceID != createData.EQRaceID)
+        DeleteRacialGuiseAurasForCharacter(lowGuid, oldEQRaceID);
+
     // The EverQuest identity follows the new race, and no guise goes out for it (AddRacialGuiseItemForPlayer); one already given stays with the character.  The row
-    // can be missing for a character that has never been in the world
+    // can be missing for a character that has never been in the world.  The client asks for the character list as soon as it hears of the change, and that list
+    // reads this row straight away, so it's written before the success goes out rather than queued (as character creation does)
     CharacterDatabase.DirectExecute("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`, `startOption`, `illusionFaceId`, `issuedIllusionItemId`, `eqRace`, `eqStartChoice`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`) "
         "VALUES ({0}, {1}, {1}, 0, {2}, {3}, 0, {4}, {5}, {6}, {7}, {8}, {10}) ON DUPLICATE KEY UPDATE `startOption` = {2}, `illusionFaceId` = {3}, "
         "`issuedIllusionItemId` = IF(`issuedIllusionItemId` = {9}, `issuedIllusionItemId`, 0), `eqRace` = {4}, `eqStartChoice` = {5}, `eqHairStyle` = {6}, `eqHairColor` = {7}, `eqFacialHair` = {8}, `eqEyeColor` = {10}",
         lowGuid, classMap.EQClassIDDefaultSecond, eqRaceStartItr->second.StartOption, createData.Face, createData.EQRaceID, createData.StartChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
         eqRaceStartItr->second.IllusionItemID, createData.EyeColor);
+}
+
+// The saved auras of a race's guise, for a character that isn't in the world
+void EverQuestMod::DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID)
+{
+    std::string spellList;
+    for (auto const& guiseItemPair : EQRaceIDsByGuiseItemID)
+    {
+        if (guiseItemPair.second != eqRaceID)
+            continue;
+        ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemPair.first);
+        if (guiseItemTemplate == nullptr)
+            continue;
+        for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+        {
+            int32 guiseSpellID = guiseItemTemplate->Spells[i].SpellId;
+            if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
+                continue;
+            EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
+            for (uint32 spellID : { uint32(guiseSpellID), guiseSpell.MaleFormSpellID, guiseSpell.FemaleFormSpellID })
+            {
+                if (spellID == 0)
+                    continue;
+                if (spellList.empty() == false)
+                    spellList += ',';
+                spellList += std::to_string(spellID);
+            }
+        }
+    }
+    if (spellList.empty() == false)
+        CharacterDatabase.DirectExecute("DELETE FROM `character_aura` WHERE `guid` = {} AND `spell` IN ({})", lowGuid, spellList);
 }
 
 // Runs for a character that isn't in the world, on the world thread from the character screen, once a paid appearance change is committed.  The EQ look was
@@ -18553,11 +18649,12 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
 {
     EverQuestPlayerControllerData controllerData;
     controllerData.GUID = player->GetGUID().GetCounter();
-    QueryResult queryResult = CharacterDatabase.Query("SELECT nextSecondaryClass, currentSecondaryClass, secondaryExpPool, illusionFaceId, showBardPulse, issuedIllusionItemId, hideWoWGear, dungeonMode, adventurerDisqualified, deathExpLost, deathExpRestGranted, deathExpLostClass, hailWindowOnRightClick, showDispelMessage, dispelMessageColor, pendingStartItemEQClass, mentorshipRole, mentorshipRealLevel, mentorshipRealExp, mentorshipBankedProgress, druidFormBear, druidFormCat, druidFormTravel, druidFormTree, druidFormMoonkin, mentorshipPetNumber, mentorshipPetLevel, moveWhileCasting, showMezBreakMessage FROM mod_everquest_character_settings WHERE guid = {}", player->GetGUID().GetCounter());
+    QueryResult queryResult = CharacterDatabase.Query("SELECT nextSecondaryClass, currentSecondaryClass, secondaryExpPool, illusionFaceId, showBardPulse, issuedIllusionItemId, hideWoWGear, dungeonMode, adventurerDisqualified, deathExpLost, deathExpRestGranted, deathExpLostClass, hailWindowOnRightClick, showDispelMessage, dispelMessageColor, pendingStartItemEQClass, mentorshipRole, mentorshipRealLevel, mentorshipRealExp, mentorshipBankedProgress, druidFormBear, druidFormCat, druidFormTravel, druidFormTree, druidFormMoonkin, mentorshipPetNumber, mentorshipPetLevel, moveWhileCasting, showMezBreakMessage, mountInertia FROM mod_everquest_character_settings WHERE guid = {}", player->GetGUID().GetCounter());
     if (!queryResult || queryResult->GetRowCount() == 0)
     {
         const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
         controllerData.MoveWhileCasting = true;
+        controllerData.MountInertia = true;
         controllerData.CurrentSecondClass = classMap.EQClassIDDefaultSecond;
         controllerData.NextSecondClass = classMap.EQClassIDDefaultSecond;
         controllerData.SecondaryExpPool = 0;
@@ -18624,6 +18721,7 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
         controllerData.MentorshipPetRealLevel = fields[26].Get<uint8>();
         controllerData.MoveWhileCasting = fields[27].Get<bool>();
         controllerData.ShowMezBreakMessage = fields[28].Get<bool>();
+        controllerData.MountInertia = fields[29].Get<bool>();
     }
 
     // Kept in a table of its own rather than with the settings, since every secondary class profile has its own level and talent build
@@ -18948,6 +19046,55 @@ void EverQuestMod::SaveMoveWhileCastingForPlayer(Player* player)
 bool EverQuestMod::IsMoveWhileCastingEnabledForPlayer(Player* player)
 {
     EverQuestPlayerMoveWhileCastingState* state = player->CustomData.Get<EverQuestPlayerMoveWhileCastingState>(EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING);
+    if (state == nullptr)
+        return true;
+    return state->Enabled;
+}
+
+bool EverQuestMod::GetMountInertiaForPlayer(Player* player)
+{
+    return GetOrLoadActivePlayerClassControllerData(player)->MountInertia;
+}
+
+void EverQuestMod::SetMountInertiaForPlayer(Player* player, bool mountInertia)
+{
+    GetOrLoadActivePlayerClassControllerData(player)->MountInertia = mountInertia;
+    SaveMountInertiaForPlayer(player);
+    RefreshMountInertiaStateForPlayer(player);
+}
+
+void EverQuestMod::RefreshMountInertiaStateForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return;
+    bool mountInertia = GetMountInertiaForPlayer(player);
+    player->CustomData.GetDefault<EverQuestPlayerMountInertiaState>(EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA)->Enabled = mountInertia;
+}
+
+void EverQuestMod::SaveMountInertiaForPlayer(Player* player)
+{
+    EverQuestPlayerControllerData controllerData;
+    {
+        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+        auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
+        if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
+            return;
+        controllerData = controllerDataIt->second;
+    }
+
+    CharacterDatabase.Execute("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`, `mountInertia`) VALUES ({}, {}, {}, {}, {}) ON DUPLICATE KEY UPDATE `mountInertia` = {}",
+        player->GetGUID().GetCounter(),
+        controllerData.CurrentSecondClass,
+        controllerData.NextSecondClass,
+        controllerData.SecondaryExpPool,
+        controllerData.MountInertia == true ? 1 : 0,
+        controllerData.MountInertia == true ? 1 : 0);
+}
+
+// Read on the map thread (the casting slow), so it comes from the copy on the player rather than the controller data
+bool EverQuestMod::IsMountInertiaEnabledForPlayer(Player* player)
+{
+    EverQuestPlayerMountInertiaState* state = player->CustomData.Get<EverQuestPlayerMountInertiaState>(EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA);
     if (state == nullptr)
         return true;
     return state->Enabled;
@@ -19836,9 +19983,9 @@ void EverQuestMod::SendPlayerOptionsToPlayer(Player* player)
         controllerData = controllerDataIt->second;
     }
 
-    // Newer settings go on the end (move while casting, then the mesmerize break message), so an options page from before them still reads every field ahead.
+    // Newer settings go on the end (move while casting, then the mesmerize break message, then horse inertia), so an options page from before them still reads every field ahead.
     // The face goes out without its head variant (stored as variant * 10 + face): the page edits only the face against IllusionMaxFaceIndex, and .eqface keeps the variant
-    std::string addonMessage = fmt::format("EQOPTIONS\t{}\t{}\t{}\t{}\t{}\t{}\t{:06X}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+    std::string addonMessage = fmt::format("EQOPTIONS\t{}\t{}\t{}\t{}\t{}\t{}\t{:06X}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         controllerData.IllusionFaceID % EQ_ILLUSION_FACE_HEAD_VARIANT_STEP,
         IllusionMaxFaceIndex,
         controllerData.ShowBardPulse == true ? 1 : 0,
@@ -19852,7 +19999,8 @@ void EverQuestMod::SendPlayerOptionsToPlayer(Player* player)
         controllerData.DruidFormTree,
         controllerData.DruidFormMoonkin,
         controllerData.MoveWhileCasting == true ? 1 : 0,
-        controllerData.ShowMezBreakMessage == true ? 1 : 0);
+        controllerData.ShowMezBreakMessage == true ? 1 : 0,
+        controllerData.MountInertia == true ? 1 : 0);
     WorldPacket data;
     ChatHandler::BuildChatPacket(data, CHAT_MSG_SYSTEM, LANG_ADDON, nullptr, nullptr, addonMessage);
     player->GetSession()->SendPacket(&data);
@@ -22107,7 +22255,7 @@ void EverQuestMod::EnsureCrossClassExemptSpellIDsBuilt()
     {
         if (skillLineAbility == nullptr)
             continue;
-        if (ConfigCrossClassIncludeSkillIDs.find(skillLineAbility->SkillLine) != ConfigCrossClassIncludeSkillIDs.end())
+        if (IsCrossClassSkillID(skillLineAbility->SkillLine) == true)
             CrossClassExemptSpellIDs.insert(skillLineAbility->Spell);
         if (IsRacialSkillID(skillLineAbility->SkillLine) == true)
             RacialSpellIDs.insert(skillLineAbility->Spell);
@@ -22233,7 +22381,7 @@ bool EverQuestMod::IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLev
         {
             if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
                 continue;
-            if (ConfigCrossClassIncludeSkillIDs.find((uint32)spellInfo->Effects[i].MiscValue) != ConfigCrossClassIncludeSkillIDs.end())
+            if (IsCrossClassSkillID((uint32)spellInfo->Effects[i].MiscValue) == true)
                 return true;
         }
 
@@ -22300,11 +22448,74 @@ bool EverQuestMod::IsSkillExemptFromClassMove(uint32 skillID)
     if (IsRacialSkillID(skillID) == true)
         return true;
 
-    // Shared skills (mounts/riding, tradeskills, etc.) configured to persist across secondary classes
-    if (ConfigCrossClassIncludeSkillIDs.find(skillID) != ConfigCrossClassIncludeSkillIDs.end())
-        return true;
+    // Shared skills (mounts/riding, tradeskills, etc.) persist across secondary classes
+    return IsCrossClassSkillID(skillID);
+}
 
+// Professions and riding belong to the character whatever the config says (a config with no list of shared skills used to take every profession
+// away at a class change).  The config adds to them
+bool EverQuestMod::IsCrossClassSkillID(uint32 skillID)
+{
+    if (IsProfessionOrRidingSkill(skillID) == true)
+        return true;
+    return ConfigCrossClassIncludeSkillIDs.find(skillID) != ConfigCrossClassIncludeSkillIDs.end();
+}
+
+// A spell that teaches a profession or riding, or belongs to one (recipes, gathering and the like)
+bool EverQuestMod::IsProfessionOrRidingSpellID(uint32 spellID)
+{
+    SkillLineAbilityMapBounds skillLineBounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellID);
+    for (SkillLineAbilityMap::const_iterator itr = skillLineBounds.first; itr != skillLineBounds.second; ++itr)
+        if (IsProfessionOrRidingSkill(itr->second->SkillLine) == true)
+            return true;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+    if (spellInfo == nullptr)
+        return false;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
+            continue;
+        if (IsProfessionOrRidingSkill((uint32)spellInfo->Effects[i].MiscValue) == true)
+            return true;
+    }
     return false;
+}
+
+// Gives back the professions and riding that were set aside with a secondary class (see IsCrossClassSkillID), whichever class that was
+void EverQuestMod::RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction)
+{
+    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
+    QueryResult skillQueryResult = CharacterDatabase.Query("SELECT DISTINCT `skill` FROM `mod_everquest_character_class_skills` WHERE `guid` = {}", playerGUIDCounter);
+    if (skillQueryResult)
+    {
+        do
+        {
+            uint32 skillID = skillQueryResult->Fetch()[0].Get<uint32>();
+            if (IsProfessionOrRidingSkill(skillID) == false)
+                continue;
+
+            // One learned again since keeps the better of the two
+            transaction->Append("INSERT INTO `character_skills` (`guid`, `skill`, `value`, `max`) SELECT `guid`, `skill`, MAX(`value`), MAX(`max`) FROM `mod_everquest_character_class_skills` WHERE `guid` = {} AND `skill` = {} GROUP BY `guid`, `skill` "
+                "ON DUPLICATE KEY UPDATE `value` = GREATEST(`character_skills`.`value`, VALUES(`value`)), `max` = GREATEST(`character_skills`.`max`, VALUES(`max`))", playerGUIDCounter, skillID);
+            transaction->Append("DELETE FROM `mod_everquest_character_class_skills` WHERE `guid` = {} AND `skill` = {}", playerGUIDCounter, skillID);
+        } while (skillQueryResult->NextRow());
+    }
+
+    QueryResult spellQueryResult = CharacterDatabase.Query("SELECT DISTINCT `spell` FROM `mod_everquest_character_class_spell` WHERE `guid` = {}", playerGUIDCounter);
+    if (spellQueryResult)
+    {
+        do
+        {
+            uint32 spellID = spellQueryResult->Fetch()[0].Get<uint32>();
+            if (IsProfessionOrRidingSpellID(spellID) == false)
+                continue;
+
+            // From the rows as they are by then, as the outgoing class's old ones are cleared earlier in the transaction
+            transaction->Append("INSERT IGNORE INTO `character_spell` (`guid`, `spell`, `specMask`) SELECT DISTINCT `guid`, `spell`, {} FROM `mod_everquest_character_class_spell` WHERE `guid` = {} AND `spell` = {}", (uint32)SPEC_MASK_ALL, playerGUIDCounter, spellID);
+            transaction->Append("DELETE FROM `mod_everquest_character_class_spell` WHERE `guid` = {} AND `spell` = {}", playerGUIDCounter, spellID);
+        } while (spellQueryResult->NextRow());
+    }
 }
 
 void EverQuestMod::MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction)
@@ -22583,6 +22794,7 @@ void EverQuestMod::AppendClassSwitchToTransaction(Player* player, uint8 nextSeco
     MoveAuraToModAuraTable(player, transaction);
     MoveEquipToModInventoryTable(player, transaction);
     MoveQuestDataToModQuestTables(player, transaction);
+    RestoreStoredProfessions(player, transaction);
 
     // Update pet references
     transaction->Append("UPDATE character_pet SET eq_owner = {}, eq_eqclass = {} WHERE owner = {}", player->GetGUID().GetCounter(), GetCurrentSecondEQClassForPlayer(player), player->GetGUID().GetCounter());

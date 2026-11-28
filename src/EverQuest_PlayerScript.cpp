@@ -929,12 +929,12 @@ public:
         EverQuest->SetInitialCreatePositionForPlayer(player);
     }
 
-    void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData) override
+    void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool /*factionChange*/, std::vector<uint8> const& modData) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->HandleCharacterFactionOrRaceChange(guid, factionChange, modData);
+        EverQuest->HandleCharacterFactionOrRaceChange(guid, modData);
     }
 
     void OnPlayerCharCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender) override
@@ -1027,6 +1027,7 @@ public:
 
         // Copy the move while casting setting onto the player for the map thread, and set the in game options page with what this character is actually set to
         EverQuest->RefreshMoveWhileCastingStateForPlayer(player);
+        EverQuest->RefreshMountInertiaStateForPlayer(player);
         EverQuest->SendPlayerOptionsToPlayer(player);
 
         // A character that logged out inside a private dungeon copy is still in it, and the map entry announcement could not be sent while loading
@@ -1334,7 +1335,7 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // A horse can't follow into an indoor zone, and fades on a map that doesn't take one
+        // No mount follows into an indoor EQ zone, and an EQ horse fades on a map that doesn't take one
         EverQuest->RemoveEQMountWhereNotAllowed(player);
 
         // Some zones hold everyone to the ground.  This is also the login into one, since logging in adds the player to the map

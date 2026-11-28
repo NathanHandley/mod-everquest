@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              146
+#define EQ_MOD_VERSION                              147
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -288,6 +288,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_SPELLDUMMYTYPE_DEATHSAVE                 32      // MiscValueB 1 is a partial heal, 2 a full one
 #define EQ_SPELLDUMMYTYPE_SHADOWSTEP                33
 #define EQ_SPELLDUMMYTYPE_RECLAIMPET                34
+#define EQ_SPELLDUMMYTYPE_BARDSINGINGAMPLIFICATION  35      // Amount is the percent added to sung songs (Luclin on too)
 #define EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT      75
 #define EQ_SHADOW_STEP_DISTANCE_IN_YARDS            10.0f
 #define EQ_DEATH_SAVE_CHANCE_PERCENT                48      // TAKP's formula at 150 Charisma, which WoW has no stat for
@@ -357,6 +358,8 @@ struct BuildValuesCachePosPointers;
 #define EQ_WOW_FLAT_ATTACK_POWER_DEBUFF_SPELL_GROUP_ID  1062 // WOW's stock "AP Debuffs" group (Demoralizing Shout/Roar, Vindication, Curse of Weakness)
 
 #define EQ_START_OPTION_SHAR_VAHL                   1
+#define EQ_START_OPTION_WOW                         2   // The World of Warcraft start of the race, only offered on the EverQuest page
+#define EQ_START_CHOICE_WOW_FLAG                    0x80 // Set on the EverQuest page's start choice when the character starts at its World of Warcraft start
 #define EQ_PET_NAMING_TYPE_PET                      0
 #define EQ_PET_NAMING_TYPE_FAMILIAR                 1
 #define EQ_PET_NAMING_TYPE_WARDER                   2
@@ -570,6 +573,7 @@ enum EverQuestLossOfControlCategory
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
+#define EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA           "EQMountInertia"
 #define EQ_PLAYER_CUSTOMDATA_ITEMENCHANTMEMORY      "EQItemEnchantMemory"
 #define EQ_PLAYER_CUSTOMDATA_CLIENTMOVESTATE        "EQClientMoveState"
 #define EQ_PLAYER_CUSTOMDATA_TRAP                   "EQTrap"
@@ -621,6 +625,7 @@ public:
     bool AuraStaysOnSecondaryClassSwitch = false;
     uint32 MinTargetLevel = 0;
     uint32 MaxCreatureTargetLevel = 0;
+    bool BlockedOnRaidBossTargets = false;  // A class's highest crowd control, which has no level cap but can't be used on raid bosses or minibosses
     int32 ResistDiff = 0;
     uint32 HasteType = EQ_HASTE_TYPE_NONE;
     int32 ModFactionRepValue = 0;
@@ -1276,6 +1281,13 @@ public:
     bool Enabled = true;
 };
 
+// The horse inertia setting, copied onto the player so the map thread reads it without the runtime state lock
+class EverQuestPlayerMountInertiaState : public DataMap::Base
+{
+public:
+    bool Enabled = true;
+};
+
 class EverQuestRememberedItemEnchant
 {
 public:
@@ -1869,6 +1881,7 @@ struct EverQuestPlayerControllerData
     uint32 DispelMessageColor = EQ_DISPEL_MESSAGE_DEFAULT_COLOR;
     bool ShowMezBreakMessage = true;
     bool MoveWhileCasting = true;
+    bool MountInertia = true;
     bool AdventurerDisqualified = false;
     uint32 DeathExpLost = 0;
     uint32 DeathExpRestGranted = 0;
@@ -2548,6 +2561,7 @@ public:
     void ClearStaleMirrorImageFlagForPlayer(Player* player);
     bool IsSpellBlockedByMinTargetLevel(uint32 spellID, Unit* target, Unit* caster, bool isCastFromItem);
     bool IsSpellBlockedByMaxCreatureTargetLevel(uint32 spellID, Unit* target, Unit* caster);
+    bool IsSpellBlockedOnRaidBossTarget(uint32 spellID, Unit* target, Unit* caster);
     void CastWeaponProcSpell(Player* player, Unit* victim, uint32 spellID);
     bool IsCastingWeaponProcSpell();
     bool IsCreatureCharmBlockedByCharmLimits(uint32 spellID, Unit* target, Unit* caster);
@@ -2785,7 +2799,8 @@ public:
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
-    void HandleCharacterFactionOrRaceChange(ObjectGuid guid, bool factionChange, std::vector<uint8> const& modData);
+    void HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData);
+    void DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID);
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
@@ -3170,6 +3185,11 @@ public:
     void SaveMoveWhileCastingForPlayer(Player* player);
     void RefreshMoveWhileCastingStateForPlayer(Player* player);
     bool IsMoveWhileCastingEnabledForPlayer(Player* player);
+    bool GetMountInertiaForPlayer(Player* player);
+    void SetMountInertiaForPlayer(Player* player, bool mountInertia);
+    void SaveMountInertiaForPlayer(Player* player);
+    void RefreshMountInertiaStateForPlayer(Player* player);
+    bool IsMountInertiaEnabledForPlayer(Player* player);
     bool GetShowDispelMessageForPlayer(Player* player);
     void SetShowDispelMessageForPlayer(Player* player, bool showDispelMessage);
     void SaveShowDispelMessageForPlayer(Player* player);
@@ -3294,6 +3314,9 @@ public:
     void BuildDeathKnightSpellMinLevels(const unordered_set<uint32>& autoGrantedSpellIDs);
     bool IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLevel);
     bool IsSkillExemptFromClassMove(uint32 skillID);
+    bool IsCrossClassSkillID(uint32 skillID);
+    bool IsProfessionOrRidingSpellID(uint32 spellID);
+    void RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction);
     void MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction);
     void ReplaceModClassActionCopy(Player* player, CharacterDatabaseTransaction& transaction);
     void MoveGlyphsToModGlyhpsTable(Player* player, CharacterDatabaseTransaction& transaction);
