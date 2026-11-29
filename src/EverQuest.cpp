@@ -8185,6 +8185,39 @@ AuraEffect* EverQuestMod::GetTrackedAuraEffectOnUnit(Unit* unit, uint32 spellID,
     return auraApplication->GetBase()->GetEffect(effectIndex);
 }
 
+// The haste cap and the attack power rule move a buff's amount elsewhere (a buff held back has zero, and the one carrying the haste total has more than its
+// own), so the core's highest only spell group rule has to compare what each buff is worth by itself.  Otherwise a weak haste clicky replaces a far better
+// buff that is only held back, and a better buff is refused by one that carries the total
+int32 EverQuestMod::GetExclusiveAuraAmountForEffect(Unit const* target, AuraEffect const* auraEffect)
+{
+    Unit* unit = const_cast<Unit*>(target);
+    uint64 trackingKey = GetAuraEffectTrackingKeyForUnit(unit);
+    uint32 spellID = auraEffect->GetId();
+    uint8 effectIndex = auraEffect->GetEffIndex();
+    ObjectGuid casterGUID = auraEffect->GetCasterGUID();
+
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    auto hasteMapIter = EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID.find(trackingKey);
+    if (hasteMapIter != EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID.end())
+    {
+        auto hasteIter = hasteMapIter->second.find(unit->GetGUID());
+        if (hasteIter != hasteMapIter->second.end())
+            for (EverQuestUnitHasteAuraEffect const& trackedEffect : hasteIter->second)
+                if (trackedEffect.SpellID == spellID && trackedEffect.EffectIndex == effectIndex && trackedEffect.CasterGUID == casterGUID)
+                    return trackedEffect.NaturalAmount;
+    }
+    auto attackPowerMapIter = EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID.find(trackingKey);
+    if (attackPowerMapIter != EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID.end())
+    {
+        auto attackPowerIter = attackPowerMapIter->second.find(unit->GetGUID());
+        if (attackPowerIter != attackPowerMapIter->second.end())
+            for (EverQuestUnitAttackPowerAuraEffect const& trackedEffect : attackPowerIter->second)
+                if (trackedEffect.SpellID == spellID && trackedEffect.EffectIndex == effectIndex && trackedEffect.CasterGUID == casterGUID)
+                    return trackedEffect.NaturalAmount;
+    }
+    return auraEffect->GetAmount();
+}
+
 void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* aura)
 {
     if (ConfigSpellHasteCapEnabled == false)

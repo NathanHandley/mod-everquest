@@ -119,6 +119,13 @@ static bool IsEverQuestHealTickThreatless(AuraEffect const* auraEffect)
     return maxDuration <= 0 || maxDuration > 30000;
 }
 
+static int32 GetEverQuestExclusiveAuraAmount(Unit const* target, AuraEffect const* auraEffect)
+{
+    if (EverQuest->IsEnabled == false)
+        return auraEffect->GetAmount();
+    return EverQuest->GetExclusiveAuraAmountForEffect(target, auraEffect);
+}
+
 // An EQ pet whose owner hovers over a spot with no ground comes in at its owner, on a Luclin server
 static bool ShouldEverQuestPetLoadAtOwner(Pet const* pet)
 {
@@ -213,6 +220,7 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::PetLoadAtOwnerSelector = ShouldEverQuestPetLoadAtOwner;
     EverQuestMovementHooks::SpellInstaKillHandler = HandleEverQuestSpellInstaKill;
     EverQuestMovementHooks::HealTickThreatless = IsEverQuestHealTickThreatless;
+    EverQuestMovementHooks::ExclusiveAuraAmount = GetEverQuestExclusiveAuraAmount;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;

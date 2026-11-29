@@ -2630,6 +2630,7 @@ public:
     void UntrackEQHasteAurasAndEnforceCapOnAuraRemove(Unit* unit, Aura* aura);
     void EnforceEQHastePercentCapOnUnit(Unit* unit, vector<EverQuestUnitHasteAuraEffect>& trackedHasteAuraEffects);
     float GetEQHasteCapPercentForUnit(Unit* unit);
+    int32 GetExclusiveAuraAmountForEffect(Unit const* target, AuraEffect const* auraEffect);
     bool DoesAuraHaveAttackPowerEffect(Aura* aura);
     bool IsHighestOnlyAttackPowerSpell(uint32 spellID);
     void TrackAttackPowerAurasAndEnforceHighestOnlyOnAuraApply(Unit* unit, Aura* aura);
