@@ -18,6 +18,7 @@
 #include "EQMovementHooks.h"
 #include "EverQuest.h"
 #include "EverQuest_MovementGenerator.h"
+#include "ObjectMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 
@@ -126,6 +127,18 @@ static int32 GetEverQuestExclusiveAuraAmount(Unit const* target, AuraEffect cons
     return EverQuest->GetExclusiveAuraAmountForEffect(target, auraEffect);
 }
 
+// EverQuest spells cost a flat amount of mana whoever casts them, but the converter writes it as a percent of base mana, and base mana differs by class (a
+// Death Knight's is far above a Mage's, with a smaller pool).  So every class pays the percent of the Mage's base mana at its level.  The client does the same
+// for the same spell ID range (Spell_C_GetPowerCost)
+static uint32 GetEverQuestSpellBaseMana(Unit const* caster, SpellInfo const* spellInfo, uint32 baseMana)
+{
+    if (EverQuest->IsEnabled == false || caster->IsPlayer() == false || spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMax)
+        return baseMana;
+    PlayerClassLevelInfo mageLevelInfo;
+    sObjectMgr->GetPlayerClassLevelInfo(CLASS_MAGE, caster->GetLevel(), &mageLevelInfo);
+    return mageLevelInfo.basemana != 0 ? mageLevelInfo.basemana : baseMana;
+}
+
 // An EQ pet whose owner hovers over a spot with no ground comes in at its owner, on a Luclin server
 static bool ShouldEverQuestPetLoadAtOwner(Pet const* pet)
 {
@@ -221,6 +234,7 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::SpellInstaKillHandler = HandleEverQuestSpellInstaKill;
     EverQuestMovementHooks::HealTickThreatless = IsEverQuestHealTickThreatless;
     EverQuestMovementHooks::ExclusiveAuraAmount = GetEverQuestExclusiveAuraAmount;
+    EverQuestMovementHooks::SpellBaseMana = GetEverQuestSpellBaseMana;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;
