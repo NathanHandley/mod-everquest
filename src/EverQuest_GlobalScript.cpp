@@ -94,6 +94,9 @@ public:
         if (EverQuest->IsSpellAnEQSpell(spell->Id) == false)
             return;
 
+        // Outdoor only spells are refused indoors by this module rather than taken off by the core
+        EverQuest->RegisterOutdoorOnlySpell(spell);
+
         // Remember which spells an EQ rogue weapon poison actually procs, so the rogue poison talents can recognize one
         EverQuest->RegisterEQWeaponPoisonProcSpells(spell);
 
