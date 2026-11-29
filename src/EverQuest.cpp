@@ -14457,7 +14457,7 @@ void EverQuestMod::LoadZoneData()
     InstanceDungeonMapIDs.clear();
     OpenWorldMapIDByInstanceMapID.clear();
 
-    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless FROM mod_everquest_zone;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast FROM mod_everquest_zone;");
     if (queryResult)
     {
         do
@@ -14474,6 +14474,7 @@ void EverQuestMod::LoadZoneData()
             zone.AllowEQMount = fields[7].Get<uint8>() != 0;
             zone.AllowEQLevitate = fields[8].Get<uint8>() != 0;
             zone.IsAirless = fields[9].Get<uint8>() != 0;
+            zone.AllowOutdoorCast = fields[10].Get<uint8>() != 0;
             ZoneByMapID[zone.MapID] = zone;
             HighestZoneExpansionID = std::max(HighestZoneExpansionID, zone.ExpansionID);
             if (zone.InstanceRaidLowMapID != 0)
@@ -14709,23 +14710,38 @@ static bool IsEQHorseSpell(SpellInfo const* spellInfo)
     return false;
 }
 
-// An EQ horse goes only to the EQ zones that take one.  Those are EQ's outdoor zones, where its outdoor only spells (Spirit of Wolf, Summon Horse) can be cast,
-// and WoW can't tell the rest are indoors, as every EQ zone is built as outdoors.  So in them nothing outdoor only is cast, a WoW mount included
+// EQ's outdoor only spells (its zone type 1: Spirit of Wolf, the wolf forms, Summon Horse) are refused where EQ can't cast them, and nothing more: EQ never
+// takes one off because its owner went inside.  The core takes off any aura of a SPELL_ATTR0_ONLY_OUTDOORS spell on going indoors, so the attribute comes off
+// the server's copy and this module refuses the cast instead.  Mounts keep it (they don't ride indoors), and so do bard songs: a song is cast over and over
+// for as long as it is sung, so it stops where it can't be cast.  The client's own data keeps the attribute
+void EverQuestMod::RegisterOutdoorOnlySpell(SpellInfo* spellInfo)
+{
+    if (spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
+        return;
+    OutdoorOnlySpellIDs.insert(spellInfo->Id);
+    if (spellInfo->HasAura(SPELL_AURA_MOUNTED) == false && GetSpellDataForSpellID(spellInfo->Id).PeriodicAuraSpellID == 0)
+        spellInfo->Attributes &= ~SPELL_ATTR0_ONLY_OUTDOORS;
+}
+
+// EQ decides indoors by the zone: its castoutdoor flag, with Sanctus Seru also refusing horses.  WoW can't tell, as every EQ zone is built as outdoors.  Off
+// EQ's maps the building the caster stands in decides, as for any WoW spell
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
     SpellInfo const* spellInfo = spell->GetSpellInfo();
     bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
-    if (isEQHorseSpell == false && spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
+    bool isMountSpell = spellInfo->HasAura(SPELL_AURA_MOUNTED);
+    bool isOutdoorOnlySpell = spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == true || OutdoorOnlySpellIDs.find(spellInfo->Id) != OutdoorOnlySpellIDs.end();
+    if (isEQHorseSpell == false && isOutdoorOnlySpell == false)
         return false;
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter == ZoneByMapID.end())
     {
-        if (isEQHorseSpell == false)
+        if (isEQHorseSpell == false && player->IsOutdoors() == true)
             return false;
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
     }
-    if (zoneIter->second.AllowEQMount == false)
+    if ((isMountSpell == true ? zoneIter->second.AllowEQMount : zoneIter->second.AllowOutdoorCast) == false)
     {
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -14742,10 +14758,23 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
-// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps.  Arriving there also ends an outdoor only song, which can't
+// be sung on.  Every other outdoor only effect stays
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
+    if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowOutdoorCast == false)
+    {
+        std::vector<uint32> songSpellIDs;
+        for (auto const& appliedAuraItr : player->GetAppliedAuras())
+        {
+            uint32 spellID = appliedAuraItr.second->GetBase()->GetId();
+            if (OutdoorOnlySpellIDs.find(spellID) != OutdoorOnlySpellIDs.end() && GetSpellDataForSpellID(spellID).PeriodicAuraSpellID != 0)
+                songSpellIDs.push_back(spellID);
+        }
+        for (uint32 spellID : songSpellIDs)
+            player->RemoveAurasDueToSpell(spellID);
+    }
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
     if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
