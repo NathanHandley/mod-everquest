@@ -19,6 +19,7 @@
 #include "EverQuest.h"
 #include "EverQuest_MovementGenerator.h"
 #include "Spell.h"
+#include "SpellAuraEffects.h"
 
 // A worn focus lowers what the wearer's spells cost
 static int32 ModifyEverQuestSpellPowerCost(Spell const* spell, int32 powerCost)
@@ -106,6 +107,16 @@ static float ModifyEverQuestSpellThreat(Unit const* caster, SpellInfo const* spe
     int32 percent = int32(EverQuest->GetItemFocusPercentForPlayer(player, EQ_ITEM_FOCUS_TYPE_HATE_INCREASE, spellInfo));
     percent -= int32(EverQuest->GetItemFocusPercentForPlayer(player, EQ_ITEM_FOCUS_TYPE_HATE_DECREASE, spellInfo));
     return threat * std::max(0.0f, float(100 + percent) / 100.0f);
+}
+
+// EverQuest's long heals over time, the ones whose ticks show no floating number (lasting over 30 seconds or until cancelled, as the client decides it),
+// draw no aggro to the healer as they tick
+static bool IsEverQuestHealTickThreatless(AuraEffect const* auraEffect)
+{
+    if (EverQuest->IsEnabled == false || EverQuest->IsSpellAnEQSpell(auraEffect->GetId()) == false)
+        return false;
+    int32 maxDuration = auraEffect->GetBase()->GetMaxDuration();
+    return maxDuration <= 0 || maxDuration > 30000;
 }
 
 // An EQ pet whose owner hovers over a spot with no ground comes in at its owner, on a Luclin server
@@ -201,6 +212,7 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::SpellThreatModifier = ModifyEverQuestSpellThreat;
     EverQuestMovementHooks::PetLoadAtOwnerSelector = ShouldEverQuestPetLoadAtOwner;
     EverQuestMovementHooks::SpellInstaKillHandler = HandleEverQuestSpellInstaKill;
+    EverQuestMovementHooks::HealTickThreatless = IsEverQuestHealTickThreatless;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;
