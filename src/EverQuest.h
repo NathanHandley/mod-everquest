@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              147
+#define EQ_MOD_VERSION                              148
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -642,6 +642,7 @@ public:
     uint32 LearnLevel = 0; // The level a player learns it at, which BaseLevel doesn't hold for a spell whose growth is anchored at level 60
     uint32 EQSpellID = 0;
     uint32 FocusTraits = 0; // What item focus limits ask about the EQ spell, set by the converter's SpellFocusTraits
+    uint32 IdentityTraitSpellID = 0; // On a racial guise's form spell: the hidden aura with the vision and regeneration that race's illusion has, for the identity look
     bool IsEQPartialResistCapable = false; // TAKP IsPartialCapableSpell, so only a deep resist roll fully resists it
 };
 
@@ -2297,6 +2298,7 @@ public:
     unordered_map<uint64, uint32> IllusionGenericItemDisplayIDsByLookupKey; // (ChrRaceID, gender, WoW inventory type, WoW armor subclass) - untinted native display for WoW items worn in illusion forms, loaded once at startup, read-only after
     uint32 IllusionMaxFaceIndex; // Highest selectable illusion face index across the dressable character models
     unordered_set<uint32> IllusionFormSpellIDs;
+    unordered_set<uint32> IdentityTraitSpellIDs; // Filled with the spell data and only read after
     unordered_map<uint32, vector<EverQuestIllusionObject>> IllusionObjectsByMapID;
     unordered_map<ObjectGuid, EverQuestPlayerIllusionState> PlayerIllusionStatesByPlayerGUID;
     unordered_map<uint32, uint8> CarriedLightTypesByItemTemplateID; // EQ light type of every item that is a light source (nonzero only), loaded once at startup, read-only after
@@ -2518,6 +2520,7 @@ public:
     void ClearMovementCastSnareForPlayer(Player* player);
     void UpdateMovementCastSnareForPlayer(Player* player);
     bool IsIllusionFormSpell(uint32 spellID);
+    void UpdateEQIdentityTraitsForPlayer(Player* player);
     uint32 GetActiveShapeshiftModelIDForPlayer(Player* player);
     void LoadIllusionCharacterData();
     void LoadIllusionItemDisplayData();

@@ -589,6 +589,7 @@ public:
         EverQuest->UpdateClassAurasForPlayer(player, p_time);
         EverQuest->UpdateTrapsForPlayer(player, p_time);
         EverQuest->UpdateEQMountRulesForPlayer(player);
+        EverQuest->UpdateEQIdentityTraitsForPlayer(player);
         EverQuest->CancelMovementCastForMovingPlayer(player, player->isMoving());
         EverQuest->UpdateMovementCastSnareForPlayer(player);
         EverQuest->TeachPetOverflowTemplateSpells(player);

@@ -5499,7 +5499,8 @@ void EverQuestMod::LoadSpellData()
 {
     SpellDataBySpellID.clear();
     BardSongTickSpellIDs.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets FROM mod_everquest_spell ORDER BY SpellID;");
+    IdentityTraitSpellIDs.clear();
+    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
         do
@@ -5546,6 +5547,9 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.EQSpellID = fields[34 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.FocusTraits = fields[35 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.BlockedOnRaidBossTargets = fields[36 + MAX_SPELL_EFFECTS].Get<bool>();
+            everQuestSpell.IdentityTraitSpellID = fields[37 + MAX_SPELL_EFFECTS].Get<uint32>();
+            if (everQuestSpell.IdentityTraitSpellID != 0)
+                IdentityTraitSpellIDs.insert(everQuestSpell.IdentityTraitSpellID);
             SpellDataBySpellID[everQuestSpell.SpellID] = everQuestSpell;
             if (everQuestSpell.PeriodicAuraSpellID != 0)
                 BardSongTickSpellIDs.insert(everQuestSpell.PeriodicAuraSpellID);
@@ -5988,6 +5992,43 @@ void EverQuestMod::UpdateMovementCastSnareForPlayer(Player* player)
 bool EverQuestMod::IsIllusionFormSpell(uint32 spellID)
 {
     return IllusionFormSpellIDs.find(spellID) != IllusionFormSpellIDs.end();
+}
+
+// An identity's EverQuest look (mod-rowow's world identity: a client hidden form spell) is a look alone, and the client never holds a hidden aura.  So what
+// the race's illusion grants (its vision, which the client draws from an aura's marker, and the Troll's regeneration) goes on as an aura of its own, and
+// follows the identity through every way it is put on and taken off.  An illusion cast on the character is what shows then, so its race's rules stand alone
+void EverQuestMod::UpdateEQIdentityTraitsForPlayer(Player* player)
+{
+    if (IdentityTraitSpellIDs.empty() == true)
+        return;
+
+    uint32 wantedSpellID = 0;
+    if (IsInGameIdentityForm(player) == false)
+    {
+        bool hasCastIllusion = false;
+        for (AuraEffect const* transformEffect : player->GetAuraEffectsByType(SPELL_AURA_TRANSFORM))
+        {
+            if (IsSpellAnEQSpell(transformEffect->GetId()) == false)
+                continue;
+            EverQuestSpell const& formSpell = GetSpellDataForSpellID(transformEffect->GetId());
+            if (transformEffect->GetBase()->IsClientHidden() == true)
+            {
+                if (formSpell.IdentityTraitSpellID != 0)
+                    wantedSpellID = formSpell.IdentityTraitSpellID;
+            }
+            else if (formSpell.IllusionFormEQRaceID != 0)
+                hasCastIllusion = true;
+        }
+        if (hasCastIllusion == true)
+            wantedSpellID = 0;
+    }
+
+    for (uint32 traitSpellID : IdentityTraitSpellIDs)
+        if (traitSpellID != wantedSpellID && player->HasAura(traitSpellID) == true)
+            player->RemoveAurasDueToSpell(traitSpellID);
+    if (wantedSpellID != 0 && player->HasAura(wantedSpellID) == false)
+        if (SpellInfo const* traitSpellInfo = sSpellMgr->GetSpellInfo(wantedSpellID))
+            player->AddAura(traitSpellInfo, MAX_EFFECT_MASK, player); // This overload also takes the dead, who keep their identity
 }
 
 void EverQuestMod::LoadIllusionCharacterData()
