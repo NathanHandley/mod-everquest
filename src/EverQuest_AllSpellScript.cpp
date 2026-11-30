@@ -61,6 +61,17 @@ public:
         return EverQuest->GetSpellDataForSpellID(spellInfo->Id).EffectFailChancePercent;
     }
 
+    bool CanPrepare(Spell* spell, SpellCastTargets const* targets, AuraEffect const* /*triggeredByAura*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        // A creature doesn't cast a banish at players at all (EverQuest.Spells.CreatureBanishEnabled), whether from its spell list, a script or a hit proc
+        if (EverQuest->IsCreatureBanishCast(spell, targets) == true)
+            return false;
+        return true;
+    }
+
     void OnSpellIgnoreMinRange(Spell* spell, bool& ignoreMinRange) override
     {
         if (EverQuest->IsEnabled == false)

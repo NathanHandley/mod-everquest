@@ -39,10 +39,23 @@ static bool CanHealSpellTakeItemFocus(SpellInfo const* spellInfo)
     return spellInfo->HasAura(SPELL_AURA_PERIODIC_HEAL) == false && spellInfo->HasAura(SPELL_AURA_OBS_MOD_HEALTH) == false;
 }
 
+// The melee swing being worked out on this thread.  ModifyMeleeDamage isn't told which hand swung, so the swing's start records it, and the
+// weapon's bane goes on once per swing (the core calls ModifyMeleeDamage again for a weapon's second damage entry)
+static thread_local WeaponAttackType BanePendingAttackType = BASE_ATTACK;
+static thread_local bool IsBanePending = false;
+
 class EverQuest_UnitScript : public UnitScript
 {
 public:
     EverQuest_UnitScript() : UnitScript("EverQuest_UnitScript") {}
+
+    bool OnCalculateMeleeDamage(Unit* /*attacker*/, Unit* /*victim*/, CalcDamageInfo* damageInfo) override
+    {
+        IsBanePending = damageInfo != nullptr;
+        if (damageInfo != nullptr)
+            BanePendingAttackType = damageInfo->attackType;
+        return false; // Records only, the core works out the swing
+    }
 
     bool TryHandleBashKickStunChance(Unit* defender, Aura* aura)
     {
@@ -751,6 +764,10 @@ public:
         if (EverQuest->IsSpellDamageFixed(spellInfo->Id) == true)
             return;
 
+        // A spell that hits with a weapon carries that weapon's bane damage
+        if (damage > 0)
+            damage += int32(EverQuest->GetSpellWeaponBaneDamage(attacker, target, spellInfo));
+
         // A worn focus adds to the caster's own spells
         EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, damage);
 
@@ -817,6 +834,13 @@ public:
 
         // Open world raid bosses hit harder than their instanced copies
         EverQuest->ApplyWorldBossMeleeDamageMultiplier(attacker, damage);
+
+        // A weapon's bane damage against its creature type, which is part of the weapon's damage so the class auras below count it too
+        if (IsBanePending == true && damage > 0)
+        {
+            IsBanePending = false;
+            damage += EverQuest->GetWeaponBaneDamage(attacker, target, BanePendingAttackType);
+        }
 
         // Class auras: the Bard's instrument bonus and the Paladin's double damage against undead and demons
         EverQuest->ApplyClassAuraMeleeDamageMods(attacker, target, damage);

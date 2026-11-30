@@ -370,6 +370,20 @@ EverQuest.Spells.CreatureWoWStunImmunityEnabled = True
 
 ###################################################################################################
 #
+# 	EverQuest.Spells.CreatureBanishEnabled
+#		If false, a creature never casts a spell that would teleport a player (or a player's pet)
+#		away, whether from its spell list, a script or a proc on a hit (Trakanon's Touch, The Dain's
+#		Justice, Crusader's Banishment, In Irons, Reality Warp and the like, and any gate, succor or
+#		translocate aimed at a player).  A creature still gates or teleports itself.  If true,
+#		creatures banish as they did in EQ.
+#	Default: False (creatures can't banish players)
+#
+###################################################################################################
+
+EverQuest.Spells.CreatureBanishEnabled = False
+
+###################################################################################################
+#
 # 	EverQuest.Spells.ClassAurasEnabled
 #		If true, every EverQuest class (primary or secondary) keeps its class aura applied and its
 #		class effects active (Mind of Clarity, Agile Fighter, Warmaster and the rest).  The auras
