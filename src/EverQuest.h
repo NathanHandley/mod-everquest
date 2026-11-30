@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              148
+#define EQ_MOD_VERSION                              150
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -407,6 +407,11 @@ struct BuildValuesCachePosPointers;
 #define EQ_KILLSPAWN_ACTION_FOLLOW                  15  // The trigger creature follows the nearest living creature of the target template
 #define EQ_KILLSPAWN_ACTION_ROOT                    16  // The trigger creature is held in place, for one EQ gives a speed of zero
 #define EQ_KILLSPAWN_ACTION_ENDCASTCOMBAT           17  // Only ever queued by a scripted cast, to let go of the combat a creature's one-off spell left between it and a player
+#define EQ_KILLSPAWN_ACTION_SLAY                    18  // The trigger creature kills whoever set the trigger off outright (after casting the row's spell at them for its look, if it has one)
+#define EQ_KILLSPAWN_ACTION_SLAYAREA                19  // Every player within TriggerRadius (flat) of the row's place (the corpse, with SpawnAtCorpse) is killed outright
+#define EQ_KILLSPAWN_ACTION_SLAYHATELIST            20  // Every player on the trigger creature's threat list is killed outright
+#define EQ_KILLSPAWN_ACTION_CALLSPAWNS              21  // The creatures standing on the row's EQ spawn points, within TriggerRadius of the trigger creature if it has one, attack its target
+#define EQ_KILLSPAWN_ACTION_RETURNHOME              22  // The trigger creature drops its fight and its debuffs and is put back on its spawn point at once
 
 #define EQ_SCRIPTED_CAST_COMBAT_END_INTERVAL_MS     2000    // How often the combat left by a scripted cast is let go of, since each tick of a lingering spell brings it back
 #define EQ_SCRIPTED_CAST_COMBAT_END_PASSES          300     // The most passes ever made (ten minutes), for a spell that lingers that long
@@ -438,6 +443,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_KILLSPAWN_TRIGGER_SPAWN                  4   // Fires when the creature appears alive (first spawn, respawn, or its grid loading back in)
 #define EQ_KILLSPAWN_TRIGGER_PROXIMITY              5   // Fires for each player who walks within TriggerRadius
 #define EQ_KILLSPAWN_TRIGGER_HAIL                   6   // Fires when a player talks to the creature
+#define EQ_KILLSPAWN_TRIGGER_COMBATTIMER            7   // Fires every DelayMinMS while the creature is in combat, at its current victim.  Its requirements are judged when it fires
 
 #define EQ_KILLSPAWN_WATCH_FLAG_EVADE               0x01
 #define EQ_KILLSPAWN_WATCH_FLAG_OOCTIMER            0x02
@@ -445,10 +451,12 @@ struct BuildValuesCachePosPointers;
 #define EQ_KILLSPAWN_WATCH_FLAG_PROXIMITY           0x08
 #define EQ_KILLSPAWN_WATCH_FLAG_ROOT                0x10    // Held in place by a root row, which has to be put back whenever a root spell wearing off clears it
 #define EQ_KILLSPAWN_WATCH_FLAG_ATTACKER            0x20    // Can be turned on a player by an attackplayer row, and goes back to its own faction once that fight is over
+#define EQ_KILLSPAWN_WATCH_FLAG_COMBATTIMER         0x40
 #define EQ_KILLSPAWN_ATTACKER_FACTION_GRACE_MS      5000    // How long a creature turned on a player keeps the hostile faction when the fight never actually starts
 #define EQ_KILLSPAWN_PROXIMITY_CHECK_MS             1000    // How often a proximity trigger creature looks for players who walked in
 #define EQ_KILLSPAWN_PROXIMITY_HEIGHT_DIVISOR       3.0f    // The vertical reach of a proximity trigger is its radius divided by this, so it stays on its own floor
 #define EQ_KILLSPAWN_FOLLOW_DISTANCE                2.0f
+#define EQ_KILLSPAWN_NO_Z                           -1000000.0f // A height condition that isn't set
 
 #define EQ_PRESENCE_GROUP_MAX_OTHER_CREATURES       4       
 #define EQ_PRESENCE_GROUP_SUPPRESSED_RESPAWN_IN_SEC 604800  // A week, so a presence group primary held down by a stand-in only comes back when the group asks for it
@@ -761,6 +769,10 @@ public:
     bool IsPersistent = false; // A spawn that stands in for a real spawn point, so the event spawn lifetime backstop leaves it alone
     string SayText;
     unordered_map<uint32, vector<ObjectGuid::LowType>> TargetSpawnIDsByMapID; // Spawn rows differ between the open world zone and its raid instance copy, so respawn targets resolve per map
+    float TriggerMinZ = EQ_KILLSPAWN_NO_Z;      // The row only fires while the trigger creature stands at or above this height
+    float TriggerMaxZ = EQ_KILLSPAWN_NO_Z;      // ... at or below this height
+    float TriggerCrossZ = EQ_KILLSPAWN_NO_Z;    // ... on the other side of this height from its spawn point (pulled to another floor)
+    unordered_set<uint32> TargetSpawnPointIDs;  // EQ spawn point IDs (mod_everquest_creature_spawn_point), for callspawns rows
 };
 
 class EverQuestCreaturePresenceSpawnPoint
@@ -817,6 +829,9 @@ public:
     uint8 StandState = 0;
     bool SpeakToWholeMap = false; // EQ shouts reach the whole zone
     bool DespawnMoverOnly = false; // Only the creature that set the trigger off goes away, not every creature of its template
+    bool HoldsUntilSourceReturns = false; // A persistent despawn: what it takes away stays away until the creature it waits on is back (EverQuestMod::GetKillSpawnHoldUntilTime)
+    float Radius = 0;   // Slay area and callspawns rows: how far they reach
+    unordered_set<uint32> TargetSpawnPointIDs;
     vector<uint32> RequireDeadCreatureTemplateIDs;  // Checked when the action runs, for rows whose requirements can't be judged when the trigger fires
     vector<uint32> RequireAliveCreatureTemplateIDs;
     ObjectGuid SourceCreatureGUID; // The creature whose trigger queued this, so a spawn trigger that fires again can call off what its last run left waiting
@@ -1059,6 +1074,7 @@ public:
     bool WasInCombat = false;
     uint32 OocTimerRemainingMS = 0; // 0 = not yet armed
     uint32 OocTimerFireCount = 0;   // Steps the alt groups that play in order instead of rolling
+    uint32 CombatTimerRemainingMS = 0; // 0 = not yet armed
     bool HasFiredSpawnTrigger = false;
     uint32 ProximityCheckRemainingMS = 0;
     bool HasFiredOneTimeProximity = false;
@@ -1667,6 +1683,32 @@ public:
     uint32 MSSinceCheck = 0;
 };
 
+#define EQ_PLAYER_CUSTOMDATA_FORBIDDENAREA          "EQForbiddenArea"
+#define EQ_FORBIDDEN_AREA_CHECK_INTERVAL_IN_MS      2000
+
+// A box in a zone where no player may be, as a way past a raid's gates (Vex Thal's Stop_Cheating: its rooftops and under its water floor).  A player found
+// in one is slain, as TAKP's Cazic Touch on them did.  Kept for the open world map and found from any instance copy of it
+class EverQuestForbiddenArea
+{
+public:
+    uint32 ID = 0;
+    float MinX = 0;
+    float MaxX = 0;
+    float MinY = 0;
+    float MaxY = 0;
+    float MinZ = 0;
+    float MaxZ = 0;
+    uint32 SpellID = 0;     // Cast at the player for its look before they are slain, if set
+    string Message;         // Sent to the player as they are slain, if set
+    uint32 RequireCombatWithCreatureTemplateID = 0; // When set, the box only takes players fighting a creature of this template (Thall Va Xakra pulled outside)
+};
+
+class EverQuestPlayerForbiddenAreaState : public DataMap::Base
+{
+public:
+    uint32 MSSinceCheck = 0;
+};
+
 // A timed port's token, taken as the player leaves and given back unless they land on the far side, since a far teleport can still be turned back on arrival
 class EverQuestPlayerTimedPortTokenState : public DataMap::Base
 {
@@ -2257,6 +2299,9 @@ public:
     unordered_set<uint64> PersistentEventSpawnKeys; // Key is (open world mapID << 32) | creature template ID, for event spawns that stand in for a real spawn point and so never time out
     unordered_set<uint64> SelfDespawnOocTimerKeys; // Key is (open world mapID << 32) | creature template ID, for creatures whose own out-of-combat timer always despawns them there, so the event spawn lifetime backstop leaves them alone
     unordered_map<uint32, uint32> OocTimerKillSpawnDurationMSByCreatureTemplateID;
+    unordered_map<uint32, uint32> CombatTimerKillSpawnIntervalMSByCreatureTemplateID; // The shortest interval among the template's combattimer rows
+    unordered_map<uint32, unordered_map<uint32, vector<ObjectGuid::LowType>>> KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID; // The spawn points of every creature a kill spawn row requires dead or alive, per map (the raid instance copy has its own)
+    unordered_map<uint32, vector<EverQuestForbiddenArea>> ForbiddenAreasByMapID; // Keyed by the open world map ID, so a zone's instance copies share them.  Filled at startup, and only read after
     unordered_map<uint32, vector<ObjectGuid::LowType>> VulakRequiredDragonSpawnIDsByMapID; // Keyed by map ID, since the raid instance copy of the zone has its own dragon spawn rows
     unordered_map<uint32, vector<EverQuestCreatureEmote>> CreatureEmotesByCreatureTemplateID;
     unordered_map<uint32, uint32> SilentFidgetDisplayIDsByDisplayID;
@@ -2455,6 +2500,10 @@ public:
     bool IsCreatureInReactionWalk(Creature* creature);
     void SpeakReactionText(Creature* creature, uint8 actionType, const string& text, Player* listener);
     bool HasAliveCreatureWithEntryInMap(Map* map, uint32 creatureTemplateID, Creature* ignoreCreature);
+    bool IsCreatureTemplateAliveInMapIncludingUnloaded(Map* map, uint32 creatureTemplateID);
+    time_t GetLatestSpawnPointRespawnTimeInMap(Map* map, uint32 creatureTemplateID);
+    time_t GetKillSpawnHoldUntilTime(Map* map, EverQuestPendingKillSpawnAction const& action);
+    void SlayPlayer(Unit* slayer, Player* victim);
     void ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAction& action);
     void LoadCreatureOnkillReputations();
     const list<EverQuestCreatureOnkillReputation>& GetOnkillReputationsForCreatureTemplate(uint32 creatureTemplateID);
@@ -2969,6 +3018,8 @@ public:
     void UpdateEQMountRulesForPlayer(Player* player);
     void LoadTrapData();
     void UpdateTrapsForPlayer(Player* player, uint32 diffInMS);
+    void LoadForbiddenAreaData();
+    void UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS);
     bool IsDisciplineSpell(uint32 spellID);
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
     void HandleDisciplineCast(Player* player, SpellInfo const* spellInfo);

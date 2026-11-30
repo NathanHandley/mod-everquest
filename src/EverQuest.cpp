@@ -1128,11 +1128,12 @@ void EverQuestMod::LoadCreatureKillSpawnData()
     ProximityKillSpawnRadiusByCreatureTemplateID.clear();
     OneTimeProximityKillSpawnCreatureTemplateIDs.clear();
     OocTimerKillSpawnDurationMSByCreatureTemplateID.clear();
+    CombatTimerKillSpawnIntervalMSByCreatureTemplateID.clear();
     SelfDespawnOocTimerKeys.clear();
     PersistentEventSpawnKeys.clear();
 
     // Rows load in ID order, since alt groups that play in sequence step through their alternatives in the order they are first seen
-    QueryResult queryResult = WorldDatabase.Query("SELECT ID, TriggerCreatureTemplateID, TriggerTypeID, MapID, ActionType, TargetCreatureTemplateID, Chance, AltGroup, AltID, AltWeight, SpawnAtCorpse, PositionX, PositionY, PositionZ, Orientation, DelayMinMS, DelayMaxMS, OnlyIfNotAliveCreatureTemplateID, RequireDeadCreatureTemplateIDs, RequireAliveCreatureTemplateIDs, AddToHateList, TriggerMinLevel, TriggerMaxLevel, RespawnTimeSec, RespawnUsesRaidLockout, TriggerRadius, SpellID, PathListID, ArrivalBehavior, IsPersistent, SayText FROM mod_everquest_creature_kill_spawn ORDER BY ID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT ID, TriggerCreatureTemplateID, TriggerTypeID, MapID, ActionType, TargetCreatureTemplateID, Chance, AltGroup, AltID, AltWeight, SpawnAtCorpse, PositionX, PositionY, PositionZ, Orientation, DelayMinMS, DelayMaxMS, OnlyIfNotAliveCreatureTemplateID, RequireDeadCreatureTemplateIDs, RequireAliveCreatureTemplateIDs, AddToHateList, TriggerMinLevel, TriggerMaxLevel, RespawnTimeSec, RespawnUsesRaidLockout, TriggerRadius, SpellID, PathListID, ArrivalBehavior, IsPersistent, SayText, TriggerMinZ, TriggerMaxZ, TriggerCrossZ, TargetSpawnPointIDs FROM mod_everquest_creature_kill_spawn ORDER BY ID;");
     if (queryResult)
     {
         do
@@ -1174,6 +1175,12 @@ void EverQuestMod::LoadCreatureKillSpawnData()
             killSpawn.ArrivalBehavior = fields[28].Get<uint8>();
             killSpawn.IsPersistent = fields[29].Get<uint8>() != 0;
             killSpawn.SayText = fields[30].Get<string>();
+            killSpawn.TriggerMinZ = fields[31].Get<float>();
+            killSpawn.TriggerMaxZ = fields[32].Get<float>();
+            killSpawn.TriggerCrossZ = fields[33].Get<float>();
+            string targetSpawnPointsString = fields[34].Get<string>();
+            for (std::string_view idToken : Acore::Tokenize(targetSpawnPointsString, ',', false))
+                killSpawn.TargetSpawnPointIDs.insert(Acore::StringTo<uint32>(idToken).value_or(0));
             if (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_SPAWN && killSpawn.IsPersistent == true)
                 PersistentEventSpawnKeys.insert((static_cast<uint64>(killSpawn.MapID) << 32) | killSpawn.TargetCreatureTemplateID);
             if (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_ROOT)
@@ -1223,6 +1230,19 @@ void EverQuestMod::LoadCreatureKillSpawnData()
                         SelfDespawnOocTimerKeys.insert((static_cast<uint64>(killSpawn.MapID) << 32) | killSpawn.TriggerCreatureTemplateID);
                 }
             }
+            else if (killSpawn.TriggerTypeID == EQ_KILLSPAWN_TRIGGER_COMBATTIMER)
+            {
+                // This delay is how often the row fires while the creature fights, and the creature's countdown uses the shortest one
+                if (killSpawn.DelayMinMS == 0)
+                    LOG_ERROR("module.EverQuest", "EverQuestMod::LoadCreatureKillSpawnData kill spawn ID {} has a combattimer trigger with no delay interval, so it will never fire", killSpawn.ID);
+                else
+                {
+                    KillSpawnWatchFlagsByCreatureTemplateID[killSpawn.TriggerCreatureTemplateID] |= EQ_KILLSPAWN_WATCH_FLAG_COMBATTIMER;
+                    uint32& templateIntervalMS = CombatTimerKillSpawnIntervalMSByCreatureTemplateID[killSpawn.TriggerCreatureTemplateID];
+                    if (templateIntervalMS == 0 || killSpawn.DelayMinMS < templateIntervalMS)
+                        templateIntervalMS = killSpawn.DelayMinMS;
+                }
+            }
             CreatureKillSpawnsByTriggerCreatureTemplateID[killSpawn.TriggerCreatureTemplateID].push_back(killSpawn);
         } while (queryResult->NextRow());
     }
@@ -1231,6 +1251,35 @@ void EverQuestMod::LoadCreatureKillSpawnData()
 // Note: runs at world startup (OnStartup) which runs before sObjectMgr has any creature spawns
 void EverQuestMod::ResolveKillSpawnRespawnTargetSpawnPoints()
 {
+    // The spawn points of every creature a row requires dead or alive, so a requirement judged when an action runs can count one whose grid isn't loaded
+    // (IsCreatureTemplateAliveInMapIncludingUnloaded).  Grouped by map, as the open world zone and its instance copies each have their own spawn rows
+    KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.clear();
+    unordered_set<uint32> requiredCreatureTemplateIDs;
+    for (auto const& killSpawnPair : CreatureKillSpawnsByTriggerCreatureTemplateID)
+        for (EverQuestCreatureKillSpawn const& killSpawn : killSpawnPair.second)
+        {
+            requiredCreatureTemplateIDs.insert(killSpawn.RequireDeadCreatureTemplateIDs.begin(), killSpawn.RequireDeadCreatureTemplateIDs.end());
+            requiredCreatureTemplateIDs.insert(killSpawn.RequireAliveCreatureTemplateIDs.begin(), killSpawn.RequireAliveCreatureTemplateIDs.end());
+            if (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_DESPAWN && killSpawn.IsPersistent == true)
+            {
+                requiredCreatureTemplateIDs.insert(killSpawn.TriggerCreatureTemplateID);
+                requiredCreatureTemplateIDs.insert(killSpawn.TargetCreatureTemplateID);
+            }
+        }
+    if (requiredCreatureTemplateIDs.empty() == false)
+    {
+        for (auto const& creatureDataPair : sObjectMgr->GetAllCreatureData())
+        {
+            CreatureData const& creatureData = creatureDataPair.second;
+            for (uint32 creatureTemplateID : { creatureData.id, creatureData.id2, creatureData.id3 })
+                if (creatureTemplateID != 0 && requiredCreatureTemplateIDs.find(creatureTemplateID) != requiredCreatureTemplateIDs.end())
+                {
+                    KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID[creatureData.mapid][creatureTemplateID].push_back(creatureDataPair.first);
+                    break;
+                }
+        }
+    }
+
     for (auto& killSpawnPair : CreatureKillSpawnsByTriggerCreatureTemplateID)
     {
         for (EverQuestCreatureKillSpawn& killSpawn : killSpawnPair.second)
@@ -1851,6 +1900,155 @@ bool EverQuestMod::HasAliveCreatureWithEntryInMap(Map* map, uint32 creatureTempl
     return false;
 }
 
+// A creature counts as alive if one of its template is loaded and alive, or if one of its spawn points on this map is in a grid that isn't loaded and isn't
+// waiting out a respawn (so it would be there, alive, as soon as the grid loaded).  A spawn point only carries a respawn time while its creature is dead, and
+// keeps it through restarts.  A template with no spawn points (one only ever summoned) is judged by the loaded creatures alone
+bool EverQuestMod::IsCreatureTemplateAliveInMapIncludingUnloaded(Map* map, uint32 creatureTemplateID)
+{
+    if (HasAliveCreatureWithEntryInMap(map, creatureTemplateID, nullptr) == true)
+        return true;
+    auto mapIter = KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.find(map->GetId());
+    if (mapIter == KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.end())
+        return false;
+    auto templateIter = mapIter->second.find(creatureTemplateID);
+    if (templateIter == mapIter->second.end())
+        return false;
+    time_t now = GameTime::GetGameTime().count();
+    for (ObjectGuid::LowType spawnID : templateIter->second)
+    {
+        // A loaded one was already looked at above.  A respawn time that has run out in a grid nobody loaded is a creature that would be back
+        if (map->GetCreatureBySpawnIdStore().count(spawnID) > 0)
+            continue;
+        time_t respawnTime = map->GetCreatureRespawnTime(spawnID);
+        if (respawnTime == 0 || respawnTime <= now)
+            return true;
+    }
+    return false;
+}
+
+// The latest pending respawn time among a template's spawn points on this map (0 if none is waiting), loaded or not
+time_t EverQuestMod::GetLatestSpawnPointRespawnTimeInMap(Map* map, uint32 creatureTemplateID)
+{
+    time_t latestRespawnTime = 0;
+    auto mapIter = KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.find(map->GetId());
+    if (mapIter == KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.end())
+        return 0;
+    auto templateIter = mapIter->second.find(creatureTemplateID);
+    if (templateIter == mapIter->second.end())
+        return 0;
+    for (ObjectGuid::LowType spawnID : templateIter->second)
+        latestRespawnTime = std::max(latestRespawnTime, map->GetCreatureRespawnTime(spawnID));
+    return latestRespawnTime;
+}
+
+// When what a persistent despawn takes away may come back: when the creature it waits on does, so a gate and its boss return together.  On a death row that
+// is the creature that died; on a spawn row (a gate coming back into the world while its boss is dead) it is the creatures the row requires dead.  0 when
+// the row isn't persistent or there is nothing to wait on
+time_t EverQuestMod::GetKillSpawnHoldUntilTime(Map* map, EverQuestPendingKillSpawnAction const& action)
+{
+    if (action.HoldsUntilSourceReturns == false)
+        return 0;
+    time_t holdUntilTime = 0;
+    if (action.SourceTriggerTypeID == EQ_KILLSPAWN_TRIGGER_DEATH)
+    {
+        // Its spawn point's saved time (a raid copy's lockout) wins over what the creature itself was given
+        if (action.SourceSpawnID != 0)
+            holdUntilTime = map->GetCreatureRespawnTime(action.SourceSpawnID);
+        if (Creature* source = map->GetCreature(action.SourceCreatureGUID))
+            holdUntilTime = std::max(holdUntilTime, source->GetRespawnTime());
+    }
+    else
+    {
+        for (uint32 creatureTemplateID : action.RequireDeadCreatureTemplateIDs)
+            holdUntilTime = std::max(holdUntilTime, GetLatestSpawnPointRespawnTimeInMap(map, creatureTemplateID));
+    }
+    return holdUntilTime;
+}
+
+// Death outright, for a gate or a guard against a way around one.  A GM, or a player in god mode, is left alone
+void EverQuestMod::SlayPlayer(Unit* slayer, Player* victim)
+{
+    if (victim == nullptr || victim->IsAlive() == false || victim->IsGameMaster() == true || victim->GetCommandStatus(CHEAT_GOD) == true)
+        return;
+    Unit::Kill(slayer != nullptr ? slayer : victim, victim, false);
+}
+
+void EverQuestMod::LoadForbiddenAreaData()
+{
+    ForbiddenAreasByMapID.clear();
+    QueryResult queryResult = WorldDatabase.Query("SELECT ID, MapID, MinX, MaxX, MinY, MaxY, MinZ, MaxZ, SpellID, Message, RequireCombatWithCreatureTemplateID FROM mod_everquest_zone_forbidden_area;");
+    if (!queryResult)
+        return;
+    do
+    {
+        Field* fields = queryResult->Fetch();
+        EverQuestForbiddenArea forbiddenArea;
+        forbiddenArea.ID = fields[0].Get<uint32>();
+        forbiddenArea.MinX = fields[2].Get<float>();
+        forbiddenArea.MaxX = fields[3].Get<float>();
+        forbiddenArea.MinY = fields[4].Get<float>();
+        forbiddenArea.MaxY = fields[5].Get<float>();
+        forbiddenArea.MinZ = fields[6].Get<float>();
+        forbiddenArea.MaxZ = fields[7].Get<float>();
+        forbiddenArea.SpellID = fields[8].Get<uint32>();
+        forbiddenArea.Message = fields[9].Get<string>();
+        forbiddenArea.RequireCombatWithCreatureTemplateID = fields[10].Get<uint32>();
+        ForbiddenAreasByMapID[fields[1].Get<uint32>()].push_back(forbiddenArea);
+    } while (queryResult->NextRow());
+}
+
+void EverQuestMod::UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS)
+{
+    if (ForbiddenAreasByMapID.empty() == true)
+        return;
+    EverQuestPlayerForbiddenAreaState* areaState = player->CustomData.GetDefault<EverQuestPlayerForbiddenAreaState>(EQ_PLAYER_CUSTOMDATA_FORBIDDENAREA);
+    areaState->MSSinceCheck += diffInMS;
+    if (areaState->MSSinceCheck < EQ_FORBIDDEN_AREA_CHECK_INTERVAL_IN_MS)
+        return;
+    areaState->MSSinceCheck = 0;
+
+    // Rows are kept for the open world map, and a raid or dungeon copy of the zone has the same ground
+    auto areasIter = ForbiddenAreasByMapID.find(GetOpenWorldMapIDForMapID(player->GetMapId()));
+    if (areasIter == ForbiddenAreasByMapID.end() || player->IsAlive() == false || player->IsGameMaster() == true || player->IsInFlight() == true)
+        return;
+    float x = player->GetPositionX();
+    float y = player->GetPositionY();
+    float z = player->GetPositionZ();
+    for (EverQuestForbiddenArea const& forbiddenArea : areasIter->second)
+    {
+        if (x < forbiddenArea.MinX || x > forbiddenArea.MaxX || y < forbiddenArea.MinY || y > forbiddenArea.MaxY || z < forbiddenArea.MinZ || z > forbiddenArea.MaxZ)
+            continue;
+        if (forbiddenArea.RequireCombatWithCreatureTemplateID != 0)
+        {
+            bool isFightingIt = false;
+            for (auto const& combatReferencePair : player->GetCombatManager().GetPvECombatRefs())
+            {
+                Unit* other = combatReferencePair.second->GetOther(player);
+                if (other != nullptr && other->IsCreature() == true && other->GetEntry() == forbiddenArea.RequireCombatWithCreatureTemplateID)
+                {
+                    isFightingIt = true;
+                    break;
+                }
+            }
+            if (isFightingIt == false)
+                continue;
+        }
+
+        // Unseen, as Stop_Cheating is, and hostile so that the spell treats the player as its enemy
+        Creature* trigger = player->SummonTrigger(x, y, z, 0.0f, EQ_TRAP_TRIGGER_LIFETIME_IN_MS, true);
+        if (trigger != nullptr)
+        {
+            trigger->SetFaction(EQ_TRAP_TRIGGER_FACTION);
+            if (forbiddenArea.SpellID != 0)
+                trigger->CastSpell(player, forbiddenArea.SpellID, true);
+        }
+        if (forbiddenArea.Message.empty() == false)
+            ChatHandler(player->GetSession()).SendSysMessage(forbiddenArea.Message);
+        SlayPlayer(trigger, player);
+        return;
+    }
+}
+
 // Talking to a creature is the closest analog to saying 'Hail' in EQ.  The gossip opcode is handled in place, so this can run on the creature's map thread or on the world thread, and either way
 // everything it sets off goes through the pending queue and executes from the map's own update
 void EverQuestMod::ProcessHailKillSpawnsForCreature(Creature* creature, Player* player)
@@ -1947,13 +2145,26 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
             continue;
         if (killSpawn.TriggerMaxLevel > 0 && eventCreatureLevel > killSpawn.TriggerMaxLevel)
             continue;
+        if (killSpawn.TriggerMinZ != EQ_KILLSPAWN_NO_Z && eventCreature->GetPositionZ() < killSpawn.TriggerMinZ)
+            continue;
+        if (killSpawn.TriggerMaxZ != EQ_KILLSPAWN_NO_Z && eventCreature->GetPositionZ() > killSpawn.TriggerMaxZ)
+            continue;
+        if (killSpawn.TriggerCrossZ != EQ_KILLSPAWN_NO_Z)
+        {
+            // Pulled to another floor than the one it spawns on (a summoned creature's spawn point is where it was summoned)
+            float homeX, homeY, homeZ;
+            eventCreature->GetRespawnPosition(homeX, homeY, homeZ);
+            if ((homeZ > killSpawn.TriggerCrossZ) == (eventCreature->GetPositionZ() > killSpawn.TriggerCrossZ))
+                continue;
+        }
         if (killSpawn.AltGroup != 0 && chosenAltIDByGroup[killSpawn.AltGroup] != killSpawn.AltID)
             continue;
         if (killSpawn.Chance < 100 && roll_chance_f(killSpawn.Chance) == false)
             continue;
-        // A spawn trigger starts a sequence that can run for minutes, so what its rows require is judged when each action runs instead of here
+        // A spawn trigger starts a sequence that can run for minutes, so what its rows require is judged when each action runs instead of here.  So is a
+        // combat timer's, which then counts creatures whose grids aren't loaded too
         bool requirementFailed = false;
-        if (triggerTypeID != EQ_KILLSPAWN_TRIGGER_SPAWN)
+        if (triggerTypeID != EQ_KILLSPAWN_TRIGGER_SPAWN && triggerTypeID != EQ_KILLSPAWN_TRIGGER_COMBATTIMER)
         {
             for (uint32 creatureTemplateID : killSpawn.RequireDeadCreatureTemplateIDs)
                 if (HasAliveCreatureWithEntryInMap(map, creatureTemplateID, eventCreature) == true)
@@ -1966,7 +2177,7 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
             continue;
 
         EverQuestPendingKillSpawnAction action;
-        if (triggerTypeID == EQ_KILLSPAWN_TRIGGER_SPAWN)
+        if (triggerTypeID == EQ_KILLSPAWN_TRIGGER_SPAWN || triggerTypeID == EQ_KILLSPAWN_TRIGGER_COMBATTIMER)
         {
             action.RequireDeadCreatureTemplateIDs = killSpawn.RequireDeadCreatureTemplateIDs;
             action.RequireAliveCreatureTemplateIDs = killSpawn.RequireAliveCreatureTemplateIDs;
@@ -1977,6 +2188,9 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
             action.RequireDeadCreatureTemplateIDs = killSpawn.RequireDeadCreatureTemplateIDs;
         }
         action.ActionType = killSpawn.ActionType;
+        action.HoldsUntilSourceReturns = (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_DESPAWN && killSpawn.IsPersistent == true);
+        action.Radius = killSpawn.TriggerRadius;
+        action.TargetSpawnPointIDs = killSpawn.TargetSpawnPointIDs;
         action.TargetCreatureTemplateID = killSpawn.TargetCreatureTemplateID;
         action.OnlyIfNotAliveCreatureTemplateID = killSpawn.OnlyIfNotAliveCreatureTemplateID;
         action.AddToHateList = killSpawn.AddToHateList;
@@ -2042,8 +2256,8 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
         if (killSpawn.DelayMaxMS > killSpawn.DelayMinMS)
             delayMS = urand(killSpawn.DelayMinMS, killSpawn.DelayMaxMS);
 
-        // Out-of-combat timer rows consume their delay as the countdown duration, so the actions fire right away
-        if (triggerTypeID == EQ_KILLSPAWN_TRIGGER_OOCTIMER)
+        // Out-of-combat and combat timer rows consume their delay as the countdown duration, so the actions fire right away
+        if (triggerTypeID == EQ_KILLSPAWN_TRIGGER_OOCTIMER || triggerTypeID == EQ_KILLSPAWN_TRIGGER_COMBATTIMER)
             delayMS = 0;
 
         // Non-death triggers fire from inside the event creature's own hook or update, so always run those through the pending queue to keep actions (like despawning that same creature) out of the current call
@@ -2062,12 +2276,13 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
 
 void EverQuestMod::ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAction& action)
 {
-    // Requirements held over from when the trigger fired, which only some rows carry
+    // Requirements held over from when the trigger fired, which only some rows carry.  These count a creature whose grid isn't loaded by its spawn point, so
+    // a gate (a Vex Thal warder coming back into the world) can't take a boss that is far away, and alive, for dead
     for (uint32 creatureTemplateID : action.RequireDeadCreatureTemplateIDs)
-        if (HasAliveCreatureWithEntryInMap(map, creatureTemplateID, nullptr) == true)
+        if (IsCreatureTemplateAliveInMapIncludingUnloaded(map, creatureTemplateID) == true)
             return;
     for (uint32 creatureTemplateID : action.RequireAliveCreatureTemplateIDs)
-        if (HasAliveCreatureWithEntryInMap(map, creatureTemplateID, nullptr) == false)
+        if (IsCreatureTemplateAliveInMapIncludingUnloaded(map, creatureTemplateID) == false)
             return;
 
     switch (action.ActionType)
@@ -2108,7 +2323,12 @@ void EverQuestMod::ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAct
                 if (action.SourceTriggerTypeID == EQ_KILLSPAWN_TRIGGER_OOCTIMER && triggerCreature->IsInCombat() == true)
                     return;
                 DoCreatureEmoteEvent(triggerCreature, EQ_CREATURE_EMOTE_EVENT_ONDESPAWN, nullptr);
-                triggerCreature->DespawnOrUnsummon();
+                time_t holdUntilTime = GetKillSpawnHoldUntilTime(map, action);
+                time_t now = GameTime::GetGameTime().count();
+                if (holdUntilTime > now)
+                    triggerCreature->DespawnOrUnsummon(0ms, Seconds(holdUntilTime - now));
+                else
+                    triggerCreature->DespawnOrUnsummon();
                 return;
             }
 
@@ -2125,6 +2345,32 @@ void EverQuestMod::ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAct
                             if (creature->IsAlive() == true)
                                 despawnCandidates.push_back(creature);
                 }
+            }
+            // A persistent despawn holds its whole template down until the creature it waits on is back: the loaded ones by their own respawn delay, and
+            // the spawn points in grids nobody has loaded by a respawn time written for them, so none of them is standing when that grid loads
+            time_t holdUntilTime = GetKillSpawnHoldUntilTime(map, action);
+            time_t now = GameTime::GetGameTime().count();
+            if (holdUntilTime > now && action.DespawnNearestToPositionOnly == false)
+            {
+                for (Creature* creature : despawnCandidates)
+                {
+                    DoCreatureEmoteEvent(creature, EQ_CREATURE_EMOTE_EVENT_ONDESPAWN, nullptr);
+                    creature->DespawnOrUnsummon(0ms, Seconds(holdUntilTime - now));
+                }
+                auto mapIter = KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.find(map->GetId());
+                if (mapIter != KillSpawnRequirementSpawnIDsByMapIDThenCreatureTemplateID.end())
+                {
+                    auto templateIter = mapIter->second.find(action.TargetCreatureTemplateID);
+                    if (templateIter != mapIter->second.end())
+                        for (ObjectGuid::LowType spawnID : templateIter->second)
+                        {
+                            if (map->GetCreatureBySpawnIdStore().count(spawnID) > 0 || map->GetCreatureRespawnTime(spawnID) >= holdUntilTime)
+                                continue;
+                            time_t spawnRespawnTime = holdUntilTime;
+                            map->SaveCreatureRespawnTime(spawnID, spawnRespawnTime);
+                        }
+                }
+                return;
             }
             if (despawnCandidates.empty() == true)
                 return;
@@ -2299,6 +2545,111 @@ void EverQuestMod::ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAct
             if (spellTarget == nullptr || spellTarget->IsInWorld() == false || spellTarget->IsAlive() == false || spellTarget->FindMap() != map)
                 return;
             CastScriptedSpellAtUnit(caster, spellTarget, action.SpellID);
+        } break;
+        case EQ_KILLSPAWN_ACTION_SLAY:
+        {
+            Creature* slayer = map->GetCreature(action.MoverGUID);
+            if (slayer == nullptr || slayer->IsInWorld() == false || slayer->IsAlive() == false)
+                return;
+            Unit* victimUnit = (action.KillerGUID ? ObjectAccessor::GetUnit(*slayer, action.KillerGUID) : nullptr);
+            if (victimUnit == nullptr || victimUnit->IsInWorld() == false || victimUnit->FindMap() != map)
+                return;
+
+            // A pet in the way (one tanking the trigger creature) answers for its owner
+            Player* victim = victimUnit->GetCharmerOrOwnerPlayerOrPlayerItself();
+            if (victim == nullptr || victim->IsInWorld() == false || victim->IsAlive() == false || victim->FindMap() != map || victim->IsGameMaster() == true)
+                return;
+            if (action.SpellID != 0)
+                CastScriptedSpellAtUnit(slayer, victim, action.SpellID);
+            if (action.SayText.empty() == false)
+                slayer->TextEmote(action.SayText, victim, true);
+            SlayPlayer(slayer, victim);
+        } break;
+        case EQ_KILLSPAWN_ACTION_SLAYAREA:
+        {
+            if (action.Radius <= 0)
+                return;
+            Unit* slayer = map->GetCreature(action.MoverGUID);
+            vector<Player*> victims;
+            Map::PlayerList const& mapPlayers = map->GetPlayers();
+            for (Map::PlayerList::const_iterator playerIter = mapPlayers.begin(); playerIter != mapPlayers.end(); ++playerIter)
+            {
+                Player* mapPlayer = playerIter->GetSource();
+                if (mapPlayer != nullptr && mapPlayer->IsInWorld() == true && mapPlayer->IsAlive() == true && mapPlayer->IsGameMaster() == false
+                    && mapPlayer->GetExactDist2d(action.PositionX, action.PositionY) <= action.Radius)
+                    victims.push_back(mapPlayer);
+            }
+            for (Player* victim : victims)
+            {
+                if (action.SayText.empty() == false)
+                    ChatHandler(victim->GetSession()).SendSysMessage(action.SayText);
+                SlayPlayer(slayer, victim);
+            }
+        } break;
+        case EQ_KILLSPAWN_ACTION_SLAYHATELIST:
+        {
+            Creature* slayer = map->GetCreature(action.MoverGUID);
+            if (slayer == nullptr || slayer->IsInWorld() == false || slayer->IsAlive() == false)
+                return;
+            vector<Player*> victims;
+            for (ThreatReference const* threatReference : slayer->GetThreatMgr().GetUnsortedThreatList())
+            {
+                Player* victim = threatReference->GetVictim() != nullptr ? threatReference->GetVictim()->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+                if (victim != nullptr && std::find(victims.begin(), victims.end(), victim) == victims.end())
+                    victims.push_back(victim);
+            }
+            if (victims.empty() == false && action.SpellID != 0)
+                CastScriptedSpellAtUnit(slayer, victims[0], action.SpellID);
+            if (victims.empty() == false && action.SayText.empty() == false)
+                slayer->TextEmote(action.SayText, nullptr, true);
+            for (Player* victim : victims)
+                if (victim->IsInWorld() == true && victim->FindMap() == map)
+                    SlayPlayer(slayer, victim);
+        } break;
+        case EQ_KILLSPAWN_ACTION_CALLSPAWNS:
+        {
+            Creature* caller = map->GetCreature(action.MoverGUID);
+            if (caller == nullptr || caller->IsInWorld() == false || caller->IsAlive() == false || action.TargetSpawnPointIDs.empty() == true)
+                return;
+            Unit* callTarget = (action.KillerGUID ? ObjectAccessor::GetUnit(*caller, action.KillerGUID) : nullptr);
+            if (callTarget == nullptr || callTarget->IsInWorld() == false || callTarget->IsAlive() == false || callTarget->FindMap() != map)
+                return;
+
+            // Copy out under the lock, since starting a fight re-enters hooks that also take RuntimeStateMutex
+            vector<Creature*> callees;
+            {
+                std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+                auto mapIter = AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID.find(GetMapInstanceKey(map));
+                if (mapIter != AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID.end())
+                    for (auto const& entryPair : mapIter->second)
+                        for (Creature* creature : entryPair.second)
+                        {
+                            if (creature == caller || creature->IsAlive() == false || creature->IsInCombat() == true || creature->GetSpawnId() == 0)
+                                continue;
+                            auto spawnPointIter = CreatureSpawnPointsByCreatureGUID.find(creature->GetSpawnId());
+                            if (spawnPointIter == CreatureSpawnPointsByCreatureGUID.end() || action.TargetSpawnPointIDs.count(spawnPointIter->second.SpawnPointID) == 0)
+                                continue;
+                            if (action.Radius > 0 && creature->GetExactDist2d(caller) > action.Radius)
+                                continue;
+                            callees.push_back(creature);
+                        }
+            }
+            for (Creature* callee : callees)
+                if (callee->IsValidAttackTarget(callTarget) == true)
+                    callee->EngageWithTarget(callTarget);
+        } break;
+        case EQ_KILLSPAWN_ACTION_RETURNHOME:
+        {
+            Creature* returner = map->GetCreature(action.MoverGUID);
+            if (returner == nullptr || returner->IsInWorld() == false || returner->IsAlive() == false)
+                return;
+            float homeX, homeY, homeZ, homeOrientation;
+            returner->GetRespawnPosition(homeX, homeY, homeZ, &homeOrientation);
+            returner->GetThreatMgr().ClearAllThreat();
+            returner->CombatStop(true);
+            returner->RemoveEvadeAuras();
+            returner->SetHomePosition(homeX, homeY, homeZ, homeOrientation);
+            returner->NearTeleportTo(homeX, homeY, homeZ, homeOrientation);
         } break;
         case EQ_KILLSPAWN_ACTION_MOVETO:
         {
@@ -2644,6 +2995,21 @@ void EverQuestMod::UpdateCreatureKillSpawnCombatWatch(Creature* creature, uint32
             uint32 sequenceIndex = state->OocTimerFireCount;
             state->OocTimerFireCount++;
             ProcessKillSpawnsForCreatureEvent(creature, nullptr, EQ_KILLSPAWN_TRIGGER_OOCTIMER, sequenceIndex);
+        }
+    }
+
+    if ((watchFlags & EQ_KILLSPAWN_WATCH_FLAG_COMBATTIMER) != 0)
+    {
+        // The flag is only ever set alongside an interval.  The count starts over with each fight
+        uint32 combatTimerIntervalMS = CombatTimerKillSpawnIntervalMSByCreatureTemplateID.find(creature->GetEntry())->second;
+        if (isInCombat == false || state->CombatTimerRemainingMS == 0)
+            state->CombatTimerRemainingMS = combatTimerIntervalMS;
+        else if (state->CombatTimerRemainingMS > diff)
+            state->CombatTimerRemainingMS -= diff;
+        else
+        {
+            state->CombatTimerRemainingMS = combatTimerIntervalMS;
+            ProcessKillSpawnsForCreatureEvent(creature, creature->GetVictim(), EQ_KILLSPAWN_TRIGGER_COMBATTIMER);
         }
     }
 
