@@ -139,6 +139,7 @@ EverQuestMod::EverQuestMod() :
     ConfigSpellBossInterruptImmunityEnabled(true),
     ConfigSpellBossSilenceImmunityEnabled(true),
     ConfigSpellCreatureWoWStunImmunityEnabled(true),
+    ConfigSpellCreatureBanishEnabled(false),
     ConfigSpellBardFearDiminishingReturnsEnabled(true),
     ConfigSpellBardFearDiminishingReturnsResetTimeInMS(15000),
     ConfigSpellPvPChainedCrowdControlDiminishingReturnsEnabled(true),
@@ -504,6 +505,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigSpellBossInterruptImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BossInterruptImmunityEnabled", true);
     ConfigSpellBossSilenceImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BossSilenceImmunityEnabled", true);
     ConfigSpellCreatureWoWStunImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.CreatureWoWStunImmunityEnabled", true);
+    ConfigSpellCreatureBanishEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.CreatureBanishEnabled", false);
     ConfigSpellBardFearDiminishingReturnsEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BardFearDiminishingReturnsEnabled", true);
     ConfigSpellBardFearDiminishingReturnsResetTimeInMS = sConfigMgr->GetOption<uint32>("EverQuest.Spells.BardFearDiminishingReturnsResetTimeInMS", 15000);
     ConfigSpellPvPChainedCrowdControlDiminishingReturnsEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.PvPChainedCrowdControlDiminishingReturnsEnabled", true);
@@ -655,7 +657,7 @@ void EverQuestMod::LoadConfigurationFile()
 void EverQuestMod::LoadCreatureData()
 {
     CreaturesByTemplateID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT CreatureTemplateID, CanShowHeldLootItems, CanShowHeldLootShields, SpawnLimit, RangedAttackEnabled, RangedAttackMinRange, RangedAttackMaxRange, RangedAttackDamageModPct, AgroSocialDistanceMod, EnrageEnabled, EnrageHPPct, EnrageDurationInMS, EnrageCooldownInMS, FlurryEnabled, FlurryChancePct, RampageEnabled, RampageChancePct, RampageRange, RampageDamagePct, WildRampageEnabled, WildRampageChancePct, WildRampageMaxTargets, WildRampageDamagePct, AttackRoundTimeInMS, DifficultyType, GossipIsOnlyFromHailText, SpellDamageMultiplier, GossipHelloAchievementID, DefaultHeldMainhandItemID, DefaultHeldOffhandItemID, LevelEQ, MaxLevelEQ, VendorBuyPriceMod, VendorSellPriceMod FROM mod_everquest_creature ORDER BY CreatureTemplateID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT CreatureTemplateID, CanShowHeldLootItems, CanShowHeldLootShields, SpawnLimit, RangedAttackEnabled, RangedAttackMinRange, RangedAttackMaxRange, RangedAttackDamageModPct, AgroSocialDistanceMod, EnrageEnabled, EnrageHPPct, EnrageDurationInMS, EnrageCooldownInMS, FlurryEnabled, FlurryChancePct, RampageEnabled, RampageChancePct, RampageRange, RampageDamagePct, WildRampageEnabled, WildRampageChancePct, WildRampageMaxTargets, WildRampageDamagePct, AttackRoundTimeInMS, DifficultyType, GossipIsOnlyFromHailText, SpellDamageMultiplier, GossipHelloAchievementID, DefaultHeldMainhandItemID, DefaultHeldOffhandItemID, LevelEQ, MaxLevelEQ, VendorBuyPriceMod, VendorSellPriceMod, EQBodyType, EQRaceID FROM mod_everquest_creature ORDER BY CreatureTemplateID;");
     if (queryResult)
     {
         do
@@ -697,6 +699,8 @@ void EverQuestMod::LoadCreatureData()
             everQuestCreature.MaxLevelEQ = uint8(fields[31].Get<uint32>());
             everQuestCreature.VendorBuyPriceMod = fields[32].Get<uint32>();
             everQuestCreature.VendorSellPriceMod = fields[33].Get<uint32>();
+            everQuestCreature.EQBodyType = fields[34].Get<uint32>();
+            everQuestCreature.EQRaceID = fields[35].Get<uint32>();
             CreaturesByTemplateID[everQuestCreature.CreatureTemplateID] = everQuestCreature;
         } while (queryResult->NextRow());
     }
@@ -3203,7 +3207,7 @@ void EverQuestMod::LoadItemTemplateData()
     ItemTemplatesByEntryID.clear();
     WornEffectSpellIDs.clear();
     CarriedLightTypesByItemTemplateID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT ItemTemplateID, NPCEquipItemTemplateID, WornEffectSpellID, AllowedEQClassMask, NeverLootStack, SlotshiftNextItemTemplateID, LightType FROM mod_everquest_item_template ORDER BY ItemTemplateID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT ItemTemplateID, NPCEquipItemTemplateID, WornEffectSpellID, AllowedEQClassMask, NeverLootStack, SlotshiftNextItemTemplateID, LightType, BaneDamage, BaneEQBodyType, BaneEQRaceID FROM mod_everquest_item_template ORDER BY ItemTemplateID;");
     if (queryResult)
     {
         do
@@ -3217,6 +3221,9 @@ void EverQuestMod::LoadItemTemplateData()
             everQuestItemTemplate.AllowedEQClassMask = fields[3].Get<uint32>();
             everQuestItemTemplate.NeverLootStack = fields[4].Get<uint8>() != 0;
             everQuestItemTemplate.SlotshiftNextItemTemplateEntryID = fields[5].Get<uint32>();
+            everQuestItemTemplate.BaneDamage = fields[7].Get<uint32>();
+            everQuestItemTemplate.BaneEQBodyType = fields[8].Get<uint32>();
+            everQuestItemTemplate.BaneEQRaceID = fields[9].Get<uint32>();
             ItemTemplatesByEntryID[everQuestItemTemplate.ItemTemplateEntryID] = everQuestItemTemplate;
             if (everQuestItemTemplate.WornEffectSpellID != 0)
                 WornEffectSpellIDs.insert(everQuestItemTemplate.WornEffectSpellID);
@@ -3894,6 +3901,108 @@ void EverQuestMod::ApplyItemFocusToSpellAmount(Unit* caster, uint32 focusType, S
 bool EverQuestMod::IsWornEffectSpell(uint32 spellID)
 {
     return WornEffectSpellIDs.find(spellID) != WornEffectSpellIDs.end();
+}
+
+// EQ bane damage: a weapon's bane adds to each of its hits against a creature of the bane's EQ body type or race.  The converter puts the
+// amount on the WOW scale of the weapon's own damage, so it goes on before armor and crits like the rest of the weapon's damage
+uint32 EverQuestMod::GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType)
+{
+    if (attacker == nullptr || victim == nullptr)
+        return 0;
+    Player* player = attacker->ToPlayer();
+    Creature* creature = victim->ToCreature();
+    if (player == nullptr || creature == nullptr)
+        return 0;
+    Item* weapon = player->GetWeaponForAttack(attackType, true);
+    if (weapon == nullptr)
+        return 0;
+    unordered_map<uint32, EverQuestItemTemplate>::const_iterator itemTemplateItr = ItemTemplatesByEntryID.find(weapon->GetEntry());
+    if (itemTemplateItr == ItemTemplatesByEntryID.end() || itemTemplateItr->second.BaneDamage == 0)
+        return 0;
+    unordered_map<uint32, EverQuestCreature>::const_iterator creatureItr = CreaturesByTemplateID.find(creature->GetEntry());
+    if (creatureItr == CreaturesByTemplateID.end())
+        return 0;
+    EverQuestItemTemplate const& itemTemplate = itemTemplateItr->second;
+    EverQuestCreature const& everQuestCreature = creatureItr->second;
+    if (itemTemplate.BaneEQBodyType != 0 && itemTemplate.BaneEQBodyType == everQuestCreature.EQBodyType)
+        return itemTemplate.BaneDamage;
+    if (itemTemplate.BaneEQRaceID != 0 && itemTemplate.BaneEQRaceID == everQuestCreature.EQRaceID)
+        return itemTemplate.BaneDamage;
+    return 0;
+}
+
+// A creature's spell that would send a player, or a player's pet, somewhere else (Trakanon's Touch, The Dain's Justice and the like, cast or
+// proced, and any gate, succor or translocate a creature aims at a player).  Unless EverQuest.Spells.CreatureBanishEnabled, the creature
+// never casts it.  A creature still gates or teleports itself and its own kind
+uint32 EverQuestMod::GetBanishEffectMask(SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return 0;
+    bool isEQSpell = IsSpellAnEQSpell(spellInfo->Id);
+    uint32 banishEffectMask = 0;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+        bool isBanish = effect.Effect == SPELL_EFFECT_TELEPORT_UNITS || effect.Effect == SPELL_EFFECT_TELEPORT_UNITS_FACE_CASTER;
+        if (isEQSpell == true && effect.Effect == SPELL_EFFECT_DUMMY && (effect.MiscValue == EQ_SPELLDUMMYTYPE_GATE || effect.MiscValue == EQ_SPELLDUMMYTYPE_SUCCOR))
+            isBanish = true;
+        if (isEQSpell == true && effect.Effect == SPELL_EFFECT_APPLY_AURA && effect.ApplyAuraName == SPELL_AURA_DUMMY
+            && (effect.MiscValue == EQ_SPELLDUMMYTYPE_GATE || effect.MiscValue == EQ_SPELLDUMMYTYPE_TRANSLOCATETOBIND))
+            isBanish = true;
+        if (isBanish == true)
+            banishEffectMask |= (1 << effectIndex);
+    }
+    return banishEffectMask;
+}
+
+bool EverQuestMod::IsCreatureBanishCast(Spell const* spell, SpellCastTargets const* targets)
+{
+    if (ConfigSpellCreatureBanishEnabled == true || spell == nullptr)
+        return false;
+    Unit* caster = spell->GetOriginalCaster();
+    if (caster == nullptr && spell->GetCaster() != nullptr)
+        caster = spell->GetCaster()->ToUnit();
+    if (caster == nullptr || caster->IsCreature() == false || caster->IsControlledByPlayer() == true)
+        return false;
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    uint32 banishEffectMask = GetBanishEffectMask(spellInfo);
+    if (banishEffectMask == 0)
+        return false;
+
+    // Aimed at a player or a pet, or at the creature's enemies in an area, which are players
+    Unit* unitTarget = targets != nullptr ? targets->GetUnitTarget() : nullptr;
+    bool isAimedAtPlayer = unitTarget != nullptr && unitTarget != caster && unitTarget->IsControlledByPlayer() == true;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        if ((banishEffectMask & (1 << effectIndex)) == 0)
+            continue;
+        SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+        if (effect.TargetA.GetTarget() == TARGET_UNIT_CASTER)
+            continue; // Only the creature itself
+        if (isAimedAtPlayer == true || effect.TargetA.GetCheckType() == TARGET_CHECK_ENEMY)
+            return true;
+    }
+    return false;
+}
+
+// A spell that hits with a weapon (auto shot, and abilities that deal weapon damage) carries that weapon's bane
+uint32 EverQuestMod::GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return 0;
+    if (spellInfo->Id != EQ_SPELL_ID_AUTO_SHOT && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE) == false && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL) == false
+        && spellInfo->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG) == false && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE) == false)
+        return 0;
+
+    // The weapon the spell swings, as Spell picks its attack type
+    WeaponAttackType attackType = BASE_ATTACK;
+    if (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE && spellInfo->HasAttribute(SPELL_ATTR3_REQUIRES_OFF_HAND_WEAPON))
+        attackType = OFF_ATTACK;
+    else if (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED && spellInfo->IsRangedWeaponSpell())
+        attackType = RANGED_ATTACK;
+    else if (spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_RANGED && spellInfo->HasAttribute(SPELL_ATTR2_AUTO_REPEAT))
+        attackType = RANGED_ATTACK;
+    return GetWeaponBaneDamage(attacker, victim, attackType);
 }
 
 bool EverQuestMod::IsNeverLootStackItem(uint32 itemTemplateEntryID)

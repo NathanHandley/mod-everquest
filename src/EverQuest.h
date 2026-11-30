@@ -693,6 +693,8 @@ public:
     uint32 DefaultHeldOffhandItemID = 0;
     uint32 VendorBuyPriceMod = EQ_VENDOR_PRICE_MOD_SCALE; // A greedy vendor charges more (ten-thousandths of the item's buy price)
     uint32 VendorSellPriceMod = EQ_VENDOR_PRICE_MOD_SCALE; // And pays less (ten-thousandths of the item's sell price)
+    uint32 EQBodyType = 0; // EQ's body type and race, which a weapon's bane damage is against
+    uint32 EQRaceID = 0;
 };
 
 class EverQuestCreatureSpawnPoint
@@ -1101,6 +1103,9 @@ public:
     uint32 AllowedEQClassMask = 0;
     bool NeverLootStack = false;                                    // Loot drops of this item are split into single copies so each can go to a different player
     uint32 SlotshiftNextItemTemplateEntryID = 0;                    // Version of this item that Slotshift Transform turns it into, or 0 if it can't slotshift
+    uint32 BaneDamage = 0;                                          // Added to each hit of this weapon against a creature of the EQ body type or race below
+    uint32 BaneEQBodyType = 0;
+    uint32 BaneEQRaceID = 0;
 };
 
 class EverQuestAuctionRealmFilter
@@ -2140,6 +2145,7 @@ public:
     bool ConfigSpellBossInterruptImmunityEnabled;
     bool ConfigSpellBossSilenceImmunityEnabled;
     bool ConfigSpellCreatureWoWStunImmunityEnabled;
+    bool ConfigSpellCreatureBanishEnabled;
     bool ConfigSpellBardFearDiminishingReturnsEnabled;
     uint32 ConfigSpellBardFearDiminishingReturnsResetTimeInMS;
     bool ConfigSpellPvPChainedCrowdControlDiminishingReturnsEnabled;
@@ -2689,6 +2695,10 @@ public:
     void HandleClassAuraRangerDirectDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
     void HandleClassAuraShamanStrike(Unit* attacker, Unit* victim);
     void ApplyClassAuraMeleeDamageMods(Unit* attacker, Unit* victim, uint32& damage);
+    uint32 GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType);
+    uint32 GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
+    uint32 GetBanishEffectMask(SpellInfo const* spellInfo);
+    bool IsCreatureBanishCast(Spell const* spell, SpellCastTargets const* targets);
     void ApplyClassAuraDirectSpellDamageMods(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
     void ApplyClassAuraCompoundInjuryDamageBonus(Unit* attacker, Unit* victim, int32& damage);
     void ApplyClassAuraRangerCompoundInjury(Player* ranger, Unit* target);
