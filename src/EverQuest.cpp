@@ -139,6 +139,7 @@ EverQuestMod::EverQuestMod() :
     ConfigSpellBossInterruptImmunityEnabled(true),
     ConfigSpellBossSilenceImmunityEnabled(true),
     ConfigSpellCreatureWoWStunImmunityEnabled(true),
+    ConfigSpellCreatureBanishEnabled(false),
     ConfigSpellBardFearDiminishingReturnsEnabled(true),
     ConfigSpellBardFearDiminishingReturnsResetTimeInMS(15000),
     ConfigSpellPvPChainedCrowdControlDiminishingReturnsEnabled(true),
@@ -504,6 +505,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigSpellBossInterruptImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BossInterruptImmunityEnabled", true);
     ConfigSpellBossSilenceImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BossSilenceImmunityEnabled", true);
     ConfigSpellCreatureWoWStunImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.CreatureWoWStunImmunityEnabled", true);
+    ConfigSpellCreatureBanishEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.CreatureBanishEnabled", false);
     ConfigSpellBardFearDiminishingReturnsEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BardFearDiminishingReturnsEnabled", true);
     ConfigSpellBardFearDiminishingReturnsResetTimeInMS = sConfigMgr->GetOption<uint32>("EverQuest.Spells.BardFearDiminishingReturnsResetTimeInMS", 15000);
     ConfigSpellPvPChainedCrowdControlDiminishingReturnsEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.PvPChainedCrowdControlDiminishingReturnsEnabled", true);
@@ -655,7 +657,7 @@ void EverQuestMod::LoadConfigurationFile()
 void EverQuestMod::LoadCreatureData()
 {
     CreaturesByTemplateID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT CreatureTemplateID, CanShowHeldLootItems, CanShowHeldLootShields, SpawnLimit, RangedAttackEnabled, RangedAttackMinRange, RangedAttackMaxRange, RangedAttackDamageModPct, AgroSocialDistanceMod, EnrageEnabled, EnrageHPPct, EnrageDurationInMS, EnrageCooldownInMS, FlurryEnabled, FlurryChancePct, RampageEnabled, RampageChancePct, RampageRange, RampageDamagePct, WildRampageEnabled, WildRampageChancePct, WildRampageMaxTargets, WildRampageDamagePct, AttackRoundTimeInMS, DifficultyType, GossipIsOnlyFromHailText, SpellDamageMultiplier, GossipHelloAchievementID, DefaultHeldMainhandItemID, DefaultHeldOffhandItemID, LevelEQ, MaxLevelEQ, VendorBuyPriceMod, VendorSellPriceMod FROM mod_everquest_creature ORDER BY CreatureTemplateID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT CreatureTemplateID, CanShowHeldLootItems, CanShowHeldLootShields, SpawnLimit, RangedAttackEnabled, RangedAttackMinRange, RangedAttackMaxRange, RangedAttackDamageModPct, AgroSocialDistanceMod, EnrageEnabled, EnrageHPPct, EnrageDurationInMS, EnrageCooldownInMS, FlurryEnabled, FlurryChancePct, RampageEnabled, RampageChancePct, RampageRange, RampageDamagePct, WildRampageEnabled, WildRampageChancePct, WildRampageMaxTargets, WildRampageDamagePct, AttackRoundTimeInMS, DifficultyType, GossipIsOnlyFromHailText, SpellDamageMultiplier, GossipHelloAchievementID, DefaultHeldMainhandItemID, DefaultHeldOffhandItemID, LevelEQ, MaxLevelEQ, VendorBuyPriceMod, VendorSellPriceMod, EQBodyType, EQRaceID FROM mod_everquest_creature ORDER BY CreatureTemplateID;");
     if (queryResult)
     {
         do
@@ -697,6 +699,8 @@ void EverQuestMod::LoadCreatureData()
             everQuestCreature.MaxLevelEQ = uint8(fields[31].Get<uint32>());
             everQuestCreature.VendorBuyPriceMod = fields[32].Get<uint32>();
             everQuestCreature.VendorSellPriceMod = fields[33].Get<uint32>();
+            everQuestCreature.EQBodyType = fields[34].Get<uint32>();
+            everQuestCreature.EQRaceID = fields[35].Get<uint32>();
             CreaturesByTemplateID[everQuestCreature.CreatureTemplateID] = everQuestCreature;
         } while (queryResult->NextRow());
     }
@@ -3203,7 +3207,7 @@ void EverQuestMod::LoadItemTemplateData()
     ItemTemplatesByEntryID.clear();
     WornEffectSpellIDs.clear();
     CarriedLightTypesByItemTemplateID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT ItemTemplateID, NPCEquipItemTemplateID, WornEffectSpellID, AllowedEQClassMask, NeverLootStack, SlotshiftNextItemTemplateID, LightType FROM mod_everquest_item_template ORDER BY ItemTemplateID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT ItemTemplateID, NPCEquipItemTemplateID, WornEffectSpellID, AllowedEQClassMask, NeverLootStack, SlotshiftNextItemTemplateID, LightType, BaneDamage, BaneEQBodyType, BaneEQRaceID FROM mod_everquest_item_template ORDER BY ItemTemplateID;");
     if (queryResult)
     {
         do
@@ -3217,6 +3221,9 @@ void EverQuestMod::LoadItemTemplateData()
             everQuestItemTemplate.AllowedEQClassMask = fields[3].Get<uint32>();
             everQuestItemTemplate.NeverLootStack = fields[4].Get<uint8>() != 0;
             everQuestItemTemplate.SlotshiftNextItemTemplateEntryID = fields[5].Get<uint32>();
+            everQuestItemTemplate.BaneDamage = fields[7].Get<uint32>();
+            everQuestItemTemplate.BaneEQBodyType = fields[8].Get<uint32>();
+            everQuestItemTemplate.BaneEQRaceID = fields[9].Get<uint32>();
             ItemTemplatesByEntryID[everQuestItemTemplate.ItemTemplateEntryID] = everQuestItemTemplate;
             if (everQuestItemTemplate.WornEffectSpellID != 0)
                 WornEffectSpellIDs.insert(everQuestItemTemplate.WornEffectSpellID);
@@ -3894,6 +3901,108 @@ void EverQuestMod::ApplyItemFocusToSpellAmount(Unit* caster, uint32 focusType, S
 bool EverQuestMod::IsWornEffectSpell(uint32 spellID)
 {
     return WornEffectSpellIDs.find(spellID) != WornEffectSpellIDs.end();
+}
+
+// EQ bane damage: a weapon's bane adds to each of its hits against a creature of the bane's EQ body type or race.  The converter puts the
+// amount on the WOW scale of the weapon's own damage, so it goes on before armor and crits like the rest of the weapon's damage
+uint32 EverQuestMod::GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType)
+{
+    if (attacker == nullptr || victim == nullptr)
+        return 0;
+    Player* player = attacker->ToPlayer();
+    Creature* creature = victim->ToCreature();
+    if (player == nullptr || creature == nullptr)
+        return 0;
+    Item* weapon = player->GetWeaponForAttack(attackType, true);
+    if (weapon == nullptr)
+        return 0;
+    unordered_map<uint32, EverQuestItemTemplate>::const_iterator itemTemplateItr = ItemTemplatesByEntryID.find(weapon->GetEntry());
+    if (itemTemplateItr == ItemTemplatesByEntryID.end() || itemTemplateItr->second.BaneDamage == 0)
+        return 0;
+    unordered_map<uint32, EverQuestCreature>::const_iterator creatureItr = CreaturesByTemplateID.find(creature->GetEntry());
+    if (creatureItr == CreaturesByTemplateID.end())
+        return 0;
+    EverQuestItemTemplate const& itemTemplate = itemTemplateItr->second;
+    EverQuestCreature const& everQuestCreature = creatureItr->second;
+    if (itemTemplate.BaneEQBodyType != 0 && itemTemplate.BaneEQBodyType == everQuestCreature.EQBodyType)
+        return itemTemplate.BaneDamage;
+    if (itemTemplate.BaneEQRaceID != 0 && itemTemplate.BaneEQRaceID == everQuestCreature.EQRaceID)
+        return itemTemplate.BaneDamage;
+    return 0;
+}
+
+// A creature's spell that would send a player, or a player's pet, somewhere else (Trakanon's Touch, The Dain's Justice and the like, cast or
+// proced, and any gate, succor or translocate a creature aims at a player).  Unless EverQuest.Spells.CreatureBanishEnabled, the creature
+// never casts it.  A creature still gates or teleports itself and its own kind
+uint32 EverQuestMod::GetBanishEffectMask(SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return 0;
+    bool isEQSpell = IsSpellAnEQSpell(spellInfo->Id);
+    uint32 banishEffectMask = 0;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+        bool isBanish = effect.Effect == SPELL_EFFECT_TELEPORT_UNITS || effect.Effect == SPELL_EFFECT_TELEPORT_UNITS_FACE_CASTER;
+        if (isEQSpell == true && effect.Effect == SPELL_EFFECT_DUMMY && (effect.MiscValue == EQ_SPELLDUMMYTYPE_GATE || effect.MiscValue == EQ_SPELLDUMMYTYPE_SUCCOR))
+            isBanish = true;
+        if (isEQSpell == true && effect.Effect == SPELL_EFFECT_APPLY_AURA && effect.ApplyAuraName == SPELL_AURA_DUMMY
+            && (effect.MiscValue == EQ_SPELLDUMMYTYPE_GATE || effect.MiscValue == EQ_SPELLDUMMYTYPE_TRANSLOCATETOBIND))
+            isBanish = true;
+        if (isBanish == true)
+            banishEffectMask |= (1 << effectIndex);
+    }
+    return banishEffectMask;
+}
+
+bool EverQuestMod::IsCreatureBanishCast(Spell const* spell, SpellCastTargets const* targets)
+{
+    if (ConfigSpellCreatureBanishEnabled == true || spell == nullptr)
+        return false;
+    Unit* caster = spell->GetOriginalCaster();
+    if (caster == nullptr && spell->GetCaster() != nullptr)
+        caster = spell->GetCaster()->ToUnit();
+    if (caster == nullptr || caster->IsCreature() == false || caster->IsControlledByPlayer() == true)
+        return false;
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    uint32 banishEffectMask = GetBanishEffectMask(spellInfo);
+    if (banishEffectMask == 0)
+        return false;
+
+    // Aimed at a player or a pet, or at the creature's enemies in an area, which are players
+    Unit* unitTarget = targets != nullptr ? targets->GetUnitTarget() : nullptr;
+    bool isAimedAtPlayer = unitTarget != nullptr && unitTarget != caster && unitTarget->IsControlledByPlayer() == true;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        if ((banishEffectMask & (1 << effectIndex)) == 0)
+            continue;
+        SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+        if (effect.TargetA.GetTarget() == TARGET_UNIT_CASTER)
+            continue; // Only the creature itself
+        if (isAimedAtPlayer == true || effect.TargetA.GetCheckType() == TARGET_CHECK_ENEMY)
+            return true;
+    }
+    return false;
+}
+
+// A spell that hits with a weapon (auto shot, and abilities that deal weapon damage) carries that weapon's bane
+uint32 EverQuestMod::GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return 0;
+    if (spellInfo->Id != EQ_SPELL_ID_AUTO_SHOT && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE) == false && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL) == false
+        && spellInfo->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG) == false && spellInfo->HasEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE) == false)
+        return 0;
+
+    // The weapon the spell swings, as Spell picks its attack type
+    WeaponAttackType attackType = BASE_ATTACK;
+    if (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE && spellInfo->HasAttribute(SPELL_ATTR3_REQUIRES_OFF_HAND_WEAPON))
+        attackType = OFF_ATTACK;
+    else if (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED && spellInfo->IsRangedWeaponSpell())
+        attackType = RANGED_ATTACK;
+    else if (spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_RANGED && spellInfo->HasAttribute(SPELL_ATTR2_AUTO_REPEAT))
+        attackType = RANGED_ATTACK;
+    return GetWeaponBaneDamage(attacker, victim, attackType);
 }
 
 bool EverQuestMod::IsNeverLootStackItem(uint32 itemTemplateEntryID)
@@ -5499,7 +5608,8 @@ void EverQuestMod::LoadSpellData()
 {
     SpellDataBySpellID.clear();
     BardSongTickSpellIDs.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets FROM mod_everquest_spell ORDER BY SpellID;");
+    IdentityTraitSpellIDs.clear();
+    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
         do
@@ -5546,6 +5656,9 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.EQSpellID = fields[34 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.FocusTraits = fields[35 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.BlockedOnRaidBossTargets = fields[36 + MAX_SPELL_EFFECTS].Get<bool>();
+            everQuestSpell.IdentityTraitSpellID = fields[37 + MAX_SPELL_EFFECTS].Get<uint32>();
+            if (everQuestSpell.IdentityTraitSpellID != 0)
+                IdentityTraitSpellIDs.insert(everQuestSpell.IdentityTraitSpellID);
             SpellDataBySpellID[everQuestSpell.SpellID] = everQuestSpell;
             if (everQuestSpell.PeriodicAuraSpellID != 0)
                 BardSongTickSpellIDs.insert(everQuestSpell.PeriodicAuraSpellID);
@@ -5988,6 +6101,43 @@ void EverQuestMod::UpdateMovementCastSnareForPlayer(Player* player)
 bool EverQuestMod::IsIllusionFormSpell(uint32 spellID)
 {
     return IllusionFormSpellIDs.find(spellID) != IllusionFormSpellIDs.end();
+}
+
+// An identity's EverQuest look (mod-rowow's world identity: a client hidden form spell) is a look alone, and the client never holds a hidden aura.  So what
+// the race's illusion grants (its vision, which the client draws from an aura's marker, and the Troll's regeneration) goes on as an aura of its own, and
+// follows the identity through every way it is put on and taken off.  An illusion cast on the character is what shows then, so its race's rules stand alone
+void EverQuestMod::UpdateEQIdentityTraitsForPlayer(Player* player)
+{
+    if (IdentityTraitSpellIDs.empty() == true)
+        return;
+
+    uint32 wantedSpellID = 0;
+    if (IsInGameIdentityForm(player) == false)
+    {
+        bool hasCastIllusion = false;
+        for (AuraEffect const* transformEffect : player->GetAuraEffectsByType(SPELL_AURA_TRANSFORM))
+        {
+            if (IsSpellAnEQSpell(transformEffect->GetId()) == false)
+                continue;
+            EverQuestSpell const& formSpell = GetSpellDataForSpellID(transformEffect->GetId());
+            if (transformEffect->GetBase()->IsClientHidden() == true)
+            {
+                if (formSpell.IdentityTraitSpellID != 0)
+                    wantedSpellID = formSpell.IdentityTraitSpellID;
+            }
+            else if (formSpell.IllusionFormEQRaceID != 0)
+                hasCastIllusion = true;
+        }
+        if (hasCastIllusion == true)
+            wantedSpellID = 0;
+    }
+
+    for (uint32 traitSpellID : IdentityTraitSpellIDs)
+        if (traitSpellID != wantedSpellID && player->HasAura(traitSpellID) == true)
+            player->RemoveAurasDueToSpell(traitSpellID);
+    if (wantedSpellID != 0 && player->HasAura(wantedSpellID) == false)
+        if (SpellInfo const* traitSpellInfo = sSpellMgr->GetSpellInfo(wantedSpellID))
+            player->AddAura(traitSpellInfo, MAX_EFFECT_MASK, player); // This overload also takes the dead, who keep their identity
 }
 
 void EverQuestMod::LoadIllusionCharacterData()
@@ -8142,6 +8292,39 @@ AuraEffect* EverQuestMod::GetTrackedAuraEffectOnUnit(Unit* unit, uint32 spellID,
     if ((auraApplication->GetEffectsToApply() & (1 << effectIndex)) == 0)
         return nullptr;
     return auraApplication->GetBase()->GetEffect(effectIndex);
+}
+
+// The haste cap and the attack power rule move a buff's amount elsewhere (a buff held back has zero, and the one carrying the haste total has more than its
+// own), so the core's highest only spell group rule has to compare what each buff is worth by itself.  Otherwise a weak haste clicky replaces a far better
+// buff that is only held back, and a better buff is refused by one that carries the total
+int32 EverQuestMod::GetExclusiveAuraAmountForEffect(Unit const* target, AuraEffect const* auraEffect)
+{
+    Unit* unit = const_cast<Unit*>(target);
+    uint64 trackingKey = GetAuraEffectTrackingKeyForUnit(unit);
+    uint32 spellID = auraEffect->GetId();
+    uint8 effectIndex = auraEffect->GetEffIndex();
+    ObjectGuid casterGUID = auraEffect->GetCasterGUID();
+
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    auto hasteMapIter = EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID.find(trackingKey);
+    if (hasteMapIter != EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID.end())
+    {
+        auto hasteIter = hasteMapIter->second.find(unit->GetGUID());
+        if (hasteIter != hasteMapIter->second.end())
+            for (EverQuestUnitHasteAuraEffect const& trackedEffect : hasteIter->second)
+                if (trackedEffect.SpellID == spellID && trackedEffect.EffectIndex == effectIndex && trackedEffect.CasterGUID == casterGUID)
+                    return trackedEffect.NaturalAmount;
+    }
+    auto attackPowerMapIter = EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID.find(trackingKey);
+    if (attackPowerMapIter != EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID.end())
+    {
+        auto attackPowerIter = attackPowerMapIter->second.find(unit->GetGUID());
+        if (attackPowerIter != attackPowerMapIter->second.end())
+            for (EverQuestUnitAttackPowerAuraEffect const& trackedEffect : attackPowerIter->second)
+                if (trackedEffect.SpellID == spellID && trackedEffect.EffectIndex == effectIndex && trackedEffect.CasterGUID == casterGUID)
+                    return trackedEffect.NaturalAmount;
+    }
+    return auraEffect->GetAmount();
 }
 
 void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* aura)
@@ -14416,7 +14599,7 @@ void EverQuestMod::LoadZoneData()
     InstanceDungeonMapIDs.clear();
     OpenWorldMapIDByInstanceMapID.clear();
 
-    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless FROM mod_everquest_zone;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast FROM mod_everquest_zone;");
     if (queryResult)
     {
         do
@@ -14433,6 +14616,7 @@ void EverQuestMod::LoadZoneData()
             zone.AllowEQMount = fields[7].Get<uint8>() != 0;
             zone.AllowEQLevitate = fields[8].Get<uint8>() != 0;
             zone.IsAirless = fields[9].Get<uint8>() != 0;
+            zone.AllowOutdoorCast = fields[10].Get<uint8>() != 0;
             ZoneByMapID[zone.MapID] = zone;
             HighestZoneExpansionID = std::max(HighestZoneExpansionID, zone.ExpansionID);
             if (zone.InstanceRaidLowMapID != 0)
@@ -14668,23 +14852,38 @@ static bool IsEQHorseSpell(SpellInfo const* spellInfo)
     return false;
 }
 
-// An EQ horse goes only to the EQ zones that take one.  Those are EQ's outdoor zones, where its outdoor only spells (Spirit of Wolf, Summon Horse) can be cast,
-// and WoW can't tell the rest are indoors, as every EQ zone is built as outdoors.  So in them nothing outdoor only is cast, a WoW mount included
+// EQ's outdoor only spells (its zone type 1: Spirit of Wolf, the wolf forms, Summon Horse) are refused where EQ can't cast them, and nothing more: EQ never
+// takes one off because its owner went inside.  The core takes off any aura of a SPELL_ATTR0_ONLY_OUTDOORS spell on going indoors, so the attribute comes off
+// the server's copy and this module refuses the cast instead.  Mounts keep it (they don't ride indoors), and so do bard songs: a song is cast over and over
+// for as long as it is sung, so it stops where it can't be cast.  The client's own data keeps the attribute
+void EverQuestMod::RegisterOutdoorOnlySpell(SpellInfo* spellInfo)
+{
+    if (spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
+        return;
+    OutdoorOnlySpellIDs.insert(spellInfo->Id);
+    if (spellInfo->HasAura(SPELL_AURA_MOUNTED) == false && GetSpellDataForSpellID(spellInfo->Id).PeriodicAuraSpellID == 0)
+        spellInfo->Attributes &= ~SPELL_ATTR0_ONLY_OUTDOORS;
+}
+
+// EQ decides indoors by the zone: its castoutdoor flag, with Sanctus Seru also refusing horses.  WoW can't tell, as every EQ zone is built as outdoors.  Off
+// EQ's maps the building the caster stands in decides, as for any WoW spell
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
     SpellInfo const* spellInfo = spell->GetSpellInfo();
     bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
-    if (isEQHorseSpell == false && spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
+    bool isMountSpell = spellInfo->HasAura(SPELL_AURA_MOUNTED);
+    bool isOutdoorOnlySpell = spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == true || OutdoorOnlySpellIDs.find(spellInfo->Id) != OutdoorOnlySpellIDs.end();
+    if (isEQHorseSpell == false && isOutdoorOnlySpell == false)
         return false;
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter == ZoneByMapID.end())
     {
-        if (isEQHorseSpell == false)
+        if (isEQHorseSpell == false && player->IsOutdoors() == true)
             return false;
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
     }
-    if (zoneIter->second.AllowEQMount == false)
+    if ((isMountSpell == true ? zoneIter->second.AllowEQMount : zoneIter->second.AllowOutdoorCast) == false)
     {
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -14701,10 +14900,23 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
-// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps.  Arriving there also ends an outdoor only song, which can't
+// be sung on.  Every other outdoor only effect stays
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
+    if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowOutdoorCast == false)
+    {
+        std::vector<uint32> songSpellIDs;
+        for (auto const& appliedAuraItr : player->GetAppliedAuras())
+        {
+            uint32 spellID = appliedAuraItr.second->GetBase()->GetId();
+            if (OutdoorOnlySpellIDs.find(spellID) != OutdoorOnlySpellIDs.end() && GetSpellDataForSpellID(spellID).PeriodicAuraSpellID != 0)
+                songSpellIDs.push_back(spellID);
+        }
+        for (uint32 spellID : songSpellIDs)
+            player->RemoveAurasDueToSpell(spellID);
+    }
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
     if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
