@@ -89,6 +89,7 @@ public:
         EverQuest->LoadEQRaceStartData();
         EverQuest->LoadDisciplineData();
         EverQuest->LoadTrapData();
+        EverQuest->LoadForbiddenAreaData();
         EverQuest->LoadDruidFormDisplayData();
         EverQuest->LoadCreatePlayerData();
         EverQuest->LoadCreatureLootData();

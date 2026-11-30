@@ -199,10 +199,11 @@ public:
 
         EverQuest->RemoveCreatureCrowdControlAurasFromPlayersOnDeath(creature);
 
+        // The respawn is rolled first, as a persistent despawn row holds a raid gate down until exactly this creature's respawn
+        EverQuest->ApplyRaidBossRespawnVariance(creature);
         EverQuest->ProcessKillSpawnsForCreatureEvent(creature, killer, EQ_KILLSPAWN_TRIGGER_DEATH);
         EverQuest->ProcessTriggeredQuestKillSpawnsForCreatureDeath(creature, killer);
         EverQuest->ProcessCycleSpawnForCreatureDeath(creature);
-        EverQuest->ApplyRaidBossRespawnVariance(creature);
     }
 
     void OnUnitEnterEvadeMode(Unit* unit, uint8 /*evadeReason*/) override
