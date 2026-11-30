@@ -1133,7 +1133,7 @@ void EverQuestMod::LoadCreatureKillSpawnData()
     PersistentEventSpawnKeys.clear();
 
     // Rows load in ID order, since alt groups that play in sequence step through their alternatives in the order they are first seen
-    QueryResult queryResult = WorldDatabase.Query("SELECT ID, TriggerCreatureTemplateID, TriggerTypeID, MapID, ActionType, TargetCreatureTemplateID, Chance, AltGroup, AltID, AltWeight, SpawnAtCorpse, PositionX, PositionY, PositionZ, Orientation, DelayMinMS, DelayMaxMS, OnlyIfNotAliveCreatureTemplateID, RequireDeadCreatureTemplateIDs, RequireAliveCreatureTemplateIDs, AddToHateList, TriggerMinLevel, TriggerMaxLevel, RespawnTimeSec, RespawnUsesRaidLockout, TriggerRadius, SpellID, PathListID, ArrivalBehavior, IsPersistent, SayText FROM mod_everquest_creature_kill_spawn ORDER BY ID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT ID, TriggerCreatureTemplateID, TriggerTypeID, MapID, ActionType, TargetCreatureTemplateID, Chance, AltGroup, AltID, AltWeight, SpawnAtCorpse, PositionX, PositionY, PositionZ, Orientation, DelayMinMS, DelayMaxMS, OnlyIfNotAliveCreatureTemplateID, RequireDeadCreatureTemplateIDs, RequireAliveCreatureTemplateIDs, AddToHateList, TriggerMinLevel, TriggerMaxLevel, RespawnTimeSec, RespawnUsesRaidLockout, TriggerRadius, SpellID, PathListID, ArrivalBehavior, IsPersistent, SayText, TriggerMinZ, TriggerMaxZ, TriggerCrossZ, TargetSpawnPointIDs FROM mod_everquest_creature_kill_spawn ORDER BY ID;");
     if (queryResult)
     {
         do
@@ -1175,6 +1175,12 @@ void EverQuestMod::LoadCreatureKillSpawnData()
             killSpawn.ArrivalBehavior = fields[28].Get<uint8>();
             killSpawn.IsPersistent = fields[29].Get<uint8>() != 0;
             killSpawn.SayText = fields[30].Get<string>();
+            killSpawn.TriggerMinZ = fields[31].Get<float>();
+            killSpawn.TriggerMaxZ = fields[32].Get<float>();
+            killSpawn.TriggerCrossZ = fields[33].Get<float>();
+            string targetSpawnPointsString = fields[34].Get<string>();
+            for (std::string_view idToken : Acore::Tokenize(targetSpawnPointsString, ',', false))
+                killSpawn.TargetSpawnPointIDs.insert(Acore::StringTo<uint32>(idToken).value_or(0));
             if (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_SPAWN && killSpawn.IsPersistent == true)
                 PersistentEventSpawnKeys.insert((static_cast<uint64>(killSpawn.MapID) << 32) | killSpawn.TargetCreatureTemplateID);
             if (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_ROOT)
@@ -1970,7 +1976,7 @@ void EverQuestMod::SlayPlayer(Unit* slayer, Player* victim)
 void EverQuestMod::LoadForbiddenAreaData()
 {
     ForbiddenAreasByMapID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT ID, MapID, MinX, MaxX, MinY, MaxY, MinZ, MaxZ, SpellID, Message FROM mod_everquest_zone_forbidden_area;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT ID, MapID, MinX, MaxX, MinY, MaxY, MinZ, MaxZ, SpellID, Message, RequireCombatWithCreatureTemplateID FROM mod_everquest_zone_forbidden_area;");
     if (!queryResult)
         return;
     do
@@ -1986,6 +1992,7 @@ void EverQuestMod::LoadForbiddenAreaData()
         forbiddenArea.MaxZ = fields[7].Get<float>();
         forbiddenArea.SpellID = fields[8].Get<uint32>();
         forbiddenArea.Message = fields[9].Get<string>();
+        forbiddenArea.RequireCombatWithCreatureTemplateID = fields[10].Get<uint32>();
         ForbiddenAreasByMapID[fields[1].Get<uint32>()].push_back(forbiddenArea);
     } while (queryResult->NextRow());
 }
@@ -2011,6 +2018,21 @@ void EverQuestMod::UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS
     {
         if (x < forbiddenArea.MinX || x > forbiddenArea.MaxX || y < forbiddenArea.MinY || y > forbiddenArea.MaxY || z < forbiddenArea.MinZ || z > forbiddenArea.MaxZ)
             continue;
+        if (forbiddenArea.RequireCombatWithCreatureTemplateID != 0)
+        {
+            bool isFightingIt = false;
+            for (auto const& combatReferencePair : player->GetCombatManager().GetPvECombatRefs())
+            {
+                Unit* other = combatReferencePair.second->GetOther(player);
+                if (other != nullptr && other->IsCreature() == true && other->GetEntry() == forbiddenArea.RequireCombatWithCreatureTemplateID)
+                {
+                    isFightingIt = true;
+                    break;
+                }
+            }
+            if (isFightingIt == false)
+                continue;
+        }
 
         // Unseen, as Stop_Cheating is, and hostile so that the spell treats the player as its enemy
         Creature* trigger = player->SummonTrigger(x, y, z, 0.0f, EQ_TRAP_TRIGGER_LIFETIME_IN_MS, true);
@@ -2123,6 +2145,18 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
             continue;
         if (killSpawn.TriggerMaxLevel > 0 && eventCreatureLevel > killSpawn.TriggerMaxLevel)
             continue;
+        if (killSpawn.TriggerMinZ != EQ_KILLSPAWN_NO_Z && eventCreature->GetPositionZ() < killSpawn.TriggerMinZ)
+            continue;
+        if (killSpawn.TriggerMaxZ != EQ_KILLSPAWN_NO_Z && eventCreature->GetPositionZ() > killSpawn.TriggerMaxZ)
+            continue;
+        if (killSpawn.TriggerCrossZ != EQ_KILLSPAWN_NO_Z)
+        {
+            // Pulled to another floor than the one it spawns on (a summoned creature's spawn point is where it was summoned)
+            float homeX, homeY, homeZ;
+            eventCreature->GetRespawnPosition(homeX, homeY, homeZ);
+            if ((homeZ > killSpawn.TriggerCrossZ) == (eventCreature->GetPositionZ() > killSpawn.TriggerCrossZ))
+                continue;
+        }
         if (killSpawn.AltGroup != 0 && chosenAltIDByGroup[killSpawn.AltGroup] != killSpawn.AltID)
             continue;
         if (killSpawn.Chance < 100 && roll_chance_f(killSpawn.Chance) == false)
@@ -2155,6 +2189,8 @@ void EverQuestMod::ProcessKillSpawnsForCreatureEvent(Creature* eventCreature, Un
         }
         action.ActionType = killSpawn.ActionType;
         action.HoldsUntilSourceReturns = (killSpawn.ActionType == EQ_KILLSPAWN_ACTION_DESPAWN && killSpawn.IsPersistent == true);
+        action.Radius = killSpawn.TriggerRadius;
+        action.TargetSpawnPointIDs = killSpawn.TargetSpawnPointIDs;
         action.TargetCreatureTemplateID = killSpawn.TargetCreatureTemplateID;
         action.OnlyIfNotAliveCreatureTemplateID = killSpawn.OnlyIfNotAliveCreatureTemplateID;
         action.AddToHateList = killSpawn.AddToHateList;
@@ -2528,6 +2564,92 @@ void EverQuestMod::ExecuteKillSpawnAction(Map* map, EverQuestPendingKillSpawnAct
             if (action.SayText.empty() == false)
                 slayer->TextEmote(action.SayText, victim, true);
             SlayPlayer(slayer, victim);
+        } break;
+        case EQ_KILLSPAWN_ACTION_SLAYAREA:
+        {
+            if (action.Radius <= 0)
+                return;
+            Unit* slayer = map->GetCreature(action.MoverGUID);
+            vector<Player*> victims;
+            Map::PlayerList const& mapPlayers = map->GetPlayers();
+            for (Map::PlayerList::const_iterator playerIter = mapPlayers.begin(); playerIter != mapPlayers.end(); ++playerIter)
+            {
+                Player* mapPlayer = playerIter->GetSource();
+                if (mapPlayer != nullptr && mapPlayer->IsInWorld() == true && mapPlayer->IsAlive() == true && mapPlayer->IsGameMaster() == false
+                    && mapPlayer->GetExactDist2d(action.PositionX, action.PositionY) <= action.Radius)
+                    victims.push_back(mapPlayer);
+            }
+            for (Player* victim : victims)
+            {
+                if (action.SayText.empty() == false)
+                    ChatHandler(victim->GetSession()).SendSysMessage(action.SayText);
+                SlayPlayer(slayer, victim);
+            }
+        } break;
+        case EQ_KILLSPAWN_ACTION_SLAYHATELIST:
+        {
+            Creature* slayer = map->GetCreature(action.MoverGUID);
+            if (slayer == nullptr || slayer->IsInWorld() == false || slayer->IsAlive() == false)
+                return;
+            vector<Player*> victims;
+            for (ThreatReference const* threatReference : slayer->GetThreatMgr().GetUnsortedThreatList())
+            {
+                Player* victim = threatReference->GetVictim() != nullptr ? threatReference->GetVictim()->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+                if (victim != nullptr && std::find(victims.begin(), victims.end(), victim) == victims.end())
+                    victims.push_back(victim);
+            }
+            if (victims.empty() == false && action.SpellID != 0)
+                CastScriptedSpellAtUnit(slayer, victims[0], action.SpellID);
+            if (victims.empty() == false && action.SayText.empty() == false)
+                slayer->TextEmote(action.SayText, nullptr, true);
+            for (Player* victim : victims)
+                if (victim->IsInWorld() == true && victim->FindMap() == map)
+                    SlayPlayer(slayer, victim);
+        } break;
+        case EQ_KILLSPAWN_ACTION_CALLSPAWNS:
+        {
+            Creature* caller = map->GetCreature(action.MoverGUID);
+            if (caller == nullptr || caller->IsInWorld() == false || caller->IsAlive() == false || action.TargetSpawnPointIDs.empty() == true)
+                return;
+            Unit* callTarget = (action.KillerGUID ? ObjectAccessor::GetUnit(*caller, action.KillerGUID) : nullptr);
+            if (callTarget == nullptr || callTarget->IsInWorld() == false || callTarget->IsAlive() == false || callTarget->FindMap() != map)
+                return;
+
+            // Copy out under the lock, since starting a fight re-enters hooks that also take RuntimeStateMutex
+            vector<Creature*> callees;
+            {
+                std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+                auto mapIter = AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID.find(GetMapInstanceKey(map));
+                if (mapIter != AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID.end())
+                    for (auto const& entryPair : mapIter->second)
+                        for (Creature* creature : entryPair.second)
+                        {
+                            if (creature == caller || creature->IsAlive() == false || creature->IsInCombat() == true || creature->GetSpawnId() == 0)
+                                continue;
+                            auto spawnPointIter = CreatureSpawnPointsByCreatureGUID.find(creature->GetSpawnId());
+                            if (spawnPointIter == CreatureSpawnPointsByCreatureGUID.end() || action.TargetSpawnPointIDs.count(spawnPointIter->second.SpawnPointID) == 0)
+                                continue;
+                            if (action.Radius > 0 && creature->GetExactDist2d(caller) > action.Radius)
+                                continue;
+                            callees.push_back(creature);
+                        }
+            }
+            for (Creature* callee : callees)
+                if (callee->IsValidAttackTarget(callTarget) == true)
+                    callee->EngageWithTarget(callTarget);
+        } break;
+        case EQ_KILLSPAWN_ACTION_RETURNHOME:
+        {
+            Creature* returner = map->GetCreature(action.MoverGUID);
+            if (returner == nullptr || returner->IsInWorld() == false || returner->IsAlive() == false)
+                return;
+            float homeX, homeY, homeZ, homeOrientation;
+            returner->GetRespawnPosition(homeX, homeY, homeZ, &homeOrientation);
+            returner->GetThreatMgr().ClearAllThreat();
+            returner->CombatStop(true);
+            returner->RemoveEvadeAuras();
+            returner->SetHomePosition(homeX, homeY, homeZ, homeOrientation);
+            returner->NearTeleportTo(homeX, homeY, homeZ, homeOrientation);
         } break;
         case EQ_KILLSPAWN_ACTION_MOVETO:
         {

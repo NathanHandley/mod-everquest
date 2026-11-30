@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              149
+#define EQ_MOD_VERSION                              150
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -408,6 +408,10 @@ struct BuildValuesCachePosPointers;
 #define EQ_KILLSPAWN_ACTION_ROOT                    16  // The trigger creature is held in place, for one EQ gives a speed of zero
 #define EQ_KILLSPAWN_ACTION_ENDCASTCOMBAT           17  // Only ever queued by a scripted cast, to let go of the combat a creature's one-off spell left between it and a player
 #define EQ_KILLSPAWN_ACTION_SLAY                    18  // The trigger creature kills whoever set the trigger off outright (after casting the row's spell at them for its look, if it has one)
+#define EQ_KILLSPAWN_ACTION_SLAYAREA                19  // Every player within TriggerRadius (flat) of the row's place (the corpse, with SpawnAtCorpse) is killed outright
+#define EQ_KILLSPAWN_ACTION_SLAYHATELIST            20  // Every player on the trigger creature's threat list is killed outright
+#define EQ_KILLSPAWN_ACTION_CALLSPAWNS              21  // The creatures standing on the row's EQ spawn points, within TriggerRadius of the trigger creature if it has one, attack its target
+#define EQ_KILLSPAWN_ACTION_RETURNHOME              22  // The trigger creature drops its fight and its debuffs and is put back on its spawn point at once
 
 #define EQ_SCRIPTED_CAST_COMBAT_END_INTERVAL_MS     2000    // How often the combat left by a scripted cast is let go of, since each tick of a lingering spell brings it back
 #define EQ_SCRIPTED_CAST_COMBAT_END_PASSES          300     // The most passes ever made (ten minutes), for a spell that lingers that long
@@ -452,6 +456,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_KILLSPAWN_PROXIMITY_CHECK_MS             1000    // How often a proximity trigger creature looks for players who walked in
 #define EQ_KILLSPAWN_PROXIMITY_HEIGHT_DIVISOR       3.0f    // The vertical reach of a proximity trigger is its radius divided by this, so it stays on its own floor
 #define EQ_KILLSPAWN_FOLLOW_DISTANCE                2.0f
+#define EQ_KILLSPAWN_NO_Z                           -1000000.0f // A height condition that isn't set
 
 #define EQ_PRESENCE_GROUP_MAX_OTHER_CREATURES       4       
 #define EQ_PRESENCE_GROUP_SUPPRESSED_RESPAWN_IN_SEC 604800  // A week, so a presence group primary held down by a stand-in only comes back when the group asks for it
@@ -764,6 +769,10 @@ public:
     bool IsPersistent = false; // A spawn that stands in for a real spawn point, so the event spawn lifetime backstop leaves it alone
     string SayText;
     unordered_map<uint32, vector<ObjectGuid::LowType>> TargetSpawnIDsByMapID; // Spawn rows differ between the open world zone and its raid instance copy, so respawn targets resolve per map
+    float TriggerMinZ = EQ_KILLSPAWN_NO_Z;      // The row only fires while the trigger creature stands at or above this height
+    float TriggerMaxZ = EQ_KILLSPAWN_NO_Z;      // ... at or below this height
+    float TriggerCrossZ = EQ_KILLSPAWN_NO_Z;    // ... on the other side of this height from its spawn point (pulled to another floor)
+    unordered_set<uint32> TargetSpawnPointIDs;  // EQ spawn point IDs (mod_everquest_creature_spawn_point), for callspawns rows
 };
 
 class EverQuestCreaturePresenceSpawnPoint
@@ -821,6 +830,8 @@ public:
     bool SpeakToWholeMap = false; // EQ shouts reach the whole zone
     bool DespawnMoverOnly = false; // Only the creature that set the trigger off goes away, not every creature of its template
     bool HoldsUntilSourceReturns = false; // A persistent despawn: what it takes away stays away until the creature it waits on is back (EverQuestMod::GetKillSpawnHoldUntilTime)
+    float Radius = 0;   // Slay area and callspawns rows: how far they reach
+    unordered_set<uint32> TargetSpawnPointIDs;
     vector<uint32> RequireDeadCreatureTemplateIDs;  // Checked when the action runs, for rows whose requirements can't be judged when the trigger fires
     vector<uint32> RequireAliveCreatureTemplateIDs;
     ObjectGuid SourceCreatureGUID; // The creature whose trigger queued this, so a spawn trigger that fires again can call off what its last run left waiting
@@ -1689,6 +1700,7 @@ public:
     float MaxZ = 0;
     uint32 SpellID = 0;     // Cast at the player for its look before they are slain, if set
     string Message;         // Sent to the player as they are slain, if set
+    uint32 RequireCombatWithCreatureTemplateID = 0; // When set, the box only takes players fighting a creature of this template (Thall Va Xakra pulled outside)
 };
 
 class EverQuestPlayerForbiddenAreaState : public DataMap::Base
