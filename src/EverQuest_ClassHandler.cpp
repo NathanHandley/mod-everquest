@@ -109,8 +109,12 @@ public:
         EverQuest->HandleNorrathClassDeactivatedForPlayer(player, MW_CLASS_SLOT_PRIMARY, from);
     }
 
+    // A switch that went through first gives a new Death Knight its first-login extras (stage 4 chunk 4.4), then the module's share of a login,
+    // whose refresh adds the Death Knight's Blood Strike and dungeon finder quest by the class byte
     void OnClassSwitchEnded(Player* player, uint8 outcome) override
     {
+        if (outcome == MW_CLASS_SWITCH_SWITCHED)
+            EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
         EverQuest->HandleNorrathClassSwitchEndedForPlayer(player, outcome);
     }
 
@@ -409,6 +413,33 @@ void EverQuestMod::CarryLegacyDeathTalentLevelForPlayer(Player* player)
         player->SetClassTalentHoldLevel(legacyTalentLevel);
     }
     player->AddClassSetFlags(MW_CHARACTER_FLAG_TALENT_HOLD_CARRIED);
+}
+
+// Stage 4 chunk 4.4 (MWDevNotes research 09 section 6): a character whose Primary class switch made it a Death Knight gets what OnPlayerLogin gives a
+// created Death Knight at its first login (AT_LOGIN_FIRST, which a switch never has) when Death Knights start like other classes: Death Gate (without it
+// the Ebon Hold's locks hold the character), Runeforging and its skill line.  Each is the Death Knight's by ownership, so it parks and comes back with the
+// class: a Death Knight without Death Gate is one taking the class on for the first time, and only then is the Blood Presence the core cast for the
+// class's first time (playercreateinfo_cast_spell, Player::ApplyPrimaryClassStart) taken off again, as the first login takes it off.  The switch's
+// refresh (RefreshPlayerAfterSecondaryClassChange) then adds Blood Strike and the dungeon finder quest by the class byte, as a login does.
+// Thread safety: OnClassSwitchEnded runs on the player's map thread (the switch engine, inside Player::Update).  This touches only the player's own
+// spells, skills and auras, and reads the config and the create data map, both loaded at startup and never written after, so it takes no lock
+void EverQuestMod::GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player)
+{
+    if (IsEnabled == false || player == nullptr || ConfigDeathKnightsStartLikeOtherClasses == false || player->getClass() != CLASS_DEATH_KNIGHT)
+        return;
+
+    bool const firstTime = player->HasSpell(50977) == false;
+    if (firstTime == true)
+        player->learnSpell(50977); // Death Gate
+    if (player->HasSpell(53428) == false)
+        player->learnSpell(53428); // Runeforging
+    if (player->GetSkillValue(776) == 0)
+        player->SetSkill((uint16)776, 0, 1, 1);
+    if (firstTime == true && HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+        player->RemoveAura(48266); // Blood Presence
+
+    LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) became a Death Knight by a class switch{}: Death Gate, Runeforging and skill 776 checked",
+        player->GetName(), player->GetGUID().GetCounter(), firstTime == true ? " for the first time" : "");
 }
 
 // A Norrath class's own level changed outside the character's level-up (stage 3b-1: the secondary experience pool raised the Secondary's record; the

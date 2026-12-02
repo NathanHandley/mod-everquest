@@ -3383,6 +3383,8 @@ public:
     void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
     void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
     void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
+    // A character that became a Death Knight by a class switch gets the first-login Death Knight extras (stage 4 chunk 4.4; EverQuest_ClassHandler.cpp)
+    void GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player);
     void HandleNorrathClassLevelChangedForPlayer(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel);
     void SetInitialCreatePositionForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
