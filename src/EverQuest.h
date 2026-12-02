@@ -3381,7 +3381,7 @@ public:
     void WriteSecondaryClassMirrorForPlayer(Player* player);
     // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler)
     bool CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut);
-    bool IsLegacyProfileAwaitingImportForPlayer(Player* player, uint8 eqClassID);
+    bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut);
     void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
     void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
     void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);

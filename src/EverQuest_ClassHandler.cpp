@@ -36,9 +36,9 @@ using namespace std;
 // WoW one).
 //
 // The class switch engine's share (stage 3a-2; the core calls these on the player's map thread, CanSwitch also from a command on the world thread):
-// CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form) and refuses a class whose legacy profile has not been
-// brought over yet (stage 3a-3); OnClassDeactivated ends what the outgoing class was doing; OnClassActivated owes a new secondary class its start
-// items; OnClassSwitchEnded runs the module's share of a login (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that
+// CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form); PrepareClassImport reads a class's (or None's) legacy
+// profile for the engine to bring over the first time it is switched to (stage 3a-3; read only, see PrepareLegacyClassImportForPlayer);
+// OnClassDeactivated ends what the outgoing class was doing; OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that
 // did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
@@ -98,6 +98,11 @@ public:
     void OnClassSwitchEnded(Player* player, uint8 outcome) override
     {
         EverQuest->HandleNorrathClassSwitchEndedForPlayer(player, outcome);
+    }
+
+    bool PrepareClassImport(Player* player, MWClassId primary, MWClassId cls, MWClassImport& import, std::string& refusal) const override
+    {
+        return EverQuest->PrepareLegacyClassImportForPlayer(player, primary, cls, import, refusal);
     }
 
     void AddClassSwitchKeptAuras(std::unordered_set<uint32>& spellIds) const override

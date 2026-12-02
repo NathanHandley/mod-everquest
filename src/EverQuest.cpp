@@ -19022,39 +19022,149 @@ void EverQuestMod::WriteSecondaryClassMirrorForPlayer(Player* player)
         player->GetGUID().GetCounter(), eqClassID, eqClassID, controllerData->SecondaryExpPool, eqClassID, eqClassID);
 }
 
-// A pre-rewrite (legacy) profile of the class that has not been brought over (DESIGN.md B.0's import marks): the class has a mod_everquest_characters
-// row, no mark and no row in a new parked or combination table.  A stale row of a class the engine has marked (the class that was active at its first
-// switch) is never one.  For None (eqclass 0, no class record) the new tables' rows of the combination (Primary, none) stand in for the mark.  Stage
-// 3a-3 imports such a profile; until then a switch into it is refused.  Reads only (the legacy tables are read only from stage 3a-2)
-bool EverQuestMod::IsLegacyProfileAwaitingImportForPlayer(Player* player, uint8 eqClassID)
+// The legacy import (stage 3a-3, DESIGN.md B.0 and B.4), the Norrath world handler's PrepareClassImport: the core asks it only for a Secondary
+// with no import mark and no row in a new parked or combination table (cls unset: having no Secondary, the legacy "None" profile, eqclass 0).
+// Its pre-rewrite profile is its mod_everquest_characters row and the mod_everquest_character_class_* rows of the same eqclass, which are only read
+// here (they stay as they are for the migration, TODO T1).  What comes over: the spells and skills the EQ class owns (the core's ownership; none
+// for None), the action bars, the auras and the worn item rows (the core checks every item), and the row's level and experience.  What stays
+// behind, by DESIGN.md B.4: the profile's WoW-class spells, talents, glyphs, quest log and history, pets, and the death-held talent level.
+// The profile's bars, auras and gear were its combination's (its WoW class, the EQ class), so they are only brought over under that WoW class
+// as the Primary: under another, the switch is refused.  Blocking reads on the player's map thread (a GM command's on the world thread)
+bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut)
 {
-    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
-    QueryResult legacyResult = CharacterDatabase.Query("SELECT 1 FROM `mod_everquest_characters` WHERE `guid` = {} AND `eqclass` = {}", playerGUIDCounter, uint32(eqClassID));
-    if (!legacyResult)
+    if (IsEnabled == false || player == nullptr)
         return false;
+    uint8 eqClassID = EQ_EQCLASS_NONE;
+    if (cls.IsSet() == true)
+    {
+        if (cls.world != MW_WORLD_NORRATH || cls.id == EQ_EQCLASS_NONE || cls.id > EQ_EQCLASS_HIGHEST_ID)
+            return false;
+        eqClassID = uint8(cls.id);
+    }
+
+    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
+    QueryResult characterResult = CharacterDatabase.Query("SELECT `class`, `level`, `xp` FROM `mod_everquest_characters` WHERE `guid` = {} AND `eqclass` = {}", playerGUIDCounter, uint32(eqClassID));
+    if (!characterResult)
+        return false;
+    Field* characterFields = characterResult->Fetch();
+    uint8 profileWOWClassID = characterFields[0].Get<uint8>();
+    importOut.source = fmt::format("legacy profile eqclass {} {} (mod_everquest_characters, WoW class {})", uint32(eqClassID),
+        eqClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(eqClassID), uint32(profileWOWClassID));
+
+    if (primary.world != MW_WORLD_AZEROTH || primary.id != profileWOWClassID)
+    {
+        LOG_ERROR("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} made under WoW class {}, but its Primary class is ({}, {}); it is not brought over",
+            player->GetName(), playerGUIDCounter, importOut.source, uint32(profileWOWClassID), uint32(primary.world), uint32(primary.id));
+        refusalOut = "What you had stored for that class from before was made under another class and cannot be brought over; a game master can see it in the log.";
+        return true;
+    }
 
     if (eqClassID != EQ_EQCLASS_NONE)
     {
-        MWClassRecordState state;
-        if (player->QueryClassRecordState(MWClassId(MW_WORLD_NORRATH, eqClassID), eqClassID, state) == false)
-            return true; // Could not tell, so it is treated as not brought over (refused, nothing lost)
-        return (state.flags & MW_CHARACTER_CLASS_FLAGS_MARKED) == 0 && state.parkedRows == 0 && state.comboRows == 0;
+        importOut.hasLevel = true;
+        importOut.level = characterFields[1].Get<uint8>();
+        importOut.xp = characterFields[2].Get<uint32>();
     }
 
-    MWActiveClass const& primary = player->GetPrimaryClass();
-    QueryResult comboResult = CharacterDatabase.Query("SELECT CAST("
-        "(SELECT COUNT(*) FROM `mw_character_combo_action` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) + "
-        "(SELECT COUNT(*) FROM `mw_character_combo_aura` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) + "
-        "(SELECT COUNT(*) FROM `mw_character_combo_inventory` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) AS UNSIGNED)",
-        playerGUIDCounter, uint32(primary.cls.world), primary.key, uint32(MW_CLASS_WORLD_NONE));
-    if (!comboResult)
-        return true;
-    return comboResult->Fetch()[0].Get<uint64>() == 0;
+    uint32 spellRowCount = 0;
+    uint32 skillRowCount = 0;
+    if (eqClassID != EQ_EQCLASS_NONE)
+    {
+        if (QueryResult result = CharacterDatabase.Query("SELECT `spell`, `specMask` FROM `mod_everquest_character_class_spell` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `spell`", playerGUIDCounter, uint32(eqClassID)))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                ++spellRowCount;
+                MWClassImportSpell row;
+                row.spell = fields[0].Get<uint32>();
+                row.specMask = fields[1].Get<uint8>();
+                if (sMWClassMgr->ClassOwnsSpell(cls, row.spell) == true)
+                    importOut.spells.push_back(row);
+            } while (result->NextRow());
+        }
+        if (QueryResult result = CharacterDatabase.Query("SELECT `skill`, `value`, `max` FROM `mod_everquest_character_class_skills` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `skill`", playerGUIDCounter, uint32(eqClassID)))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                ++skillRowCount;
+                MWClassImportSkill row;
+                row.skill = fields[0].Get<uint16>();
+                row.value = fields[1].Get<uint16>();
+                row.max = fields[2].Get<uint16>();
+                if (sMWClassMgr->ClassOwnsSkill(cls, row.skill) == true)
+                    importOut.skills.push_back(row);
+            } while (result->NextRow());
+        }
+    }
+
+    if (QueryResult result = CharacterDatabase.Query("SELECT `spec`, `button`, `action`, `type` FROM `mod_everquest_character_class_action` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `spec`, `button`", playerGUIDCounter, uint32(eqClassID)))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            MWClassImportAction row;
+            row.spec = fields[0].Get<uint8>();
+            row.button = fields[1].Get<uint8>();
+            row.action = fields[2].Get<uint32>();
+            row.type = fields[3].Get<uint8>();
+            importOut.actions.push_back(row);
+        } while (result->NextRow());
+    }
+
+    if (QueryResult result = CharacterDatabase.Query("SELECT `casterGuid`, `itemGuid`, `spell`, `effectMask`, `recalculateMask`, `stackCount`, "
+        "`amount0`, `amount1`, `amount2`, `amount3`, `amount4`, `amount5`, `amount6`, `amount7`, `amount8`, `amount9`, `amount10`, `amount11`, "
+        "`base_amount0`, `base_amount1`, `base_amount2`, `base_amount3`, `base_amount4`, `base_amount5`, `base_amount6`, `base_amount7`, `base_amount8`, `base_amount9`, `base_amount10`, `base_amount11`, "
+        "`maxDuration`, `remainTime`, `remainCharges` FROM `mod_everquest_character_class_aura` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `spell`, `casterGuid`, `itemGuid`, `effectMask`",
+        playerGUIDCounter, uint32(eqClassID)))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            MWClassImportAura row;
+            row.casterGuid = fields[0].Get<uint64>();
+            row.itemGuid = fields[1].Get<uint64>();
+            row.spell = fields[2].Get<uint32>();
+            row.effectMask = fields[3].Get<uint16>();
+            row.recalculateMask = fields[4].Get<uint16>();
+            row.stackCount = fields[5].Get<uint8>();
+            for (uint8 i = 0; i < 12; ++i)
+            {
+                row.amount[i] = fields[6 + i].Get<int32>();
+                row.baseAmount[i] = fields[18 + i].Get<int32>();
+            }
+            row.maxDuration = fields[30].Get<int32>();
+            row.remainTime = fields[31].Get<int32>();
+            row.remainCharges = fields[32].Get<uint8>();
+            importOut.auras.push_back(row);
+        } while (result->NextRow());
+    }
+
+    // The legacy table's primary key is the item, so no other legacy profile row can name an item named here
+    if (QueryResult result = CharacterDatabase.Query("SELECT `bag`, `slot`, `item` FROM `mod_everquest_character_class_inventory` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `bag`, `slot`", playerGUIDCounter, uint32(eqClassID)))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            MWClassImportItem row;
+            row.bag = fields[0].Get<uint32>();
+            row.slot = fields[1].Get<uint8>();
+            row.item = fields[2].Get<uint32>();
+            importOut.items.push_back(row);
+        } while (result->NextRow());
+    }
+
+    LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} to bring over: level {}, {} of {} spell rows and {} of {} skill rows the class owns, {} action rows, {} aura rows, {} worn item rows",
+        player->GetName(), playerGUIDCounter, importOut.source, uint32(importOut.level), uint32(importOut.spells.size()), spellRowCount, uint32(importOut.skills.size()), skillRowCount,
+        uint32(importOut.actions.size()), uint32(importOut.auras.size()), uint32(importOut.items.size()));
+    return true;
 }
 
 // The Norrath class handler's CanSwitch (the core's class switch engine asks it, at the request and again just before the switch): the legacy rules
 // a secondary EQ class change always had beyond the core's own checks.  The class map's base EQ class of the WoW class is the Bonus, which comes with
-// the set and is never a pick, so the eligible mask is not asked of it
+// the set and is never a pick, so the eligible mask is not asked of it.  A class (or None) with a legacy profile still to bring over is no longer
+// refused (stage 3a-3): the switch imports it
 bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut)
 {
     if (IsEnabled == false || player == nullptr)
@@ -19083,26 +19193,8 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, MWClassId from
             reasonOut = Acore::StringFormat("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(eqClassID));
             return false;
         }
-        if (IsLegacyProfileAwaitingImportForPlayer(player, eqClassID) == true)
-        {
-            LOG_INFO("module.EverQuest", "EverQuestMod refused player {} (guid {}) a change to secondary EQ class {}: its legacy profile has not been brought over yet (stage 3a-3)",
-                player->GetName(), player->GetGUID().GetCounter(), uint32(eqClassID));
-            reasonOut = Acore::StringFormat("That class's stored data has not been brought over yet, so you cannot change to |cffFF0000{}|r for now.", GetEQClassStringFromID(eqClassID));
-            return false;
-        }
+        // A legacy profile of the class not brought over yet is imported by the switch (PrepareLegacyClassImportForPlayer, stage 3a-3)
         return true;
-    }
-
-    // Becoming None: the legacy None profile is a profile like any other
-    if (to.IsSet() == false && from.IsSet() == true && from.world == MW_WORLD_NORRATH && from.id != classMap.EQClassIDBase)
-    {
-        if (IsLegacyProfileAwaitingImportForPlayer(player, EQ_EQCLASS_NONE) == true)
-        {
-            LOG_INFO("module.EverQuest", "EverQuestMod refused player {} (guid {}) a change to secondary EQ class None: its legacy None profile has not been brought over yet (stage 3a-3)",
-                player->GetName(), player->GetGUID().GetCounter());
-            reasonOut = "That class's stored data has not been brought over yet, so you cannot change to |cffFF0000None|r for now.";
-            return false;
-        }
     }
     return true;
 }
