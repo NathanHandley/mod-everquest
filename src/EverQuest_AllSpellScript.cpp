@@ -54,7 +54,7 @@ public:
             return 0;
         if (caster->IsPlayer() == false)
             return 0;
-        if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spellInfo->World != MW_WORLD_NORRATH)
             return 0;
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)
             return 0;
@@ -298,7 +298,7 @@ public:
         // EQ targeted area spells land around the target where it is when the cast completes, so a pack that follows the caster
         // during the cast is still caught around its target
         if (EverQuest->IsEnabled == true && spell != nullptr && spellInfo != nullptr
-            && spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin && spellInfo->Id <= EverQuest->ConfigSystemSpellDBCIDMax)
+            && spellInfo->World == MW_WORLD_NORRATH)
             spell->SetDstFollowsExplicitTarget(true);
 
         // A cast started while already moving pays for it in movement speed until the cast ends
@@ -427,7 +427,7 @@ public:
     {
         // Skip any non EQ spells
         uint32 spellID = aura->GetId();
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return;
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return;
@@ -507,7 +507,7 @@ public:
 
         // EQ dispels take buffs off newest first (last in, first out), going through the long buffs before any short ones
         uint32 spellID = spell->GetSpellInfo()->Id;
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return;
         dispelList.sort(IsEQDispelChargeRemovedBefore);
         inListOrder = true;
@@ -555,7 +555,7 @@ public:
         // Verify it's an EQ spell that is mapped
         if (spellInfo == nullptr)
             return;
-        if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spellInfo->World != MW_WORLD_NORRATH)
             return;
 
         // Shadow Step and Reclaim Energy act here rather than in OnPlayerSpellCast, which the core calls before the cast's last check and before it takes the

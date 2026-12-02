@@ -18,6 +18,7 @@
 #include "Chat.h"
 #include "ScriptMgr.h"
 #include "CommandScript.h"
+#include "MWWorlds.h"
 #include "boost/algorithm/string.hpp"
 
 #include <cctype>
@@ -1460,8 +1461,65 @@ public:
     }
 };
 
+// The equivalence sweep (GM .mwworld sweep, MW-DEV stage 1c).  The pre-rewrite bands, kept only for the sweep: how the module told an EverQuest item
+// or spell by ID before the core knew worlds (mod_everquest_systemconfigs ItemTemplateIDMin-Max and SpellDBCIDMin-Max, inclusive, except the base
+// mana rule of EverQuest_Loader.cpp, which left SpellDBCIDMax out)
+static bool IsInPreRewriteEQItemBand(uint32 itemTemplateID)
+{
+    return itemTemplateID >= EverQuest->ConfigSystemItemTemplateIDMin && itemTemplateID <= EverQuest->ConfigSystemItemTemplateIDMax;
+}
+
+static bool IsInPreRewriteEQSpellBand(uint32 spellID)
+{
+    return spellID >= EverQuest->ConfigSystemSpellDBCIDMin && spellID <= EverQuest->ConfigSystemSpellDBCIDMax;
+}
+
+static bool IsInPreRewriteEQBaseManaSpellBand(uint32 spellID)
+{
+    return spellID >= EverQuest->ConfigSystemSpellDBCIDMin && spellID < EverQuest->ConfigSystemSpellDBCIDMax;
+}
+
+// The helpers as they are built now
+static bool IsEQItemTemplateIDNow(uint32 itemTemplateID)
+{
+    return EverQuest->IsItemTemplateIDAnEQItemTemplateID(itemTemplateID);
+}
+
+static bool IsEQSpellIDNow(uint32 spellID)
+{
+    return EverQuest->IsSpellIDAnEQSpellID(spellID);
+}
+
+static void RegisterEverQuestWorldSweepChecks()
+{
+    MWWorlds::SweepCheck itemCheck;
+    itemCheck.Name = "mod-everquest IsItemTemplateIDAnEQItemTemplateID (ItemTemplateIDMin-Max)";
+    itemCheck.Kind = MW_WORLD_ID_KIND_ITEM_TEMPLATE;
+    itemCheck.World = MW_WORLD_NORRATH;
+    itemCheck.OldTest = IsInPreRewriteEQItemBand;
+    itemCheck.LiveTest = IsEQItemTemplateIDNow;
+    MWWorlds::RegisterSweepCheck(itemCheck);
+
+    MWWorlds::SweepCheck spellCheck;
+    spellCheck.Name = "mod-everquest spell band (SpellDBCIDMin-Max: the inline tests, IsEQSpell, IsSpellIDAnEQSpellID)";
+    spellCheck.Kind = MW_WORLD_ID_KIND_SPELL;
+    spellCheck.World = MW_WORLD_NORRATH;
+    spellCheck.OldTest = IsInPreRewriteEQSpellBand;
+    spellCheck.LiveTest = IsEQSpellIDNow;
+    MWWorlds::RegisterSweepCheck(spellCheck);
+
+    MWWorlds::SweepCheck baseManaCheck;
+    baseManaCheck.Name = "mod-everquest base mana spell band (SpellDBCIDMin to below SpellDBCIDMax, EverQuest_Loader.cpp)";
+    baseManaCheck.Kind = MW_WORLD_ID_KIND_SPELL;
+    baseManaCheck.World = MW_WORLD_NORRATH;
+    baseManaCheck.OldTest = IsInPreRewriteEQBaseManaSpellBand;
+    baseManaCheck.LiveTest = IsEQSpellIDNow;
+    MWWorlds::RegisterSweepCheck(baseManaCheck);
+}
+
 void AddEverQuestCommandScripts()
 {
     new EverQuest_CommandScript();
+    RegisterEverQuestWorldSweepChecks();
 }
 

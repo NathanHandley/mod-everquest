@@ -478,7 +478,7 @@ bool EverQuestSpellTalentAlignment::DoesSpellInfoCure(SpellInfo const* spellInfo
 
 bool EverQuestSpellTalentAlignment::IsEQSpell(SpellInfo const* spellInfo)
 {
-    return spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin && spellInfo->Id <= EverQuest->ConfigSystemSpellDBCIDMax;
+    return spellInfo->World == MW_WORLD_NORRATH;
 }
 
 bool EverQuestSpellTalentAlignment::IsEffectAStrengthReduction(SpellInfo const* spellInfo, uint8 effectIndex)

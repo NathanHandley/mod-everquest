@@ -801,7 +801,7 @@ public:
             return;
         }
 
-        if (spell->m_spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spell->m_spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spell->m_spellInfo->World != MW_WORLD_NORRATH)
             return;
 
         for (uint8 effectIndex = EFFECT_0; effectIndex < MAX_SPELL_EFFECTS; effectIndex++)

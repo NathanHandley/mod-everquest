@@ -63,7 +63,7 @@ public:
             return false;
 
         uint32 spellID = aura->GetId();
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return false;
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return false;
@@ -459,7 +459,7 @@ public:
             if (EverQuest->GetSpellDataForSpellID(aurApp->GetBase()->GetId()).IllusionFormEQRaceID != 0)
                 EverQuest->RecalculateTemporaryFactionReactionsForPlayer(unit->ToPlayer());
 
-            if (aurApp->GetBase()->GetId() < EverQuest->ConfigSystemSpellDBCIDMin || aurApp->GetBase()->GetId() > EverQuest->ConfigSystemSpellDBCIDMax)
+            if (EverQuest->IsSpellIDAnEQSpellID(aurApp->GetBase()->GetId()) == false)
                 return;
             if (aurApp->GetBase()->GetEffect(0) == nullptr)
                 return;

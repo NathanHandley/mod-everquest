@@ -132,7 +132,7 @@ static int32 GetEverQuestExclusiveAuraAmount(Unit const* target, AuraEffect cons
 // for the same spell ID range (Spell_C_GetPowerCost)
 static uint32 GetEverQuestSpellBaseMana(Unit const* caster, SpellInfo const* spellInfo, uint32 baseMana)
 {
-    if (EverQuest->IsEnabled == false || caster->IsPlayer() == false || spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMax)
+    if (EverQuest->IsEnabled == false || caster->IsPlayer() == false || spellInfo->World != MW_WORLD_NORRATH)
         return baseMana;
     PlayerClassLevelInfo mageLevelInfo;
     sObjectMgr->GetPlayerClassLevelInfo(CLASS_MAGE, caster->GetLevel(), &mageLevelInfo);

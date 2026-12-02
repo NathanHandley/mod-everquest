@@ -29,6 +29,7 @@
 #include "Player.h"
 #include "Chat.h"
 #include "MoveSplineInitArgs.h"
+#include "MWWorlds.h"
 
 #include <string>
 #include <list>
@@ -57,8 +58,9 @@ struct BuildValuesCachePosPointers;
 
 #define EQ_MOD_VERSION                              151
 
-// Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
-#define EVERQUEST_MAP_WORLD                         5
+// Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8), the core's world numbering (MWWorlds.h).  Its bank and
+// carried set are world 0's (MWWorlds::GetBankWorld)
+#define EVERQUEST_MAP_WORLD                         MW_WORLD_NORRATH
 
 #define EQ_CLIENT_DATA_VERSION_MASK                 0x00FFFFFF // The client data version CMSG_AUTH_SESSION carries; its high byte is the client's optional content (mod-rowow)
 
@@ -2513,6 +2515,7 @@ public:
     uint32 GetWornEffectSpellIDForItemTemplate(uint32 itemTemplateID);
     bool IsItemEQClassAllowedForPlayer(Player* player, uint32 itemTemplateID);
     bool IsItemTemplateIDAnEQItemTemplateID(uint32 itemTemplateID);
+    bool IsSpellIDAnEQSpellID(uint32 spellID); // In Norrath by ID (the core's world), whether or not the module has a row for it (IsSpellAnEQSpell)
     void LoadItemWoWToEQSwapData();
     bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID);
     uint32 GetGearSwapItemTemplateIDForWornItem(uint32 wearingPlayerGUIDCounter, uint8 rolledEQClassID, uint8 fallbackEQClassID, uint8 equipSlot, uint32 itemTemplateID);

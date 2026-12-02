@@ -3944,7 +3944,7 @@ void EverQuestMod::HandleDeathSaveOnDamage(Unit* attacker, Unit* victim, uint32&
 
     for (AuraEffect const* dummyEffect : victim->GetAuraEffectsByType(SPELL_AURA_DUMMY))
     {
-        if (dummyEffect->GetMiscValue() != EQ_SPELLDUMMYTYPE_DEATHSAVE || dummyEffect->GetId() < ConfigSystemSpellDBCIDMin || dummyEffect->GetId() > ConfigSystemSpellDBCIDMax)
+        if (dummyEffect->GetMiscValue() != EQ_SPELLDUMMYTYPE_DEATHSAVE || IsSpellIDAnEQSpellID(dummyEffect->GetId()) == false)
             continue;
 
         // As TAKP's: a failed roll keeps the buff for the next hit, and only a save uses it up
@@ -3973,7 +3973,7 @@ void EverQuestMod::HandleDeathSaveOnDamage(Unit* attacker, Unit* victim, uint32&
 // EQ's Destroy is the only EQ effect the converter makes an instant kill, and only from Luclin on, so no spell before Luclin is one
 bool EverQuestMod::IsEQDestroySpell(SpellInfo const* spellInfo)
 {
-    if (spellInfo == nullptr || spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo == nullptr || spellInfo->World != MW_WORLD_NORRATH)
         return false;
     return spellInfo->HasEffect(SPELL_EFFECT_INSTAKILL) == true && IsSpellAnEQSpell(spellInfo->Id) == true;
 }
@@ -4436,7 +4436,7 @@ bool EverQuestMod::IsItemEquipAuraSpell(SpellInfo const* spellInfo)
         return true;
 
     // Instrument focus spells are a generated dummy aura.  The focus dummy type values are also used by stock WOW dummy auras (Glyph of Life Tap is MiscValue 8), so only generated spells count
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return false;
     for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
     {
@@ -4954,9 +4954,15 @@ bool EverQuestMod::IsSpellAnEQWeaponPoisonProc(uint32 spellID)
     return EQWeaponPoisonProcSpellIDs.find(spellID) != EQWeaponPoisonProcSpellIDs.end();
 }
 
+// The core's world (MWWorlds.h, from MWWorldIDRange.dbc): lock free, and right from when the DBC stores load
 bool EverQuestMod::IsItemTemplateIDAnEQItemTemplateID(uint32 itemTemplateID)
 {
-    return itemTemplateID >= ConfigSystemItemTemplateIDMin && itemTemplateID <= ConfigSystemItemTemplateIDMax;
+    return MWWorlds::GetItemWorld(itemTemplateID) == MW_WORLD_NORRATH;
+}
+
+bool EverQuestMod::IsSpellIDAnEQSpellID(uint32 spellID)
+{
+    return MWWorlds::GetSpellWorld(spellID) == MW_WORLD_NORRATH;
 }
 
 static uint64 GetGearSwapLookupKey(uint32 inventoryType, uint32 itemClassID, uint32 itemSubClassID, uint32 eqClassID)
@@ -7361,7 +7367,7 @@ bool EverQuestMod::IsCreatureCharmBlockedByCharmLimits(uint32 spellID, Unit* tar
         return false;
     if (caster == nullptr || caster->IsCreature() == false)
         return false;
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
     if (IsSpellAnEQSpell(spellID) == false)
         return false;
@@ -7639,7 +7645,7 @@ uint32 EverQuestMod::GetCreatureStunProtectedEffectMaskForTarget(SpellInfo const
         return 0;
 
     // EQ stun spells carry their own per spell level cap, including the ones deliberately left uncapped, so they are left alone
-    if (spellInfo->Id >= ConfigSystemSpellDBCIDMin && spellInfo->Id <= ConfigSystemSpellDBCIDMax && IsSpellAnEQSpell(spellInfo->Id) == true)
+    if (spellInfo->World == MW_WORLD_NORRATH && IsSpellAnEQSpell(spellInfo->Id) == true)
         return 0;
 
     if (GetLevelForEQRules(target) <= EQ_STUN_NPC_IMMUNE_ABOVE_LEVEL)
@@ -7727,7 +7733,7 @@ DiminishingGroup EverQuestMod::GetEQCrowdControlDiminishingGroup(SpellInfo const
     // Crowd control is anything the core puts in a diminishing returns group, other than taunts
     if (spellInfo == nullptr)
         return DIMINISHING_NONE;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return DIMINISHING_NONE;
     if (IsSpellAnEQSpell(spellInfo->Id) == false)
         return DIMINISHING_NONE;
@@ -7884,7 +7890,7 @@ bool EverQuestMod::IsEQCreatureLossOfControlOnPlayer(SpellInfo const* spellInfo,
         return false;
     if (caster == target || caster->IsCreature() == false || caster->IsCharmedOwnedByPlayerOrPlayer() == true)
         return false;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return false;
     return IsSpellAnEQSpell(spellInfo->Id);
 }
@@ -8019,7 +8025,7 @@ bool EverQuestMod::RollEQResist(Unit* caster, Unit* target, SpellInfo const* spe
 {
     if (ConfigSpellEQResistRollEnabled == false || caster == nullptr || target == nullptr || spellInfo == nullptr || caster == target)
         return false;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellInfo->Id) == false)
+    if (spellInfo->World != MW_WORLD_NORRATH || IsSpellAnEQSpell(spellInfo->Id) == false)
         return false;
     if (IsUnitInEQResistContext(caster) == false || IsUnitInEQResistContext(target) == false)
         return false;
@@ -8097,7 +8103,7 @@ void EverQuestMod::ProcessEQFearBreakChecksForPlayer(Player* player, uint32 diff
         if (std::find(brokenFearAuras.begin(), brokenFearAuras.end(), fearAura) != brokenFearAuras.end())
             continue;
         SpellInfo const* spellInfo = fearAura->GetSpellInfo();
-        if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellInfo->Id) == false)
+        if (spellInfo->World != MW_WORLD_NORRATH || IsSpellAnEQSpell(spellInfo->Id) == false)
             continue;
         int32 maxDurationInMS = fearAura->GetMaxDuration();
         int32 durationInMS = fearAura->GetDuration();
@@ -8127,7 +8133,7 @@ bool EverQuestMod::RollEQBlindBreakCheck(Unit* caster, Unit* target, SpellInfo c
     // A blind whose caster is gone has no one to roll against, so it runs out on its own
     if (ConfigSpellBlindBreakCheckChance == 0 || caster == nullptr || target == nullptr || spellInfo == nullptr)
         return false;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellInfo->Id) == false)
+    if (spellInfo->World != MW_WORLD_NORRATH || IsSpellAnEQSpell(spellInfo->Id) == false)
         return false;
     if (roll_chance_i(int32(ConfigSpellBlindBreakCheckChance)) == false)
         return false;
@@ -8180,7 +8186,7 @@ void EverQuestMod::RemoveBlindWanderIfNoBlindRemains(Unit* target, Aura* removed
         if (screenAuraEffect == nullptr || screenAuraEffect->GetBase() == removedBlindAura || screenAuraEffect->GetBase()->IsRemoved() == true)
             continue;
         uint32 screenSpellID = screenAuraEffect->GetId();
-        if (screenSpellID >= ConfigSystemSpellDBCIDMin && screenSpellID <= ConfigSystemSpellDBCIDMax && IsSpellAnEQSpell(screenSpellID) == true)
+        if (IsSpellIDAnEQSpellID(screenSpellID) == true && IsSpellAnEQSpell(screenSpellID) == true)
             return;
     }
     target->RemoveAurasDueToSpell(ConfigSystemBlindWanderSpellID);
@@ -8305,7 +8311,7 @@ bool EverQuestMod::IsEQSnareSpell(SpellInfo const* spellInfo)
 {
     if (spellInfo == nullptr)
         return false;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return false;
     if (IsSpellAnEQSpell(spellInfo->Id) == false)
         return false;
@@ -8601,7 +8607,7 @@ uint32 EverQuestMod::GetEQCharmEffectMask(SpellInfo const* spellInfo)
 {
     if (spellInfo == nullptr)
         return 0;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return 0;
 
     // Bard charm songs land their charm through the song's tick spell
@@ -8680,7 +8686,7 @@ bool EverQuestMod::IsFriendlySpellTargetSkippedToAvoidPvPFlag(Spell* spell, Unit
     if (caster == nullptr)
         return false;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
-    if (spellInfo == nullptr || spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo == nullptr || spellInfo->World != MW_WORLD_NORRATH)
         return false;
     if (IsSpellAnEQSpell(spellInfo->Id) == false && BardSongTickSpellIDs.find(spellInfo->Id) == BardSongTickSpellIDs.end())
         return false;
@@ -8748,7 +8754,7 @@ void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* a
     if (ConfigSpellHasteCapEnabled == false)
         return;
     uint32 spellID = aura->GetId();
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return;
     if (IsSpellAnEQSpell(spellID) == false)
         return;
@@ -8829,7 +8835,7 @@ void EverQuestMod::UntrackEQHasteAurasAndEnforceCapOnAuraRemove(Unit* unit, Aura
     if (ConfigSpellHasteCapEnabled == false)
         return;
     uint32 spellID = aura->GetId();
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return;
 
     // Only the lookup needs the lock (the vector itself is only touched by the unit's own map thread)
@@ -9017,7 +9023,7 @@ bool EverQuestMod::IsHighestOnlyAttackPowerSpell(uint32 spellID)
         return true;
 
     // Everything else has to be a converted EverQuest spell
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
 
     // Worn item effects are their own additive bucket in EverQuest and stack with spell attack power, and passives (the class auras) are not buffs a player stacked on themselves
@@ -9206,7 +9212,7 @@ void EverQuestMod::ApplyEQSlowBossReductionOnAuraApply(Unit* unit, Aura* aura)
 
     // Only EverQuest slows are adjusted here, but the boss test is the creature flag so WoW bosses (Ragnaros and friends) count too
     uint32 spellID = aura->GetId();
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return;
     if (IsSpellAnEQSpell(spellID) == false)
         return;
@@ -9244,7 +9250,7 @@ bool EverQuestMod::TryGetEQSlowBossReducedAmount(Unit* unit, uint32 spellID, uin
         return false;
     if (naturalAmount >= 0)
         return false;
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
     if (IsSpellAnEQSpell(spellID) == false)
         return false;
@@ -9500,7 +9506,7 @@ void EverQuestMod::PreserveEQAuraAmountsThroughSaveAndLoadOnAuraApply(Aura* aura
     if (aura->GetType() != UNIT_AURA_TYPE || aura->IsPassive() == true)
         return;
     uint32 spellID = aura->GetId();
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return;
     if (IsSpellAnEQSpell(spellID) == false || IsWornEffectSpell(spellID) == true)
         return;
@@ -10606,7 +10612,7 @@ void EverQuestMod::RemoveStaleSavedPetSpells()
         uint32 creatureTemplateID = fields[2].Get<uint32>();
 
         // Only converted EQ spells are in scope.  Anything else reached the pet through a WOW system this can't model, pet talents especially, and must be left alone
-        if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+        if (IsSpellIDAnEQSpellID(spellID) == false)
             continue;
         if (CanPetCreatureTemplateTeachSpell(creatureTemplateID, spellID) == true)
             continue;
@@ -13913,7 +13919,7 @@ bool EverQuestMod::IsCreatureAssistBlockedByHarmony(Creature* assistant, Creatur
     {
         if (dummyAuraEffect == nullptr || dummyAuraEffect->GetMiscValue() != EQ_SPELLDUMMYTYPE_HARMONY)
             continue;
-        if (dummyAuraEffect->GetId() < ConfigSystemSpellDBCIDMin || dummyAuraEffect->GetId() > ConfigSystemSpellDBCIDMax)
+        if (IsSpellIDAnEQSpellID(dummyAuraEffect->GetId()) == false)
             continue;
         int32 assistRangeInHundredths = std::max<int32>(0, dummyAuraEffect->GetAmount());
         if (smallestAssistRangeInHundredths < 0 || assistRangeInHundredths < smallestAssistRangeInHundredths)
@@ -13943,7 +13949,7 @@ int32 EverQuestMod::GetSmallestLullAggroRangeInHundredths(Unit* unit, Aura const
         if (detectRangeEffect == nullptr || detectRangeEffect->GetBase() == excludedAura || detectRangeEffect->GetBase()->IsRemoved() == true)
             continue;
         uint32 spellID = detectRangeEffect->GetId();
-        if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellID) == false)
+        if (IsSpellIDAnEQSpellID(spellID) == false || IsSpellAnEQSpell(spellID) == false)
             continue;
         int32 aggroRangeInHundredths = std::max<int32>(0, detectRangeEffect->GetMiscValue());
         if (smallestAggroRangeInHundredths < 0 || aggroRangeInHundredths < smallestAggroRangeInHundredths)
@@ -13972,7 +13978,7 @@ int32 EverQuestMod::GetLullAggroRangeAmountForNewEffect(Unit* unit, AuraEffect c
     if (unit == nullptr || newLullEffect == nullptr)
         return 0;
     uint32 spellID = newLullEffect->GetId();
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return 0;
     int32 newAggroRangeInHundredths = std::max<int32>(0, newLullEffect->GetMiscValue());
     AuraEffect const* otherSmallestEffect = nullptr;
@@ -14003,7 +14009,7 @@ void EverQuestMod::RefreshLullAggroRanges(Unit* unit, Aura const* excludedAura)
         if (tiedCandidateEffect == nullptr || tiedCandidateEffect->GetBase() == excludedAura || tiedCandidateEffect->GetBase()->IsRemoved() == true)
             continue;
         uint32 spellID = tiedCandidateEffect->GetId();
-        if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellID) == false)
+        if (IsSpellIDAnEQSpellID(spellID) == false || IsSpellAnEQSpell(spellID) == false)
             continue;
         if (std::max<int32>(0, tiedCandidateEffect->GetMiscValue()) == smallestAggroRangeInHundredths && tiedCandidateEffect->GetAmount() != 0)
         {
@@ -14020,7 +14026,7 @@ void EverQuestMod::RefreshLullAggroRanges(Unit* unit, Aura const* excludedAura)
         if (detectRangeEffect == nullptr || detectRangeEffect->GetBase() == excludedAura || detectRangeEffect->GetBase()->IsRemoved() == true)
             continue;
         uint32 spellID = detectRangeEffect->GetId();
-        if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax || IsSpellAnEQSpell(spellID) == false)
+        if (IsSpellIDAnEQSpellID(spellID) == false || IsSpellAnEQSpell(spellID) == false)
             continue;
         lullEffects.push_back(detectRangeEffect);
     }
@@ -14380,7 +14386,7 @@ bool EverQuestMod::ShouldSuppressBashKickStunOnDefender(uint32 spellID, Unit* de
         return false;
     if (defender->IsPlayer() == false)
         return false;
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
     if (IsSpellAnEQSpell(spellID) == false)
         return false;
@@ -16947,7 +16953,7 @@ uint8 EverQuestMod::GetTetherTypeForSpell(SpellInfo const* spellInfo)
 {
     if (spellInfo == nullptr)
         return EQ_TETHER_TYPE_NONE;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return EQ_TETHER_TYPE_NONE;
     if (spellInfo->Effects[EFFECT_0].Effect != SPELL_EFFECT_APPLY_AURA || spellInfo->Effects[EFFECT_0].ApplyAuraName != SPELL_AURA_DUMMY)
         return EQ_TETHER_TYPE_NONE;
@@ -18268,7 +18274,7 @@ static thread_local EverQuestPendingSwingTimerRestore PendingSwingTimerRestore;
 
 bool EverQuestMod::ShouldSpellPreserveSwingTimers(uint32 spellID)
 {
-    if (spellID >= ConfigSystemSpellDBCIDMin && spellID <= ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == true)
         return ConfigSpellNoSwingTimerResetForEQSpells;
     else
         return ConfigSpellNoSwingTimerResetForWoWSpells;
@@ -18395,7 +18401,7 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
         SpellInfo const* auraInfo = aura->GetSpellInfo();
 
         // Stock WOW dummy auras reuse the focus dummy type values, so only generated spells can be instruments
-        if (auraInfo->Id < ConfigSystemSpellDBCIDMin || auraInfo->Id > ConfigSystemSpellDBCIDMax)
+        if (auraInfo->World != MW_WORLD_NORRATH)
             continue;
         for (uint8 effIndex = 0; effIndex < MAX_SPELL_EFFECTS; ++effIndex)
         {
@@ -18533,7 +18539,7 @@ bool EverQuestMod::IsSummonPlayerSpellBlockedByTarget(uint32 spellID, Unit* targ
 {
     if (caster == nullptr || caster->IsPlayer() == false)
         return false;
-    if (spellID < ConfigSystemSpellDBCIDMin || spellID > ConfigSystemSpellDBCIDMax)
+    if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
 
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
@@ -18558,7 +18564,7 @@ bool EverQuestMod::IsSummonPlayerSpell(SpellInfo const* spellInfo)
         return false;
 
     // Converted EQ summons (Call of the Hero and friends) run through the mod's own dummy effect
-    if (spellInfo->Id >= ConfigSystemSpellDBCIDMin && spellInfo->Id <= ConfigSystemSpellDBCIDMax && spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_SUMMONPC)
+    if (spellInfo->World == MW_WORLD_NORRATH && spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_SUMMONPC)
         return true;
 
     // WoW's own summons (Ritual of Summoning) use the core effect
@@ -20439,7 +20445,7 @@ bool EverQuestMod::IsSpellAnEQMesmerize(SpellInfo const* spellInfo)
 {
     if (spellInfo == nullptr)
         return false;
-    if (spellInfo->Id < ConfigSystemSpellDBCIDMin || spellInfo->Id > ConfigSystemSpellDBCIDMax)
+    if (spellInfo->World != MW_WORLD_NORRATH)
         return false;
 
     // A converted mesmerize is a stun aura that damage breaks, carrying the incapacitated mechanic so it reads apart from a real stun

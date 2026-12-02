@@ -89,7 +89,7 @@ public:
         }
 
         // Only adjust EQ-generated spells
-        if (spell->Id < EverQuest->ConfigSystemSpellDBCIDMin || spell->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spell->World != MW_WORLD_NORRATH)
             return;
         if (EverQuest->IsSpellAnEQSpell(spell->Id) == false)
             return;

@@ -34,7 +34,7 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return true;
-        if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spellInfo->World != MW_WORLD_NORRATH)
             return true;
 
         EverQuest->CastWeaponProcSpell(player, victim, spellInfo->Id);
