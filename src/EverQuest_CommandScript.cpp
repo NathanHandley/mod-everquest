@@ -18,7 +18,9 @@
 #include "Chat.h"
 #include "ScriptMgr.h"
 #include "CommandScript.h"
+#include "MWClasses.h"
 #include "MWWorlds.h"
+#include "Player.h"
 #include "boost/algorithm/string.hpp"
 
 #include <cctype>
@@ -1517,9 +1519,29 @@ static void RegisterEverQuestWorldSweepChecks()
     MWWorlds::RegisterSweepCheck(baseManaCheck);
 }
 
+// GM .mwclass info: the legacy secondary class beside the core record's, flagged when they differ (they must not: SyncClassRecordSecondaryForPlayer).
+// Called on the world thread, where GM commands run while the maps are not updating
+static void AddEverQuestClassSetInfoLines(Player* player, std::vector<std::string>& lines)
+{
+    if (EverQuest->IsEnabled == false || player == nullptr)
+        return;
+
+    uint8 legacySecondaryEQClassID = EverQuest->GetCurrentSecondEQClassForPlayer(player);
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    bool inStep = legacySecondaryEQClassID == EQ_EQCLASS_NONE
+        ? secondary.IsSet() == false
+        : (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH && secondary.cls.id == legacySecondaryEQClassID && secondary.key == legacySecondaryEQClassID);
+    std::string recordText = secondary.IsSet() == true ? fmt::format("({}, {})", uint32(secondary.cls.world), secondary.key) : std::string("none");
+    lines.push_back(fmt::format("mod-everquest: legacy secondary = {} {}, record secondary = {}: {}", uint32(legacySecondaryEQClassID),
+        legacySecondaryEQClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(legacySecondaryEQClassID), recordText,
+        inStep == true ? "in step" : "DIFFERENT"));
+    lines.push_back(fmt::format("mod-everquest: legacy primary EQ class (class map base) = {}", uint32(EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)));
+}
+
 void AddEverQuestCommandScripts()
 {
     new EverQuest_CommandScript();
     RegisterEverQuestWorldSweepChecks();
+    sMWClassMgr->RegisterInfoLineProvider(AddEverQuestClassSetInfoLines);
 }
 

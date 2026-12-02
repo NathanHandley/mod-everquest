@@ -987,6 +987,16 @@ public:
         return EverQuest->HandleCombinerItemUse(player, item, targets, castCount, glyphIndex) == false;
     }
 
+    // Runs inside Player::LoadFromDB, after the core read the class set and before the skills, spells and inventory load: the core's class
+    // record takes the legacy secondary class here, so the class set sent with the login packets already has it
+    void OnPlayerLoadFromDB(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->SyncClassRecordSecondaryForPlayer(player);
+    }
+
     void OnPlayerLogin(Player* player) override
     {
         if (EverQuest->IsEnabled == false)

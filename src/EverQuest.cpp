@@ -35,6 +35,7 @@
 #include "LFGMgr.h"
 #include "LootMgr.h"
 #include "Mail.h"
+#include "MWClasses.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -16897,6 +16898,13 @@ void EverQuestMod::LoadClassMapData()
             ClassMapByWOWClassID[classMap.WOWClassID] = classMap;
         } while (queryResult->NextRow());
     }
+
+    // The core's bonus rules (MWClasses.h, DESIGN.md 3.5), from the same map: a WoW class X as Primary with any Norrath Secondary gives the
+    // Norrath class X maps to as the Bonus (the core gives none when that is the Secondary itself)
+    sMWClassMgr->ClearBonusRules(MW_WORLD_NORRATH);
+    for (auto const& classMapPair : ClassMapByWOWClassID)
+        if (classMapPair.second.EQClassIDBase != EQ_EQCLASS_NONE)
+            sMWClassMgr->RegisterBonusRule(MW_WORLD_AZEROTH, classMapPair.second.WOWClassID, MW_WORLD_NORRATH, MW_WORLD_NORRATH, classMapPair.second.EQClassIDBase);
 }
 
 const EverQuestClassMap& EverQuestMod::GetClassMapForWOWClassID(uint8 wowClassID)
@@ -18972,6 +18980,22 @@ void EverQuestMod::SetInitialEQClassesForPlayer(Player* player)
         defaultSecondClass,
         defaultSecondClass,
         0);
+
+    SyncClassRecordSecondaryForPlayer(player);
+}
+
+// The controller data is the legacy truth: with no settings row it holds the class map's default secondary, as every legacy check sees it.  Runs
+// on the thread that owns the player (the world thread while it logs in, else its map thread), as the core's setters require
+void EverQuestMod::SyncClassRecordSecondaryForPlayer(Player* player)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false)
+        return;
+
+    uint8 secondaryEQClassID = GetCurrentSecondEQClassForPlayer(player);
+    if (secondaryEQClassID == EQ_EQCLASS_NONE)
+        player->ClearSecondaryClass();
+    else
+        player->SetSecondaryClass(MW_WORLD_NORRATH, secondaryEQClassID, secondaryEQClassID);
 }
 
 // The data comes from the client, so nothing in it is trusted until it has been checked
@@ -23631,6 +23655,9 @@ bool EverQuestMod::PerformLiveClassSwitch(Player* player)
     // The module's own share of a login, then the client is told
     RefreshPlayerAfterSecondaryClassChange(player);
     player->FinishProfileSwap();
+
+    // The core's class record takes the new Secondary (written and sent at once, since the character is in the world)
+    SyncClassRecordSecondaryForPlayer(player);
 
     handler.PSendSysMessage("Your secondary EQ class is now |cff4CFF00{}|r.", GetEQClassStringFromID(nextSecondaryEQClass));
     SendClassInfoAddonMessageToPlayer(player);

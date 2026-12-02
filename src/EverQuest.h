@@ -3371,6 +3371,9 @@ public:
 
     void SendExpPoolAddonMessageToPlayer(Player* player, uint32 gainedExp);
     void SetInitialEQClassesForPlayer(Player* player);
+    // The core's class record (MWClasses.h) follows the legacy secondary class: its Secondary is (Norrath, the current secondary EQ class), or
+    // none for EQ class None.  At login (OnPlayerLoadFromDB), after the first login's initial classes and after a class switch
+    void SyncClassRecordSecondaryForPlayer(Player* player);
     void SetInitialCreatePositionForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);
