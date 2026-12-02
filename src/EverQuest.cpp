@@ -20941,7 +20941,7 @@ void EverQuestMod::LowerPlayerLevelWithFullRefreshForPlayer(Player* player, uint
         player->SetCreateStat(Stats(statIndex), levelInfo.stats[statIndex]);
 
     player->SetCreateHealth(classLevelInfo.basehealth);
-    player->SetCreateMana(classLevelInfo.basemana);
+    player->SetCreateMana(player->GetClassBaseMana(newLevel)); // The active classes' base mana (0 while none of them uses mana)
 
     // Talent points are still counted from the level just recorded, so this resets nothing and only refreshes the client.  With EverQuest.ExpLossOnDeath.KeepTalentPoints off, a character carrying
     // more talent points than the lower level allows is reset by this instead, which the core would do at the next login anyway, so it happens now while the message explaining the lost level is still on screen
@@ -21798,7 +21798,7 @@ void EverQuestMod::ApplyMentorshipLevelForPlayer(Player* player, uint8 newLevel)
         player->SetCreateStat(Stats(statIndex), levelInfo.stats[statIndex]);
 
     player->SetCreateHealth(classLevelInfo.basehealth);
-    player->SetCreateMana(classLevelInfo.basemana);
+    player->SetCreateMana(player->GetClassBaseMana(newLevel)); // The active classes' base mana (0 while none of them uses mana)
     player->UpdateAllStats();
 
     player->_ApplyAllLevelScaleItemMods(true);
