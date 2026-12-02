@@ -82,12 +82,11 @@ static std::string RoundVal(float value, int precision)
 
 static string GetEligibleSecondClassListForPlayer(Player* player)
 {
-    const EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
     std::string list = "none";
     for (uint8 eqClassID = EQ_EQCLASS_WARRIOR; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {
-        uint32 classBit = 1u << (eqClassID - 1);
-        if ((classMap.EQClassIDEligibleSecondMask & classBit) != 0)
+        // The class map's list, or the class matrix for a character with its roles and alignment set (MW-DEV stage 2b)
+        if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), eqClassID) == true)
         {
             list.append(", ");
             list.append(GetEQClassCommandNameFromID(eqClassID));
@@ -1200,12 +1199,11 @@ public:
             return true;
         }
 
-        // Restrict to defined eq class list
-        if (classInt != EQ_EQCLASS_NONE)
+        // Restrict to defined eq class list.  A character with its roles and alignment set is not asked the list (MW-DEV stage 2b): the core's class switch
+        // engine puts the class to the class matrix and its refusal says whether the alignment or the roles keep the class from the character
+        if (classInt != EQ_EQCLASS_NONE && player->HasClassMatrixAttributes() == false)
         {
-            const EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
-            uint32 classBit = 1u << (classInt - 1);
-            if ((classMap.EQClassIDEligibleSecondMask & classBit) == 0)
+            if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), uint8(classInt)) == false)
             {
                 handler->PSendSysMessage("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(classInt));
                 handler->PSendSysMessage("Valid EQ Class Values: {}", eligibleClassList);
@@ -1465,13 +1463,9 @@ public:
         handler->PSendSysMessage("Secondary EQ Class List:");
         for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
         {
-            // None is always top result
-            if (eqClassID != EQ_EQCLASS_NONE)
-            {
-                uint32 classBit = 1u << (eqClassID - 1);
-                if ((classMap.EQClassIDEligibleSecondMask & classBit) == 0)
-                    continue;
-            }
+            // None is always top result (the others: the class map's list, or the class matrix for a character with its roles and alignment set)
+            if (eqClassID != EQ_EQCLASS_NONE && EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), uint8(eqClassID)) == false)
+                continue;
 
             uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
             auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));

@@ -23133,13 +23133,10 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
 
     for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {
-        // None is always listed and every other class must be flagged as an eligible secondary
-        if (eqClassID != EQ_EQCLASS_NONE)
-        {
-            uint32 classBit = 1u << (eqClassID - 1);
-            if ((classMap.EQClassIDEligibleSecondMask & classBit) == 0)
-                continue;
-        }
+        // None is always listed and every other class must be an eligible secondary (the class map's list, or the class matrix for a character with its
+        // roles and alignment set: MW-DEV stage 2b)
+        if (eqClassID != EQ_EQCLASS_NONE && IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), uint8(eqClassID)) == false)
+            continue;
 
         // A class never played starts at the start level (stage 3b-1)
         uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
@@ -23242,9 +23239,7 @@ bool EverQuestMod::IsEQClassValidEquipmentStorageTargetForPlayer(Player* player,
         return false;
     if (eqClassID == EQ_EQCLASS_NONE)
         return true;
-    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
-    uint32 classBit = 1u << (eqClassID - 1);
-    return (classMap.EQClassIDEligibleSecondMask & classBit) != 0;
+    return IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), eqClassID);
 }
 
 static const uint64 EQ_EQUIPSTORAGE_PENDING_EXPIRY_MS = 10000;

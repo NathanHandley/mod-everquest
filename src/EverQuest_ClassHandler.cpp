@@ -305,10 +305,11 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MW
     if (slot != MW_CLASS_SLOT_SECONDARY || to.IsSet() == false || to.world != MW_WORLD_NORRATH)
         return true;
 
+    // MW-DEV stage 2b (D42): for a character with its roles and alignment set the core's class matrix decides instead of the class map (the core asks it of
+    // the class entering the slot before this handler, and a Secondary kept through a Primary change is open already), so the helper answers from it
     uint8 primaryWOWClassID = request.primary.world == MW_WORLD_AZEROTH ? uint8(request.primary.id) : player->getClass();
-    const EverQuestClassMap classMap = GetClassMapForWOWClassID(primaryWOWClassID);
     uint8 eqClassID = uint8(to.id);
-    if (to.id == EQ_EQCLASS_NONE || to.id > EQ_EQCLASS_HIGHEST_ID || (classMap.EQClassIDEligibleSecondMask & (1u << (to.id - 1))) == 0)
+    if (to.id > EQ_EQCLASS_HIGHEST_ID || IsEQClassEligibleSecondaryForPlayer(player, primaryWOWClassID, eqClassID) == false)
     {
         if (from == to)
             reasonOut = Acore::StringFormat("Your Secondary class |cffFF0000{}|r cannot go with {}. Change or drop it first.", sMWClassMgr->GetClassName(to),
@@ -319,6 +320,20 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MW
     }
     // A legacy profile of the class not brought over yet is imported by the switch (PrepareLegacyClassImportForPlayer, stage 3a-3)
     return true;
+}
+
+// MW-DEV stage 2b (DESIGN.md section 9, D42 and R6): the class matrix replaces the class map's per-WoW-class eligible secondary lists for a character whose two
+// roles and alignment are set; a character with any of them unset (every character until creation asks for them and the migration fills them) keeps the
+// lists.  Reads the player's own class set (on the thread that runs the player: its map thread, or the world thread for a command or the login load) and
+// startup data (the class map, the core's class registry), so no lock
+bool EverQuestMod::IsEQClassEligibleSecondaryForPlayer(Player* player, uint8 primaryWOWClassID, uint8 eqClassID)
+{
+    if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID)
+        return false;
+    if (player != nullptr && player->HasClassMatrixAttributes() == true)
+        return player->IsClassOpen(MWClassId(MW_WORLD_NORRATH, eqClassID));
+    const EverQuestClassMap classMap = GetClassMapForWOWClassID(primaryWOWClassID);
+    return (classMap.EQClassIDEligibleSecondMask & (1u << (eqClassID - 1))) != 0;
 }
 
 // The EQ class whose abilities this character gets as its WoW class's base EQ class (stage 4, step 0e, D17, TODO T32): the Bonus, which the core derives
