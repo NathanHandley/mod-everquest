@@ -306,10 +306,12 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MW
         return true;
 
     // MW-DEV stage 2b (D42): for a character with its roles and alignment set the core's class matrix decides instead of the class map (the core asks it of
-    // the class entering the slot before this handler, and a Secondary kept through a Primary change is open already), so the helper answers from it
+    // the class entering the slot before this handler, and a Secondary kept through a Primary change is open already), so the helper answers from it.
+    // Stage 2c: judged by the roles and alignment the switch is judged by (IsEQClassEligibleSecondaryForSwitch): the new ones for a switch that lands a
+    // change of them, which may put the matrix in force where the class map's list was asked before
     uint8 primaryWOWClassID = request.primary.world == MW_WORLD_AZEROTH ? uint8(request.primary.id) : player->getClass();
     uint8 eqClassID = uint8(to.id);
-    if (to.id > EQ_EQCLASS_HIGHEST_ID || IsEQClassEligibleSecondaryForPlayer(player, primaryWOWClassID, eqClassID) == false)
+    if (to.id > EQ_EQCLASS_HIGHEST_ID || IsEQClassEligibleSecondaryForSwitch(player, request, primaryWOWClassID, eqClassID) == false)
     {
         if (from == to)
             reasonOut = Acore::StringFormat("Your Secondary class |cffFF0000{}|r cannot go with {}. Change or drop it first.", sMWClassMgr->GetClassName(to),
@@ -320,6 +322,22 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MW
     }
     // A legacy profile of the class not brought over yet is imported by the switch (PrepareLegacyClassImportForPlayer, stage 3a-3)
     return true;
+}
+
+// MW-DEV stage 2c (D44): IsEQClassEligibleSecondaryForPlayer for a class switch, by the roles and alignment the switch is judged by.  A switch that lands a
+// change of roles or alignment (Player::ChangeClassMatrixAttributes; MWClassSwitchRequest::landsMatrixValues) carries the new values, and the core's
+// HasClassMatrixAttributes / GetClassClosedReasons with the request answer from them; any other switch is judged by the character's own, so this is then
+// exactly IsEQClassEligibleSecondaryForPlayer.  A Secondary the class matrix closes (a dormant class) is never eligible.
+// Thread safety: called from CanSwitchNorrathClassForPlayer, on the thread that runs the player (its map thread inside Player::Update, or the world thread for
+// a GM command while the maps are not updating).  It reads the player's own class set, the request (the engine's, passed by reference, never kept) and startup
+// data (the class map, the core's class registry, never written after startup); it writes nothing, so it takes no lock
+bool EverQuestMod::IsEQClassEligibleSecondaryForSwitch(Player* player, MWClassSwitchRequest const& request, uint8 primaryWOWClassID, uint8 eqClassID)
+{
+    if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID)
+        return false;
+    if (player != nullptr && player->HasClassMatrixAttributes(request) == true)
+        return player->GetClassClosedReasons(MWClassId(MW_WORLD_NORRATH, eqClassID), request) == 0;
+    return IsEQClassEligibleSecondaryForPlayer(player, primaryWOWClassID, eqClassID);
 }
 
 // MW-DEV stage 2b (DESIGN.md section 9, D42 and R6): the class matrix replaces the class map's per-WoW-class eligible secondary lists for a character whose two

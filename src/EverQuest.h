@@ -3375,6 +3375,9 @@ public:
     // character whose two roles and alignment are set (Player::HasClassMatrixAttributes) the core's class matrix alone decides (Player::IsClassOpen) and the
     // class map's eligible list is not asked; for every other character the class map's eligible list, as before.  None and an id past the EQ classes: false
     bool IsEQClassEligibleSecondaryForPlayer(Player* player, uint8 primaryWOWClassID, uint8 eqClassID);
+    // MW-DEV stage 2c: the same for a class switch, judged by the roles and alignment the switch is judged by (the new ones for a switch that lands a change
+    // of them; else exactly the above).  The Norrath handler's CanSwitch asks it
+    bool IsEQClassEligibleSecondaryForSwitch(Player* player, MWClassSwitchRequest const& request, uint8 primaryWOWClassID, uint8 eqClassID);
     // The EQ class this character gets its WoW class's base EQ class abilities as (stage 4, step 0e, D17; EverQuest_ClassHandler.cpp): the class set's
     // Bonus when that is a Norrath class, else none (no Secondary, or the Secondary is that class itself).  For a character whose class set is not
     // loaded (being created) the class map's base EQ class of its WoW class, as before.  Only what GRANTS (autolearn) asks this; what permits (wear
