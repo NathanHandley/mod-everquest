@@ -644,11 +644,11 @@ void EverQuestMod::LoadConfigurationFile()
     // Cross-Class values
     ConfigCrossClassIncludeSkillIDs = GetSetFromConfigString("EverQuest.CrossClass.IncludeSkillIDs");
 
-    // The cross-class exempt spell cache derives from the skill list above, and is built alongside the racial and death knight spell caches.  A live ".reload config" lands here on the world thread while a map thread could be reading them
+    // The death knight spell caches are rebuilt on first use after this.  A live ".reload config" lands here on the world thread while a map thread could be reading them.
+    // The cross-class and racial spells moved into the core's class ownership (MWClassMgr::GetCharacterWideSpellReasons), which takes the skill list above once, at
+    // startup (RegisterClassOwnershipData): a live reload of EverQuest.CrossClass.IncludeSkillIDs no longer changes what a class switch keeps until a restart
     {
         std::lock_guard<std::mutex> lock(CrossClassExemptSpellIDsMutex);
-        CrossClassExemptSpellIDs.clear();
-        RacialSpellIDs.clear();
         DeathKnightSpellIDs.clear();
         DeathKnightSpellMinLevelBySpellID.clear();
         CrossClassExemptSpellIDsBuilt = false;
@@ -22888,25 +22888,11 @@ void EverQuestMod::MoveTalentsToModTalentsTable(Player* player, CharacterDatabas
     transaction->Append("DELETE FROM `character_talent` WHERE guid = {}", player->GetGUID().GetCounter());
 }
 
+// Racial skill lines hold each race's innate abilities, which belong to the character rather than any secondary class.  The core's class ownership decides it
+// (MWClassMgr: the ten racial lines)
 bool EverQuestMod::IsRacialSkillID(uint32 skillID)
 {
-    // Racial skill lines hold each race's innate abilities, which belong to the character rather than any secondary class
-    switch (skillID)
-    {
-    case EQ_RACIAL_SKILL_ID_DWARF:
-    case EQ_RACIAL_SKILL_ID_TAUREN:
-    case EQ_RACIAL_SKILL_ID_ORC:
-    case EQ_RACIAL_SKILL_ID_NIGHTELF:
-    case EQ_RACIAL_SKILL_ID_UNDEAD:
-    case EQ_RACIAL_SKILL_ID_TROLL:
-    case EQ_RACIAL_SKILL_ID_GNOME:
-    case EQ_RACIAL_SKILL_ID_HUMAN:
-    case EQ_RACIAL_SKILL_ID_BLOODELF:
-    case EQ_RACIAL_SKILL_ID_DRAENEI:
-        return true;
-    default:
-        return false;
-    }
+    return (sMWClassMgr->GetCharacterWideSkillReasons(skillID) & MW_CHARACTER_WIDE_RACIAL) != 0;
 }
 
 void EverQuestMod::EnsureCrossClassExemptSpellIDsBuilt()
@@ -22915,16 +22901,13 @@ void EverQuestMod::EnsureCrossClassExemptSpellIDsBuilt()
     if (CrossClassExemptSpellIDsBuilt == true)
         return;
 
-    // Cache every spell that is tied to a cross-class skill, a racial skill line, or a death knight skill line, so that they don't wipe on secondary class switch
+    // Cache every spell that is tied to a death knight skill line, so that they don't wipe on secondary class switch.  The cross-class and racial spells are the
+    // core's (MWClassMgr::GetCharacterWideSpellReasons, built at startup)
     unordered_set<uint32> deathKnightAutoGrantedSpellIDs;
     for (SkillLineAbilityEntry const* skillLineAbility : sSkillLineAbilityStore)
     {
         if (skillLineAbility == nullptr)
             continue;
-        if (IsCrossClassSkillID(skillLineAbility->SkillLine) == true)
-            CrossClassExemptSpellIDs.insert(skillLineAbility->Spell);
-        if (IsRacialSkillID(skillLineAbility->SkillLine) == true)
-            RacialSpellIDs.insert(skillLineAbility->Spell);
         if (IsDeathKnightSkillID(skillLineAbility->SkillLine) == true)
         {
             DeathKnightSpellIDs.insert(skillLineAbility->Spell);
@@ -23022,46 +23005,10 @@ bool EverQuestMod::IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLev
     if (deathKnightSpellMinLevelItr != DeathKnightSpellMinLevelBySpellID.end())
         return deathKnightSpellMinLevelItr->second <= nextClassLevel;
 
-    // Racial abilities are a property of the character's race, so they follow the character and not the active secondary class
-    if (RacialSpellIDs.find(spellID) != RacialSpellIDs.end())
-        return true;
-
-    // Spells flagged by the converter as character-wide (like the racial guise spells) persist across switches
-    auto spellDataItr = SpellDataBySpellID.find(spellID);
-    if (spellDataItr != SpellDataBySpellID.end() && spellDataItr->second.PersistOnClassChange == true)
-        return true;
-
-    // Recipes / abilities mapped to a cross-class skill line via SkillLineAbility
-    if (CrossClassExemptSpellIDs.find(spellID) != CrossClassExemptSpellIDs.end())
-        return true;
-
-    // Profession rank / development spells are not in SkillLineAbility, but grant a skill line through a skill effect
-    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
-    if (spellInfo != nullptr)
-    {
-        // Mounts are shared across all of a character's secondary classes, just like the riding skill they depend on
-        if (spellInfo->HasAura(SPELL_AURA_MOUNTED) == true)
-            return true;
-
-        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
-        {
-            if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
-                continue;
-            if (IsCrossClassSkillID((uint32)spellInfo->Effects[i].MiscValue) == true)
-                return true;
-        }
-
-        // Companion (vanity) pets are shared across all secondary classes, just like mounts
-        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
-        {
-            if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SUMMON)
-                continue;
-            SummonPropertiesEntry const* summonProperties = sSummonPropertiesStore.LookupEntry(spellInfo->Effects[i].MiscValueB);
-            if (summonProperties != nullptr && summonProperties->Type == SUMMON_TYPE_MINIPET)
-                return true;
-        }
-    }
-    return false;
+    // The rest is the core's class ownership (MWClassMgr::GetCharacterWideSpellReasons), limited to the reasons this switch always kept: racial abilities, spells the
+    // converter flags character-wide (PersistOnClassChange, registered at startup), spells on or teaching a profession, riding or a cross-class skill line
+    // (EverQuest.CrossClass.IncludeSkillIDs, registered at startup), mounts and companions.  Languages, weapon and armor skills stay parked by this switch as before
+    return (sMWClassMgr->GetCharacterWideSpellReasons(spellID) & MW_CHARACTER_WIDE_PRE_REWRITE_REASONS) != 0;
 }
 
 void EverQuestMod::MoveClassSpellsToModSpellsTable(Player* player, CharacterDatabaseTransaction& transaction, uint8 nextClassLevel)
@@ -23119,33 +23066,16 @@ bool EverQuestMod::IsSkillExemptFromClassMove(uint32 skillID)
 }
 
 // Professions and riding belong to the character whatever the config says (a config with no list of shared skills used to take every profession
-// away at a class change).  The config adds to them
+// away at a class change).  The config adds to them (registered with the core at startup, RegisterClassOwnershipData).  The core's class ownership decides it
 bool EverQuestMod::IsCrossClassSkillID(uint32 skillID)
 {
-    if (IsProfessionOrRidingSkill(skillID) == true)
-        return true;
-    return ConfigCrossClassIncludeSkillIDs.find(skillID) != ConfigCrossClassIncludeSkillIDs.end();
+    return (sMWClassMgr->GetCharacterWideSkillReasons(skillID) & (MW_CHARACTER_WIDE_PROFESSION | MW_CHARACTER_WIDE_MODULE_SKILL)) != 0;
 }
 
-// A spell that teaches a profession or riding, or belongs to one (recipes, gathering and the like)
+// A spell that teaches a profession or riding, or belongs to one (recipes, gathering and the like).  The core's class ownership decides it
 bool EverQuestMod::IsProfessionOrRidingSpellID(uint32 spellID)
 {
-    SkillLineAbilityMapBounds skillLineBounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellID);
-    for (SkillLineAbilityMap::const_iterator itr = skillLineBounds.first; itr != skillLineBounds.second; ++itr)
-        if (IsProfessionOrRidingSkill(itr->second->SkillLine) == true)
-            return true;
-
-    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
-    if (spellInfo == nullptr)
-        return false;
-    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
-    {
-        if (spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL_STEP && spellInfo->Effects[i].Effect != SPELL_EFFECT_SKILL)
-            continue;
-        if (IsProfessionOrRidingSkill((uint32)spellInfo->Effects[i].MiscValue) == true)
-            return true;
-    }
-    return false;
+    return sMWClassMgr->IsProfessionOrRidingSpell(spellID);
 }
 
 // Gives back the professions and riding that were set aside with a secondary class (see IsCrossClassSkillID), whichever class that was

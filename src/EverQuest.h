@@ -2275,8 +2275,8 @@ public:
     bool ConfigSpellSummonPlayerAcrossZones;
     bool ConfigGroupZoneWideLootAndExperienceEnabled;
 
-    unordered_set<uint32> CrossClassExemptSpellIDs;
-    unordered_set<uint32> RacialSpellIDs;
+    // The cross-class and racial spell caches moved into the core's class ownership (MWClassMgr::GetCharacterWideSpellReasons); the death knight ones stay here,
+    // used only by the legacy secondary class switch
     unordered_set<uint32> DeathKnightSpellIDs;
     unordered_map<uint32, uint8> DeathKnightSpellMinLevelBySpellID;
     bool CrossClassExemptSpellIDsBuilt;
@@ -2713,6 +2713,7 @@ public:
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
     uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
+    uint8 GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType);
     bool IsClassAuraSpell(uint32 spellID);
     bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
     EverQuestPlayerClassAuraState* GetClassAuraStateForPlayer(Player* player);
@@ -3407,6 +3408,9 @@ public:
     void CopyModQuestTablesIntoCharacterQuests(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
     void UpdatePlayerControllerForClassChange(Player* player, uint8 newEQClassID, CharacterDatabaseTransaction& transaction);
     std::unordered_set<uint32> GetAuraSpellIDsKeptOnSecondaryClassSwitch();
+    // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.
+    // At startup only, after the module's tables load
+    void RegisterClassOwnershipData();
 
     bool IsEQClassValidEquipmentStorageTargetForPlayer(Player* player, uint8 eqClassID);
     bool IsEquipmentStorageCommitPendingForPlayer(Player* player);

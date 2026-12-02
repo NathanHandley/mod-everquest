@@ -37,6 +37,7 @@
 #include "EverQuest.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 using namespace std;
 
@@ -143,6 +144,26 @@ uint32 EverQuestMod::GetClassAuraSpellID(EverQuestClassAuraSpellType spellType)
     if (spellType >= EQ_CLASSAURA_SPELL_TYPE_COUNT)
         return 0;
     return ConfigSystemClassAuraSpellIDs[spellType];
+}
+
+// The EQ class a class aura spell type belongs to, from the class its name starts with (EQ_EQCLASS_NONE for the shared helpers and Vah Shir
+// Instincts, a racial).  The Norrath class handler's ownership reads it once at startup
+uint8 EverQuestMod::GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType)
+{
+    if (spellType >= EQ_CLASSAURA_SPELL_TYPE_COUNT || EQ_CLASSAURA_SPELL_TYPE_NAMES[spellType] == nullptr)
+        return EQ_EQCLASS_NONE;
+    static const std::pair<char const*, uint8> classPrefixes[] =
+    {
+        { "Enchanter", EQ_EQCLASS_ENCHANTER }, { "Bard", EQ_EQCLASS_BARD }, { "Monk", EQ_EQCLASS_MONK }, { "Ranger", EQ_EQCLASS_RANGER },
+        { "Rogue", EQ_EQCLASS_ROGUE }, { "Paladin", EQ_EQCLASS_PALADIN }, { "ShadowKnight", EQ_EQCLASS_SHADOWKNIGHT }, { "Warrior", EQ_EQCLASS_WARRIOR },
+        { "Wizard", EQ_EQCLASS_WIZARD }, { "Magician", EQ_EQCLASS_MAGICIAN }, { "Necromancer", EQ_EQCLASS_NECROMANCER }, { "Cleric", EQ_EQCLASS_CLERIC },
+        { "Druid", EQ_EQCLASS_DRUID }, { "Shaman", EQ_EQCLASS_SHAMAN }, { "Beastlord", EQ_EQCLASS_BEASTLORD }
+    };
+    string typeName = EQ_CLASSAURA_SPELL_TYPE_NAMES[spellType];
+    for (auto const& classPrefix : classPrefixes)
+        if (typeName.compare(0, strlen(classPrefix.first), classPrefix.first) == 0)
+            return classPrefix.second;
+    return EQ_EQCLASS_NONE;
 }
 
 bool EverQuestMod::IsClassAuraSpell(uint32 spellID)

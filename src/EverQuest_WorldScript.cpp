@@ -107,6 +107,10 @@ public:
         MW_STANDBY_DEFER("mod-everquest: AlignRaidInstanceResetTimes", EverQuest->AlignRaidInstanceResetTimes());
         EverQuest->LoadZoneTeleportDestinationData();
         EverQuest->LoadFactionData();
+
+        // MergedWorlds class ownership: the Norrath class handler and what the legacy class switch keeps on the character, from the tables above.  The core
+        // freezes them later in this startup (MWClassMgr::BuildClassOwnership), so a reload never comes here
+        EverQuest->RegisterClassOwnershipData();
     }
 
     // The restricted map sweep runs here rather than on a map thread, since it has to look at every online
