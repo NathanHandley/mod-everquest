@@ -22952,6 +22952,9 @@ void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
     // Catch any level that was reached without Player::GiveLevel, which is the only thing that updates the criteria behind the "Level 10" through "Level 60" achievements
     player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_REACH_LEVEL);
 
+    // The login grants this by the character's WoW class, which a Primary change changes, so a switch gives what the next login would
+    GrantStartAchievementIfMissing(player);
+
     ApplyAdventurerAuraStateOnLogin(player);
 
     // Songs that came in with the class end here if the instrument now in the ranged slot does not allow them
@@ -22997,6 +23000,9 @@ void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
 
     // Track range goes by class and level
     HandleTrackingRangeChangeForPlayer(player);
+
+    // Discipline reuse goes by level, which a Primary change changes, and the spell tooltips show it
+    SendDisciplineReusesToPlayer(player);
 
     // An auction search answered for the old class would be repeated from its results
     ClearAuctionSearchScanForPlayer(player);
