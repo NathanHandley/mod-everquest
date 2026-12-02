@@ -10974,8 +10974,10 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
             // A race of 0 means the spell is learned regardless of race
             if (autoLearnSpell.RaceID != 0 && autoLearnSpell.RaceID != player->getRace())
                 continue;
-            // A WoW class of 0 means the spell is learned regardless of WoW class (Piercing Backstab (Feral) is WoW Druid only)
-            if (autoLearnSpell.WOWClassID != 0 && autoLearnSpell.WOWClassID != player->getClass())
+            // A WoW class of 0 means the spell is learned regardless of WoW class (Piercing Backstab (Feral) is WoW Druid only).  MW-DEV stage 5
+            // (chunk 5.2): any active WoW class, a WoW Secondary too (Player::IsWowClassActiveForRules: the class byte alone for a character with one
+            // WoW class).  Thread safety: the player's own thread (login, level-up, the class switch's end); reads its own class set, no lock
+            if (autoLearnSpell.WOWClassID != 0 && player->IsWowClassActiveForRules(autoLearnSpell.WOWClassID) == false)
                 continue;
             // Only learn once the player has reached the spell's required level
             if (autoLearnLevel < autoLearnSpell.Level)
@@ -11137,7 +11139,9 @@ void EverQuestMod::AddMasterTotemForShaman(Player* player)
 {
     if (ConfigPlayerAddMasterTotemToShamans == false)
         return;
-    if (player->getClass() != CLASS_SHAMAN)
+    // MW-DEV stage 5 (chunk 5.2): a Shaman in either slot (Player::IsWowClassActiveForRules: the class byte alone for a character with one WoW class).
+    // Thread safety: the player's own thread (login, the class switch's end); reads its own class set and bags, no lock
+    if (player->IsWowClassActiveForRules(CLASS_SHAMAN) == false)
         return;
     if (IsPlayerCarryingMasterTotem(player) == true)
         return;
@@ -16946,7 +16950,10 @@ bool EverQuestMod::DoesPlayerHaveEQClassOfWOWClass(Player* player, uint8 wowClas
 {
     if (player == nullptr)
         return false;
-    if (player->getClass() == wowClassID)
+    // MW-DEV stage 5 (chunk 5.2): the WoW class itself in either slot (Player::IsWowClassActiveForRules, never Player::IsClass: this answers the
+    // OnPlayerIsClass hook, which IsClass asks first; the class byte alone for a character with one WoW class).  Thread safety: the thread that asks
+    // IsClass of the player (its own); reads its own class set, no lock
+    if (player->IsWowClassActiveForRules(wowClassID) == true)
         return true;
 
     // Resolve the EQ class that this WoW class represents, since the mapping is data-driven and can change
