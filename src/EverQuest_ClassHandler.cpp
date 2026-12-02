@@ -40,10 +40,12 @@ using namespace std;
 // WoW one).
 //
 // The class switch engine's share (stage 3a-2; the core calls these on the player's map thread, CanSwitch also from a command on the world thread):
-// CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form); PrepareClassImport reads a class's (or None's) legacy
-// profile for the engine to bring over the first time it is switched to (stage 3a-3; read only, see PrepareLegacyClassImportForPlayer);
-// OnClassDeactivated ends what the outgoing class was doing; OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that
-// did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
+// CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form), judged against the request's Primary (stage 4);
+// PrepareClassImport reads a class's (or None's) legacy profile for the engine to bring over the first time it is switched to (stage 3a-3; read
+// only, see PrepareLegacyClassImportForPlayer); OnClassDeactivated ends what the outgoing class was doing, and OnPrimaryClassChanging (stage 4) does
+// the same when the Primary changes, whatever EQ classes are held (the module derives its class auras, tracking and mentorship from the class byte);
+// OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login
+// (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
 // OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
@@ -95,9 +97,16 @@ public:
         EverQuest->HandleNorrathClassDeactivatedForPlayer(player, slot, cls);
     }
 
-    bool CanSwitch(Player* player, MWClassId from, MWClassId to, std::string& reason) const override
+    bool CanSwitch(Player* player, uint8 slot, MWClassId from, MWClassId to, MWClassSwitchRequest const& request, std::string& reason) const override
     {
-        return EverQuest->CanSwitchNorrathClassForPlayer(player, from, to, reason);
+        return EverQuest->CanSwitchNorrathClassForPlayer(player, slot, from, to, request, reason);
+    }
+
+    // A Primary change (stage 4): what the module derives from the class byte ends here as for a Norrath class leaving (idempotent), and the
+    // switch's OnClassSwitchEnded, which every handler then hears, starts it again for the new class byte
+    void OnPrimaryClassChanging(Player* player, MWClassId from, MWClassId /*to*/) override
+    {
+        EverQuest->HandleNorrathClassDeactivatedForPlayer(player, MW_CLASS_SLOT_PRIMARY, from);
     }
 
     void OnClassSwitchEnded(Player* player, uint8 outcome) override
@@ -263,6 +272,80 @@ void EverQuestMod::RegisterClassOwnershipData()
     sMWClassMgr->RegisterWorldHandler(MW_WORLD_NORRATH, &NorrathClassHandler);
 }
 
+// The Norrath class handler's CanSwitch (the core's class switch engine asks it, at the request and again just before the switch; stage 4, step 0a): the
+// legacy rules a secondary EQ class change always had beyond the core's own checks, judged against the Primary of the request (its WoW class's class
+// map: the current one for a Secondary change, the new one for a Primary change).  The Bonus is derived from the Primary and the Secondary and is never
+// a pick, so it is always allowed.  The Secondary, entering or kept through a Primary change (from == to), must be in that class map's eligible mask
+// (D16: a kept Secondary the new Primary does not allow refuses the Primary change, and says so).  A class (or None) with a legacy profile still to
+// bring over is not refused here (stage 3a-3): the switch imports it.  Reads only the player's own state and startup data (the class map), on the
+// thread the engine calls from (the player's map thread, or the world thread for a command while the maps are not updating); the pending
+// equipment storage test takes RuntimeStateMutex itself
+bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MWClassId from, MWClassId to, MWClassSwitchRequest const& request, std::string& reasonOut)
+{
+    if (IsEnabled == false || player == nullptr)
+        return true;
+
+    // A game identity form (the Ragnarok Online form) wears the other game's gear, which the switch would park as EQ class gear
+    if (IsInGameIdentityForm(player) == true)
+    {
+        reasonOut = "Your secondary EverQuest class can't be changed while you are in another world's form.";
+        return false;
+    }
+    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
+    {
+        reasonOut = "Your secondary class equipment is still being saved. Try again in a moment.";
+        return false;
+    }
+
+    // Only a Secondary is ever a pick (a Norrath Primary is stage 5b's)
+    if (slot != MW_CLASS_SLOT_SECONDARY || to.IsSet() == false || to.world != MW_WORLD_NORRATH)
+        return true;
+
+    uint8 primaryWOWClassID = request.primary.world == MW_WORLD_AZEROTH ? uint8(request.primary.id) : player->getClass();
+    const EverQuestClassMap classMap = GetClassMapForWOWClassID(primaryWOWClassID);
+    uint8 eqClassID = uint8(to.id);
+    if (to.id == EQ_EQCLASS_NONE || to.id > EQ_EQCLASS_HIGHEST_ID || (classMap.EQClassIDEligibleSecondMask & (1u << (to.id - 1))) == 0)
+    {
+        if (from == to)
+            reasonOut = Acore::StringFormat("Your Secondary class |cffFF0000{}|r cannot go with {}. Change or drop it first.", sMWClassMgr->GetClassName(to),
+                sMWClassMgr->GetClassName(request.primary));
+        else
+            reasonOut = Acore::StringFormat("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(eqClassID));
+        return false;
+    }
+    // A legacy profile of the class not brought over yet is imported by the switch (PrepareLegacyClassImportForPlayer, stage 3a-3)
+    return true;
+}
+
+// The EQ class whose abilities this character gets as its WoW class's base EQ class (stage 4, step 0e, D17, TODO T32): the Bonus, which the core derives
+// from the Primary and a Norrath Secondary (none with no Secondary, or when it would be the Secondary itself).  A character being created has no class
+// set loaded yet, so it keeps the class map's answer.  The player's own class set, read on its own thread
+uint8 EverQuestMod::GetBonusEQClassForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return EQ_EQCLASS_NONE;
+    if (player->GetClassSet().loaded == false)
+        return GetClassMapForWOWClassID(player->getClass()).EQClassIDBase;
+    MWActiveClass const& bonus = player->GetBonusClass();
+    if (bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id != EQ_EQCLASS_NONE && bonus.cls.id <= EQ_EQCLASS_HIGHEST_ID)
+        return uint8(bonus.cls.id);
+    return EQ_EQCLASS_NONE;
+}
+
+// A pre-rewrite profile is brought over only under the WoW class it was made as (its bars, auras and worn gear were that pair's).  Before stage 4 the
+// Primary never changed, so this was a data fault; once it can, it is how a player meets every profile not brought over yet (stage 4, step 0i, TODO T40),
+// so the text says what to do.  Startup data only
+std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID)
+{
+    std::string wowClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_AZEROTH, profileWOWClassID));
+    if (eqClassID == EQ_EQCLASS_NONE)
+        return Acore::StringFormat("What you had stored for having no Secondary class from before was made as a {}. Change back to {}, drop your Secondary class there once, "
+            "and it will be brought over.", wowClassName, wowClassName);
+    std::string eqClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_NORRATH, eqClassID));
+    return Acore::StringFormat("What you had stored for {} from before was made as a {}. Change back to {}, switch to {} there once, and it will be brought over.",
+        eqClassName, wowClassName, wowClassName, eqClassName);
+}
+
 // MergedWorlds class system, stage 3b-1 (DESIGN.md 4.4 and B.5): the EverQuest side of per-class levels.  Kept beside the Norrath class handler
 // (and out of EverQuest.cpp, which is at the object file's section limit).  All of it runs on the player's map thread (or the world thread for a
 // command or the login load) and touches only that player's own state, the core's class set and the module's startup data
@@ -376,7 +459,7 @@ uint8 EverQuestMod::GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClass
     auto levelItr = levelsByClass.find(eqClassID);
     if (levelItr != levelsByClass.end())
         return std::min(levelItr->second, earnedLevel);
-    return std::min(player->GetNewClassStartLevel(), earnedLevel);
+    return std::min(Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, eqClassID)), earnedLevel);
 }
 
 bool EverQuestMod::IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTemplate const* itemTemplate, uint8& levelOut, uint8& eqClassOut)

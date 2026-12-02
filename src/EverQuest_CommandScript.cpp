@@ -1473,7 +1473,7 @@ public:
                     continue;
             }
 
-            uint8 level = player->GetNewClassStartLevel();
+            uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
             auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));
             if (levelItr != levelByEQClassID.end())
                 level = levelItr->second;

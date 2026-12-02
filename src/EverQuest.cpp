@@ -10949,16 +10949,20 @@ void EverQuestMod::GrantPendingClassStartItemsForPlayer(Player* player)
 
 void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
 {
-    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
+    // Only the EQ classes the character has (MW-DEV stage 4, step 0e, D17; TODO T32): the Bonus (the class map's base class of the WoW class, which
+    // the core derives only with a Norrath Secondary) and the Secondary.  A character with no Secondary has no EQ class, so it learns nothing here:
+    // what it learned before stays (nothing is taken away), it just stops gaining base class abilities that no class of its set owns
+    uint8 bonusClassID = GetBonusEQClassForPlayer(player);
     uint8 secondClassID = GetCurrentSecondEQClassForPlayer(player);
 
     vector<uint8> autoLearnEQClassIDs;
-    autoLearnEQClassIDs.push_back(classMap.EQClassIDBase);
-    if (secondClassID != EQ_EQCLASS_NONE && secondClassID != classMap.EQClassIDBase)
+    if (bonusClassID != EQ_EQCLASS_NONE)
+        autoLearnEQClassIDs.push_back(bonusClassID);
+    if (secondClassID != EQ_EQCLASS_NONE && secondClassID != bonusClassID)
         autoLearnEQClassIDs.push_back(secondClassID);
 
     // Learn any spells the player may not have.  Each class is measured against its own level (stage 3b-1, GetEarnedLevelForPlayerEQClass): the
-    // class map's base class (the Bonus) against the Primary's, the secondary class against its own held to the Primary's.  Spells learned here
+    // Bonus against the Primary's, the secondary class against its own held to the Primary's.  Spells learned here
     // are permanent, so it is the level actually earned rather than one borrowed from a mentorship.  Nothing is ever taken away here because a
     // class's level is below the one a spell was learned at
     bool needsUpdate = false;
@@ -18965,9 +18969,11 @@ bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId p
 
     if (primary.world != MW_WORLD_AZEROTH || primary.id != profileWOWClassID)
     {
-        LOG_ERROR("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} made under WoW class {}, but its Primary class is ({}, {}); it is not brought over",
+        // Its bars, auras and worn gear were that pair's, so it comes over only under that Primary.  Once a Primary can change (stage 4) this is a
+        // state a player meets in play, so the text says what to do and the log line is not an error
+        LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} made under WoW class {}, but its Primary class is ({}, {}); it is not brought over",
             player->GetName(), playerGUIDCounter, importOut.source, uint32(profileWOWClassID), uint32(primary.world), uint32(primary.id));
-        refusalOut = "What you had stored for that class from before was made under another class and cannot be brought over; a game master can see it in the log.";
+        refusalOut = GetLegacyProfileOtherPrimaryRefusal(eqClassID, profileWOWClassID);
         return true;
     }
 
@@ -19070,44 +19076,6 @@ bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId p
     LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} to bring over: level {}, {} of {} spell rows and {} of {} skill rows the class owns, {} action rows, {} aura rows, {} worn item rows",
         player->GetName(), playerGUIDCounter, importOut.source, uint32(importOut.level), uint32(importOut.spells.size()), spellRowCount, uint32(importOut.skills.size()), skillRowCount,
         uint32(importOut.actions.size()), uint32(importOut.auras.size()), uint32(importOut.items.size()));
-    return true;
-}
-
-// The Norrath class handler's CanSwitch (the core's class switch engine asks it, at the request and again just before the switch): the legacy rules
-// a secondary EQ class change always had beyond the core's own checks.  The class map's base EQ class of the WoW class is the Bonus, which comes with
-// the set and is never a pick, so the eligible mask is not asked of it.  A class (or None) with a legacy profile still to bring over is no longer
-// refused (stage 3a-3): the switch imports it
-bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut)
-{
-    if (IsEnabled == false || player == nullptr)
-        return true;
-
-    // A game identity form (the Ragnarok Online form) wears the other game's gear, which the switch would park as EQ class gear
-    if (IsInGameIdentityForm(player) == true)
-    {
-        reasonOut = "Your secondary EverQuest class can't be changed while you are in another world's form.";
-        return false;
-    }
-    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
-    {
-        reasonOut = "Your secondary class equipment is still being saved. Try again in a moment.";
-        return false;
-    }
-
-    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
-    if (to.IsSet() == true && to.world == MW_WORLD_NORRATH)
-    {
-        if (to.id == classMap.EQClassIDBase)
-            return true;
-        uint8 eqClassID = uint8(to.id);
-        if (to.id == EQ_EQCLASS_NONE || to.id > EQ_EQCLASS_HIGHEST_ID || (classMap.EQClassIDEligibleSecondMask & (1u << (to.id - 1))) == 0)
-        {
-            reasonOut = Acore::StringFormat("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(eqClassID));
-            return false;
-        }
-        // A legacy profile of the class not brought over yet is imported by the switch (PrepareLegacyClassImportForPlayer, stage 3a-3)
-        return true;
-    }
     return true;
 }
 
@@ -23163,7 +23131,7 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
         }
 
         // A class never played starts at the start level (stage 3b-1)
-        uint8 level = player->GetNewClassStartLevel();
+        uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
         auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));
         if (levelItr != levelByEQClassID.end())
             level = levelItr->second;
@@ -23335,7 +23303,7 @@ uint8 EverQuestMod::GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqCl
         return levelItr->second;
 
     // A class that has never been played starts at the configured start level (the core's rule, Player::GetNewClassStartLevel)
-    return player->GetNewClassStartLevel();
+    return Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, eqClassID));
 }
 
 bool EverQuestMod::IsItemRequiredLevelMetByPlayerSecondaryClass(Player* player, uint8 eqClassID, ItemTemplate const* itemTemplate, uint8& classLevelOut)

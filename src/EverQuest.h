@@ -3368,9 +3368,18 @@ public:
     void SyncClassRecordSecondaryForPlayer(Player* player);
     void SyncControllerFromClassRecordForPlayer(Player* player, bool atLogin);
     void WriteSecondaryClassMirrorForPlayer(Player* player);
-    // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler)
-    bool CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut);
+    // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler).
+    // CanSwitchNorrathClassForPlayer is in EverQuest_ClassHandler.cpp (stage 4, step 0a: the slot and the whole request)
+    bool CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MWClassId from, MWClassId to, MWClassSwitchRequest const& request, std::string& reasonOut);
+    // The EQ class this character gets its WoW class's base EQ class abilities as (stage 4, step 0e, D17; EverQuest_ClassHandler.cpp): the class set's
+    // Bonus when that is a Norrath class, else none (no Secondary, or the Secondary is that class itself).  For a character whose class set is not
+    // loaded (being created) the class map's base EQ class of its WoW class, as before.  Only what GRANTS (autolearn) asks this; what permits (wear
+    // tests, tracking, filters) still asks the class map
+    uint8 GetBonusEQClassForPlayer(Player* player);
     bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut);
+    // The refusal when a pre-rewrite profile (eqClassID, EQ_EQCLASS_NONE for having no Secondary) was made under another WoW class than the
+    // current Primary (stage 4, step 0i, TODO T40; EverQuest_ClassHandler.cpp)
+    std::string GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID);
     void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
     void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
     void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
