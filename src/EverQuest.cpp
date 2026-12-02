@@ -21178,15 +21178,18 @@ uint8 EverQuestMod::LoadDeathTalentLevelForPlayerGUIDAndEQClass(uint32 playerGUI
 
 void EverQuestMod::LoadDeathPetTalentLevelsForPlayerGUID(uint32 playerGUIDCounter)
 {
-    // Every pet the character owns across all of its secondary class profiles (a parked profile's pets are held under eq_owner), since a parked profile's pets come back with it.
+    // Every pet the character owns across all of its secondary class profiles (a parked profile's pets are held under eq_owner; a pet parked with its class by the core's class
+    // switch has owner 0 and mw_owner the character, stage 4 chunk 4.5), since a parked profile's pets come back with it.
     // Only a pet that still exists is read.  The core hands out pet numbers from the highest one in character_pet at startup, so the number of an abandoned pet can be given to a
     // new one after a restart, and what the old pet was owed must never land on it.  Nothing is recorded for a pet before this has run for its owner, so the rows that are left over can go
     QueryResult queryResult = CharacterDatabase.Query("SELECT `talentLevels`.`petNumber`, `talentLevels`.`talentLevel` FROM `mod_everquest_pet_death_talent_level` `talentLevels` "
-        "INNER JOIN `character_pet` `pets` ON `pets`.`id` = `talentLevels`.`petNumber` AND (`pets`.`owner` = {} OR `pets`.`eq_owner` = {}) WHERE `talentLevels`.`owner` = {}",
-        playerGUIDCounter, playerGUIDCounter, playerGUIDCounter);
+        "INNER JOIN `character_pet` `pets` ON `pets`.`id` = `talentLevels`.`petNumber` AND (`pets`.`owner` = {} OR `pets`.`eq_owner` = {} OR (`pets`.`owner` = 0 AND `pets`.`mw_owner` = {})) "
+        "WHERE `talentLevels`.`owner` = {}",
+        playerGUIDCounter, playerGUIDCounter, playerGUIDCounter, playerGUIDCounter);
     CharacterDatabase.Execute("DELETE `talentLevels` FROM `mod_everquest_pet_death_talent_level` `talentLevels` "
-        "LEFT JOIN `character_pet` `pets` ON `pets`.`id` = `talentLevels`.`petNumber` AND (`pets`.`owner` = {} OR `pets`.`eq_owner` = {}) WHERE `talentLevels`.`owner` = {} AND `pets`.`id` IS NULL",
-        playerGUIDCounter, playerGUIDCounter, playerGUIDCounter);
+        "LEFT JOIN `character_pet` `pets` ON `pets`.`id` = `talentLevels`.`petNumber` AND (`pets`.`owner` = {} OR `pets`.`eq_owner` = {} OR (`pets`.`owner` = 0 AND `pets`.`mw_owner` = {})) "
+        "WHERE `talentLevels`.`owner` = {} AND `pets`.`id` IS NULL",
+        playerGUIDCounter, playerGUIDCounter, playerGUIDCounter, playerGUIDCounter);
     if (!queryResult || queryResult->GetRowCount() == 0)
         return;
 
@@ -21877,10 +21880,12 @@ void EverQuestMod::RestorePetLevelAfterMentorshipForPlayer(Player* player, uint3
         }
     }
 
-    // The level check leaves a pet that never came down with the mentorship exactly where it is
-    CharacterDatabase.Execute("UPDATE `character_pet` SET `level` = {}, `exp` = 0 WHERE `id` = {} AND `owner` = {} AND `level` < {}",
+    // The level check leaves a pet that never came down with the mentorship exactly where it is.  A pet parked with its class by the core's class
+    // switch (owner 0, mw_owner the character, stage 4 chunk 4.5) is reached too
+    CharacterDatabase.Execute("UPDATE `character_pet` SET `level` = {}, `exp` = 0 WHERE `id` = {} AND (`owner` = {} OR (`owner` = 0 AND `mw_owner` = {})) AND `level` < {}",
         targetLevel,
         petNumber,
+        player->GetGUID().GetCounter(),
         player->GetGUID().GetCounter(),
         targetLevel);
 }
