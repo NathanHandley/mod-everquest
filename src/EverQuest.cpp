@@ -127,7 +127,7 @@ EverQuestMod::EverQuestMod() :
     ConfigExpLossOnDeathKeepTalentPoints(true),
     ConfigAlternateGroupExperienceFormulaEnabled(false),
     ConfigAlternateGroupExperienceAddPercentPerAddedMember(20.0f),
-    ConfigMentorshipEnabled(true),
+    ConfigMentorshipEnabled(false),
     ConfigMentorshipMinLevelGap(3),
     ConfigMentorshipRequestTimeoutInSec(30),
     ConfigSpellDisableStackingOfSameDOT(false),
@@ -602,7 +602,8 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigExperienceNorthrendBaseCreatureLevel = sConfigMgr->GetOption<uint32>("EverQuest.Experience.NorthrendBaseCreatureLevel", 0);
 
     // Mentorship
-    ConfigMentorshipEnabled = sConfigMgr->GetOption<bool>("EverQuest.Mentorship.Enabled", true);
+    // Off by default from the class system rewrite's stage 3b-1 until it is reviewed for per-class levels (MW-DEV TODO T2)
+    ConfigMentorshipEnabled = sConfigMgr->GetOption<bool>("EverQuest.Mentorship.Enabled", false);
     ConfigMentorshipMinLevelGap = sConfigMgr->GetOption<uint32>("EverQuest.Mentorship.MinLevelGap", 3);
     ConfigMentorshipRequestTimeoutInSec = sConfigMgr->GetOption<uint32>("EverQuest.Mentorship.RequestTimeoutInSeconds", 30);
 
@@ -4197,24 +4198,29 @@ uint32 EverQuestMod::GetDisciplineReuseInSecondsForPlayer(Player* player, uint32
         return 0;
     EverQuestDiscipline const& discipline = disciplineIter->second;
 
-    // Reuse shortens by 54 seconds for every level past the one the discipline comes at.  It's the lowest of the player's two classes
+    // Reuse shortens by 54 seconds for every level past the one the discipline comes at.  Each of the player's two classes that has the discipline
+    // counts its own level past its own use level (stage 3b-1: the secondary class at its own level held to the Primary's,
+    // GetEarnedLevelForPlayerEQClass), and the one that shortens it most is used
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
-    uint8 useLevel = 0;
+    bool isLuclinServer = IsLuclinServer();
+    bool hasUseLevel = false;
+    int32 reduction = 0;
     for (uint8 eqClassID : { classMap.EQClassIDBase, GetCurrentSecondEQClassForPlayer(player) })
     {
         auto useLevelIter = discipline.UseLevelsByEQClassID.find(eqClassID);
-        if (useLevelIter != discipline.UseLevelsByEQClassID.end() && (useLevel == 0 || useLevelIter->second < useLevel))
-            useLevel = useLevelIter->second;
+        if (useLevelIter == discipline.UseLevelsByEQClassID.end() || useLevelIter->second == 0)
+            continue;
+        hasUseLevel = true;
+        uint32 useLevel = useLevelIter->second;
+        // The use levels are EQ's own, and on a Luclin server a player's level past EQ's cap of 60 there (WoW's go to 70) shortens nothing more, as TAKP's
+        // Luclin characters stopped at 60
+        uint32 level = GetEarnedLevelForPlayerEQClass(player, eqClassID);
+        if ((discipline.ReuseInSeconds < EQ_DISCIPLINE_REUSE_LEVEL_CAP_BELOW_SECONDS || isLuclinServer == true) && level > EQ_DISCIPLINE_REUSE_LEVEL_CAP)
+            level = EQ_DISCIPLINE_REUSE_LEVEL_CAP;
+        reduction = std::max(reduction, int32(level > useLevel ? level - useLevel : 0) * EQ_DISCIPLINE_REUSE_SECONDS_PER_LEVEL);
     }
-    if (useLevel == 0)
+    if (hasUseLevel == false)
         return discipline.ReuseInSeconds;
-    // The use levels are EQ's own, and on a Luclin server a player's level past EQ's cap of 60 there (WoW's go to 70) shortens nothing more, as TAKP's Luclin
-    // characters stopped at 60
-    uint32 level = GetLevelForEQRules(player);
-    bool isLuclinServer = IsLuclinServer();
-    if ((discipline.ReuseInSeconds < EQ_DISCIPLINE_REUSE_LEVEL_CAP_BELOW_SECONDS || isLuclinServer == true) && level > EQ_DISCIPLINE_REUSE_LEVEL_CAP)
-        level = EQ_DISCIPLINE_REUSE_LEVEL_CAP;
-    int32 reduction = int32(level > useLevel ? level - useLevel : 0) * EQ_DISCIPLINE_REUSE_SECONDS_PER_LEVEL;
     reduction = std::min(reduction, int32(discipline.ReuseInSeconds) - EQ_DISCIPLINE_MIN_REUSE_SECONDS);
 
     // TAKP never lets a reuse run past 72 minutes, so one longer than that in the data is cut back too
@@ -10954,18 +10960,19 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
     uint8 secondClassID = GetCurrentSecondEQClassForPlayer(player);
 
-    // Spells learned here are permanent, so they are measured against the level the character actually earned rather than one borrowed from a mentorship
-    uint8 autoLearnLevel = GetEarnedLevelForPlayer(player);
-
     vector<uint8> autoLearnEQClassIDs;
     autoLearnEQClassIDs.push_back(classMap.EQClassIDBase);
     if (secondClassID != EQ_EQCLASS_NONE && secondClassID != classMap.EQClassIDBase)
         autoLearnEQClassIDs.push_back(secondClassID);
 
-    // Learn any spells the player may not have
+    // Learn any spells the player may not have.  Each class is measured against its own level (stage 3b-1, GetEarnedLevelForPlayerEQClass): the
+    // class map's base class (the Bonus) against the Primary's, the secondary class against its own held to the Primary's.  Spells learned here
+    // are permanent, so it is the level actually earned rather than one borrowed from a mentorship.  Nothing is ever taken away here because a
+    // class's level is below the one a spell was learned at
     bool needsUpdate = false;
     for (uint8 autoLearnEQClassID : autoLearnEQClassIDs)
     {
+        uint8 autoLearnLevel = GetEarnedLevelForPlayerEQClass(player, autoLearnEQClassID);
         for (auto autoLearnSpell : GetAutoLearnSpellsForClass(autoLearnEQClassID))
         {
             // A race of 0 means the spell is learned regardless of race
@@ -18991,9 +18998,9 @@ void EverQuestMod::SyncClassRecordSecondaryForPlayer(Player* player)
 }
 
 // The record's secondary EQ class into the controller cache (whose copy every settings upsert writes back) and, when they differed, into the settings
-// mirror.  At login (reloadDeathTalentLevel: the death-held talent level is read for the class the record names) and whenever the record changes.
-// The cache entry is only touched by the player's own thread
-void EverQuestMod::SyncControllerFromClassRecordForPlayer(Player* player, bool reloadDeathTalentLevel)
+// mirror.  At login (atLogin: a difference is logged) and whenever the record changes.  The cache entry is only touched by the player's own thread.
+// The death-held talent level is no longer read per secondary class here: it is on the Primary's class record (stage 3b-1, TODO T29)
+void EverQuestMod::SyncControllerFromClassRecordForPlayer(Player* player, bool atLogin)
 {
     if (player == nullptr || player->GetClassSet().loaded == false)
         return;
@@ -19003,13 +19010,11 @@ void EverQuestMod::SyncControllerFromClassRecordForPlayer(Player* player, bool r
     if (controllerData->CurrentSecondClass == recordEQClassID && controllerData->NextSecondClass == recordEQClassID)
         return;
 
-    if (reloadDeathTalentLevel == true)
+    if (atLogin == true)
         LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) had secondary EQ class {} in its settings and {} on its class record; the record holds, and the settings follow it",
             player->GetName(), player->GetGUID().GetCounter(), uint32(controllerData->CurrentSecondClass), uint32(recordEQClassID));
     controllerData->CurrentSecondClass = recordEQClassID;
     controllerData->NextSecondClass = recordEQClassID;
-    if (reloadDeathTalentLevel == true)
-        controllerData->DeathTalentLevel = LoadDeathTalentLevelForPlayerGUIDAndEQClass(player->GetGUID().GetCounter(), recordEQClassID);
     WriteSecondaryClassMirrorForPlayer(player);
 }
 
@@ -19635,8 +19640,7 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
         controllerData.MountInertia = fields[29].Get<bool>();
     }
 
-    // Kept in a table of its own rather than with the settings, since every secondary class profile has its own level and talent build
-    controllerData.DeathTalentLevel = LoadDeathTalentLevelForPlayerGUIDAndEQClass(controllerData.GUID, controllerData.CurrentSecondClass);
+    // The death-held talent level is not part of this: it is on the Primary's class record (stage 3b-1, TODO T29; CarryLegacyDeathTalentLevelForPlayer)
     return controllerData;
 }
 
@@ -19666,48 +19670,6 @@ uint32 EverQuestMod::AddToSecondaryExpPoolForPlayer(Player* player, uint32 grant
     controllerData.SecondaryExpPool += gain;
     SaveSecondaryExpPoolForPlayer(player);
     return gain;
-}
-
-uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player)
-{
-    EverQuestPlayerControllerData& controllerData = *GetOrLoadActivePlayerClassControllerData(player);
-
-    if (controllerData.SecondaryExpPool == 0)
-        return 0;
-
-    // Player::GiveXP silently drops the grant for a dead player, which would burn the pool for nothing
-    if (player->IsAlive() == false)
-        return 0;
-
-    // Nothing to fill at (or frozen short of) the level cap
-    if (player->GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL))
-        return 0;
-    if (player->HasPlayerFlag(PLAYER_FLAGS_NO_XP_GAIN))
-        return 0;
-
-    uint32 curXP = player->GetUInt32Value(PLAYER_XP);
-    uint32 nextLevelXP = player->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
-    if (nextLevelXP <= curXP)
-        return 0;
-    uint32 needed = nextLevelXP - curXP;
-
-    // At the level cap the experience bar parks one point short of leveling, so never add that last point
-    if (ConfigPlayerLevelCap != 0 && static_cast<uint32>(player->GetLevel()) + 1 >= ConfigPlayerLevelCap)
-    {
-        if (needed <= 1)
-            return 0;
-        needed -= 1;
-    }
-
-    uint32 spend = (controllerData.SecondaryExpPool < needed) ? controllerData.SecondaryExpPool : needed;
-    if (spend == 0)
-        return 0;
-
-    controllerData.SecondaryExpPool -= spend;
-    SaveSecondaryExpPoolForPlayer(player);
-
-    player->GiveXP(spend, nullptr);
-    return spend;
 }
 
 void EverQuestMod::SaveSecondaryExpPoolForPlayer(Player* player)
@@ -21379,16 +21341,11 @@ void EverQuestMod::RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLev
     if (newLevel >= oldLevel)
         return;
 
-    // Only ever raised here, so a second death before the first one was earned back keeps counting from the highest level that was held
-    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
-    if (controllerData != nullptr && oldLevel > controllerData->DeathTalentLevel)
-    {
-        controllerData->DeathTalentLevel = oldLevel;
-        CharacterDatabase.Execute("REPLACE INTO `mod_everquest_character_death_talent_level` (`guid`, `eqclass`, `talentLevel`) VALUES ({}, {}, {})",
-            player->GetGUID().GetCounter(),
-            uint32(controllerData->CurrentSecondClass),
-            uint32(oldLevel));
-    }
+    // Only ever raised here, so a second death before the first one was earned back keeps counting from the highest level that was held.  It is the
+    // Primary's, held on its class record (stage 3b-1, TODO T29), which the character's save writes with the lower level; the pre-rewrite table
+    // (mod_everquest_character_death_talent_level) is no longer written
+    if (player->GetClassSet().loaded == true && oldLevel > player->GetClassTalentHoldLevel())
+        player->SetClassTalentHoldLevel(oldLevel);
 
     // Pet::SynchronizeLevelWithOwner pulls a hunter pet down to its owner's level, either right away or whenever it is next called, and Pet::InitTalentForLevel then wipes its talents the same way.
     // The pet is normally not out at a spirit release, so the stable is where its level is found
@@ -21435,21 +21392,19 @@ void EverQuestMod::RecordDeathPetTalentLevelForPlayer(Player* player, uint32 pet
 
 void EverQuestMod::ClearRegainedDeathTalentLevelForPlayer(Player* player)
 {
-    if (player == nullptr)
+    if (player == nullptr || player->GetClassSet().loaded == false)
         return;
 
-    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
-    if (controllerData == nullptr || controllerData->DeathTalentLevel == 0)
+    uint8 heldTalentLevel = player->GetClassTalentHoldLevel();
+    if (heldTalentLevel == 0)
         return;
 
-    // Measured against the level the character really owns, so a level borrowed through a mentorship never counts as having earned anything back
-    if (GetEarnedLevelForPlayer(player) < controllerData->DeathTalentLevel)
+    // Measured against the level the character really owns, so a level borrowed through a mentorship never counts as having earned anything back.
+    // The Primary's class record holds it (stage 3b-1), and the character's next save writes it cleared
+    if (GetEarnedLevelForPlayer(player) < heldTalentLevel)
         return;
 
-    controllerData->DeathTalentLevel = 0;
-    CharacterDatabase.Execute("DELETE FROM `mod_everquest_character_death_talent_level` WHERE `guid` = {} AND `eqclass` = {}",
-        player->GetGUID().GetCounter(),
-        uint32(controllerData->CurrentSecondClass));
+    player->SetClassTalentHoldLevel(0);
 }
 
 void EverQuestMod::ClearDeathPetTalentLevelForPetNumber(uint32 petNumber)
@@ -22446,6 +22401,13 @@ void EverQuestMod::AcceptMentorshipRequestForPlayer(Player* player)
         return;
     ChatHandler handler(player->GetSession());
 
+    // Refused before anything else while mentorship is off (MW-DEV TODO T2; the default since stage 3b-1), so no level is ever borrowed
+    if (IsMentorshipEnabled() == false)
+    {
+        handler.SendSysMessage("Mentorship is turned off on this server.");
+        return;
+    }
+
     EverQuestMentorshipRequest request;
     bool haveRequest = false;
     {
@@ -22477,11 +22439,6 @@ void EverQuestMod::AcceptMentorshipRequestForPlayer(Player* player)
     }
     ChatHandler adjustedHandler(adjustedPlayer->GetSession());
 
-    if (IsMentorshipEnabled() == false)
-    {
-        handler.SendSysMessage("Mentorship is turned off on this server.");
-        return;
-    }
     Group* group = player->GetGroup();
     if (group == nullptr || group->IsMember(adjustedPlayer->GetGUID()) == false)
     {
@@ -22895,9 +22852,11 @@ void EverQuestMod::AdjustTalentPointsForHeldLevel(Player const* player, uint32& 
     }
 
     // Levels lost to death do not take talent points with them, so they keep being counted from the highest level held until it is earned back.
-    // This is laid over the real level rather than the standing one, so it reads the same inside a mentorship as outside of one
-    if (ConfigExpLossOnDeathKeepTalentPoints == true && controllerData != nullptr && controllerData->DeathTalentLevel > talentLevel)
-        talentLevel = controllerData->DeathTalentLevel;
+    // This is laid over the real level rather than the standing one, so it reads the same inside a mentorship as outside of one.  The level is the
+    // Primary's, held on its class record (stage 3b-1, TODO T29), so a change of secondary class never loses it
+    uint8 heldTalentLevel = player->GetClassSet().loaded == true ? player->GetClassTalentHoldLevel() : 0;
+    if (ConfigExpLossOnDeathKeepTalentPoints == true && heldTalentLevel > talentLevel)
+        talentLevel = heldTalentLevel;
 
     if (talentLevel == standingLevel)
         return;
@@ -22966,6 +22925,9 @@ uint8 EverQuestMod::GetEarnedLevelForPlayer(Player* player)
     if (controllerData != nullptr && controllerData->MentorshipRole != EQ_MENTORSHIP_ROLE_NONE && controllerData->MentorshipRealLevel != 0)
         return controllerData->MentorshipRealLevel;
 
+    // The Primary's own level (the core's: in a game identity form the unit's level is the form's)
+    if (player->GetClassSet().loaded == true && player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY) != 0)
+        return player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY);
     return player->GetLevel();
 }
 
@@ -23059,7 +23021,8 @@ map<string, EverQuestPlayerClassInfoItem> EverQuestMod::GetPlayerClassInfoByClas
 
 // The level of each secondary EQ class the character has (the EQ class page, .class info, the Adventurer level snapshot).  Since stage 3a-2 the core's
 // class record is the source (mw_character_class, world Norrath, as the class set holds it); a legacy profile not brought over yet keeps the level of
-// its mod_everquest_characters row, read only.  The active secondary class plays at the character's own level until stage 3b
+// its mod_everquest_characters row, read only.  Each is the class's own (real) level, the active secondary class's too (stage 3b-1): what it plays at
+// is GetEarnedLevelForPlayerEQClass
 map<uint8, uint8> EverQuestMod::GetClassLevelsByClassForPlayer(Player* player)
 {
     map<uint8, uint8> levelsByClass;
@@ -23077,12 +23040,10 @@ map<uint8, uint8> EverQuestMod::GetClassLevelsByClassForPlayer(Player* player)
         if (row.world == MW_WORLD_NORRATH && row.key != EQ_EQCLASS_NONE && row.key <= EQ_EQCLASS_HIGHEST_ID)
             levelsByClass[uint8(row.key)] = row.level;
 
-    // The active class's level is the character's own (in a game identity form the unit's level is the form's)
-    MWActiveClass const& secondary = player->GetSecondaryClass();
-    uint8 ownLevel = secondary.IsSet() == true ? secondary.realLevel : player->GetLevel();
-    if (ownLevel == 0)
-        ownLevel = player->GetLevel();
-    levelsByClass[GetCurrentSecondEQClassForPlayer(player)] = ownLevel;
+    // The active secondary class's own level (before its record row is made, at the stage 2 bootstrap, that is the character's)
+    uint8 secondEQClassID = GetCurrentSecondEQClassForPlayer(player);
+    if (secondEQClassID != EQ_EQCLASS_NONE && player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) != 0)
+        levelsByClass[secondEQClassID] = player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY);
     return levelsByClass;
 }
 
@@ -23799,8 +23760,6 @@ bool EverQuestMod::PerformLiveClassSwitch(Player* player)
     controllerData->CurrentSecondClass = nextSecondaryEQClass;
     controllerData->NextSecondClass = nextSecondaryEQClass;
 
-    // The talent level held through deaths follows the profile that is now the live one
-    controllerData->DeathTalentLevel = isNew == true ? 0 : LoadDeathTalentLevelForPlayerGUIDAndEQClass(playerGUIDCounter, nextSecondaryEQClass);
     if (isNew == true && PlayerClassStartItemWOWIDsByEQClassID.find(nextSecondaryEQClass) != PlayerClassStartItemWOWIDsByEQClassID.end())
         controllerData->PendingStartItemEQClass = nextSecondaryEQClass;
 
@@ -24015,13 +23974,13 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
     uint8 currentSecondClass = GetCurrentSecondEQClassForPlayer(player);
     uint8 nextSecondClass = GetNextSecondEQClassForPlayer(player);
 
-    // Level lookup by EQ class id.  The active secondary's saved row is excluded while active, so use the
-    // character's live level for it (mirrors the ".class info" command)
+    // Level lookup by EQ class id: each class's own level, the active secondary class's too (stage 3b-1; mirrors the ".class info" command)
     map<string, EverQuestPlayerClassInfoItem> playerClassInfoItems = GetPlayerClassInfoByClassNameForPlayer(player);
     map<uint8, uint8> levelByEQClassID;
     for (auto& playerClassInfoItem : playerClassInfoItems)
         levelByEQClassID[playerClassInfoItem.second.ClassID] = playerClassInfoItem.second.Level;
-    levelByEQClassID[currentSecondClass] = player->GetLevel();
+    if (currentSecondClass == EQ_EQCLASS_NONE)
+        levelByEQClassID[currentSecondClass] = player->GetLevel();
 
     // Format (after the "EQCLASS\t" prefix the 3.3.5 client strips):
     //   H|<baseId>|<baseName>|<currentSecondId>|<nextSecondId>|<expPoolCurrent>|<expPoolMax>
@@ -24041,7 +24000,8 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
                 continue;
         }
 
-        uint8 level = 1;
+        // A class never played starts at the start level (stage 3b-1)
+        uint8 level = player->GetNewClassStartLevel();
         auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));
         if (levelItr != levelByEQClassID.end())
             level = levelItr->second;
@@ -24199,19 +24159,21 @@ bool EverQuestMod::IsItemEQClassAllowedForPlayerSecondaryClass(Player* player, u
     return (allowedEQClassMask & secondEQClassBit) != 0;
 }
 
+// The level an EQ class's gear is checked against (the Secondary Class Equipment window, closed until stage 8): what the class plays at, or would play at
+// as the secondary class (stage 3b-1: its own level held to the Primary's, GetEarnedLevelForPlayerEQClass)
 uint8 EverQuestMod::GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqClassID)
 {
+    if (player->GetClassSet().loaded == true)
+        return GetEarnedLevelForPlayerEQClass(player, eqClassID);
+
     // The record's level, or a legacy profile's not brought over yet (GetClassLevelsByClassForPlayer; stage 3a-2)
     map<uint8, uint8> levelsByClass = GetClassLevelsByClassForPlayer(player);
     auto levelItr = levelsByClass.find(eqClassID);
     if (levelItr != levelsByClass.end())
         return levelItr->second;
 
-    // A class that has never been played starts at the configured start level
-    uint32 startLevel = player->getClass() != CLASS_DEATH_KNIGHT
-        ? sWorld->getIntConfig(CONFIG_START_PLAYER_LEVEL)
-        : sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL);
-    return uint8(startLevel);
+    // A class that has never been played starts at the configured start level (the core's rule, Player::GetNewClassStartLevel)
+    return player->GetNewClassStartLevel();
 }
 
 bool EverQuestMod::IsItemRequiredLevelMetByPlayerSecondaryClass(Player* player, uint8 eqClassID, ItemTemplate const* itemTemplate, uint8& classLevelOut)

@@ -236,7 +236,10 @@ EverQuest.Experience.NorthrendBaseCreatureLevel = 0
 #       NOTE: Leaving the group or logging out ends it for both characters
 #       NOTE: A tethered character earns nothing, so they are also left out of the group's
 #        experience split entirely rather than taking a share the rest of the group would get
-#	Default: True (enabled)
+#       NOTE: Off by default while the MergedWorlds class system gives each class its own level
+#        (MW-DEV TODO T2): every ".eqmentorship" request, acceptance and status is refused with a
+#        message.  A character saved inside a mentorship still gets its own level back at login
+#	Default: False (disabled)
 #
 # 	EverQuest.Mentorship.MinLevelGap
 #		How many levels apart the two characters have to be before they can tether.  Values under
@@ -249,7 +252,7 @@ EverQuest.Experience.NorthrendBaseCreatureLevel = 0
 #
 ###################################################################################################
 
-EverQuest.Mentorship.Enabled = True
+EverQuest.Mentorship.Enabled = False
 EverQuest.Mentorship.MinLevelGap = 3
 EverQuest.Mentorship.RequestTimeoutInSeconds = 30
 

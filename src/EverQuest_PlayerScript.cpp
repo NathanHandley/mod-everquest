@@ -172,6 +172,19 @@ public:
             return false;
         }
 
+        // A class scroll is learned by the EQ class it is for, at that class's own level (MW-DEV stage 3b-1: the secondary class's is held to the
+        // Primary's and can be below the character's, which the core checked).  Not while a class switch puts a combination's own gear back on
+        if (player->IsEquipLevelCheckSuspended() == false)
+        {
+            uint8 classLevel = 0;
+            uint8 classEQClassID = 0;
+            if (EverQuest->IsClassScrollRequiredLevelMetForPlayer(player, proto, classLevel, classEQClassID) == false)
+            {
+                result = EQUIP_ERR_CANT_EQUIP_LEVEL_I;
+                return false;
+            }
+        }
+
         if (EverQuest->IsItemEQClassAllowedForPlayer(player, proto->ItemId) == true)
             return true;
 
@@ -989,7 +1002,8 @@ public:
     // Runs inside Player::LoadFromDB, after the core read the class set and before the skills, spells and inventory load.  The record is the
     // truth for the secondary EQ class (stage 3a-2, DESIGN.md B.0): the controller cache and the settings mirror follow it.  Only a character that
     // had no mw_character row (the stage 2 bootstrap) takes its legacy secondary class from the settings onto the record, so the class set sent
-    // with the login packets has it
+    // with the login packets has it.  Then, once per character (stage 3b-1, TODO T29), its pre-rewrite death-held talent level goes onto the
+    // Primary's class record, before the talent points are worked out
     void OnPlayerLoadFromDB(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
@@ -999,6 +1013,7 @@ public:
             EverQuest->SyncClassRecordSecondaryForPlayer(player);
         else
             EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
+        EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
     }
 
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
@@ -1219,7 +1234,8 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // Grant any auto-learned class spells/skills that unlock at the player's new level
+        // Grant any auto-learned class spells/skills that unlock at the player's new level (the secondary class's level held to the Primary's
+        // rises with it, stage 3b-1)
         EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
 
         // Award the adventurer feat of strength if the required level is hit while the aura is still held

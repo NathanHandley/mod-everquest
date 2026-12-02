@@ -1938,7 +1938,6 @@ struct EverQuestPlayerControllerData
     uint32 DeathExpLost = 0;
     uint32 DeathExpRestGranted = 0;
     uint8 DeathExpLostSecondaryClass = 0;
-    uint8 DeathTalentLevel = 0;
     uint8 PendingStartItemEQClass = 0;
     uint8 DruidFormBear = EQ_DRUID_FORM_BEAR_FACTION_DEFAULT;
     uint8 DruidFormCat = EQ_DRUID_FORM_CAT_FACTION_DEFAULT;
@@ -3236,7 +3235,8 @@ public:
     void SendClassInfoAddonMessageToPlayer(Player* player);
     uint32 GetSecondaryExpPoolForPlayer(Player* player);
     uint32 AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp);
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player);
+    // The pool feeds the Secondary class's own record (stage 3b-1, D13: Player::GiveClassXP); refusalOut says why nothing was spent
+    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut);
     void SaveSecondaryExpPoolForPlayer(Player* player);
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
@@ -3311,7 +3311,9 @@ public:
     void RestoreDeathExpLossOnResurrectForPlayer(Player* player);
     void ClearDeathExpLossForPlayer(Player* player);
     void SaveDeathExpLossForPlayer(Player* player);
+    // The pre-rewrite death-held talent level, read only: carried onto the Primary's class record once (stage 3b-1, TODO T29)
     uint8 LoadDeathTalentLevelForPlayerGUIDAndEQClass(uint32 playerGUIDCounter, uint8 eqClassID);
+    void CarryLegacyDeathTalentLevelForPlayer(Player* player);
     void LoadDeathPetTalentLevelsForPlayerGUID(uint32 playerGUIDCounter);
     uint8 GetDeathPetTalentLevelForPetNumber(uint32 petNumber);
     void RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLevel);
@@ -3356,6 +3358,13 @@ public:
     void RestoreMentorshipStateOnLoginForPlayer(Player* player);
     bool HasPendingMentorshipLevelRestoreForPlayer(Player* player);
     uint8 GetEarnedLevelForPlayer(Player* player);
+    // The level an EQ class of the character is measured at for what it has (autolearn, class scrolls, discipline use levels; stage 3b-1): the
+    // Secondary at min(its own level, the earned level), the Bonus and the class map's base class at the earned level, any other class it has a
+    // record or a pre-rewrite profile of at min(that level, the earned level), and one it never had at the start level
+    uint8 GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClassID);
+    // A class scroll (an EQ item limited to EQ classes that teaches a spell): met when one of the character's EQ classes it is for has reached
+    // its required level (GetEarnedLevelForPlayerEQClass); levelOut and eqClassOut name the best of them
+    bool IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTemplate const* itemTemplate, uint8& levelOut, uint8& eqClassOut);
     void RebuildLevelDerivedStateAfterMentorshipForPlayer(Player* player);
     void ReportMentorshipStatusToPlayer(Player* player);
     void SendMentorshipStateToPlayer(Player* player);
@@ -3377,7 +3386,7 @@ public:
     // settings' class onto the record only for a character that had no mw_character row (the stage 2 bootstrap at login) and for the first
     // login's initial classes; SyncControllerFromClassRecordForPlayer puts the record's class in the controller cache and the mirror
     void SyncClassRecordSecondaryForPlayer(Player* player);
-    void SyncControllerFromClassRecordForPlayer(Player* player, bool reloadDeathTalentLevel);
+    void SyncControllerFromClassRecordForPlayer(Player* player, bool atLogin);
     void WriteSecondaryClassMirrorForPlayer(Player* player);
     // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler)
     bool CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut);
@@ -3385,6 +3394,7 @@ public:
     void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
     void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
     void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
+    void HandleNorrathClassLevelChangedForPlayer(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel);
     void SetInitialCreatePositionForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);

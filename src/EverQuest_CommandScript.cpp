@@ -1045,6 +1045,15 @@ public:
             EverQuest->SendMentorshipStateToPlayer(player);
             return true;
         }
+
+        // Mentorship is off (MW-DEV TODO T2: the default from the class system rewrite's stage 3b-1 until it is reviewed for per-class levels): every
+        // other subcommand is refused here, except ending one that is somehow still running.  The addon's sync above tells it mentorship is off
+        if (EverQuest->IsMentorshipEnabled() == false && ((subCommand != "end" && subCommand != "stop" && subCommand != "cancel") ||
+            EverQuest->GetMentorshipRoleForPlayerGUID(player->GetGUID()) == EQ_MENTORSHIP_ROLE_NONE))
+        {
+            handler->SendSysMessage("Mentorship is turned off on this server.");
+            return true;
+        }
         if (subCommand == "accept")
         {
             EverQuest->AcceptMentorshipRequestForPlayer(player);
@@ -1414,11 +1423,14 @@ public:
             handler->PSendSysMessage("Your secondary bonus experience pool can't be used while you are in another world's form.");
             return true;
         }
-        uint32 spent = EverQuest->SpendSecondaryExpPoolForPlayer(player);
+        // The pool goes to the secondary class's own level (MW-DEV stage 3b-1), never to the character's
+        std::string refusal;
+        uint32 spent = EverQuest->SpendSecondaryExpPoolForPlayer(player, refusal);
         if (spent > 0)
-            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool.", spent);
+            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool to your |cff4CFF00{}|r.", spent,
+                sMWClassMgr->GetClassName(player->GetSecondaryClass().cls));
         else
-            handler->PSendSysMessage("No experience could be applied from your secondary bonus experience pool.");
+            handler->PSendSysMessage("{}", refusal.empty() == true ? std::string("No experience could be applied from your secondary bonus experience pool.") : refusal);
 
         // Refresh the EQ Class UI so the pool readout (and the experience bar) reflect the spend
         EverQuest->SendClassInfoAddonMessageToPlayer(player);
@@ -1435,12 +1447,14 @@ public:
         EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
         uint8 currentSecondClass = EverQuest->GetCurrentSecondEQClassForPlayer(player);
 
-        // Eligible classes the player has never been has no stored data, so assume 1
+        // Each class's own level (MW-DEV stage 3b-1: the active secondary class's too; it plays at it held to the Primary's).  A class the player has
+        // never been has none, so it shows the level it would start at
         map<string, EverQuestPlayerClassInfoItem> playerClassInfoItems = EverQuest->GetPlayerClassInfoByClassNameForPlayer(player);
         map<uint8, uint8> levelByEQClassID;
         for (auto& playerClassInfoItem : playerClassInfoItems)
             levelByEQClassID[playerClassInfoItem.second.ClassID] = playerClassInfoItem.second.Level;
-        levelByEQClassID[currentSecondClass] = player->GetLevel();
+        if (currentSecondClass == EQ_EQCLASS_NONE)
+            levelByEQClassID[currentSecondClass] = player->GetLevel();
 
         // Primary Class
         handler->PSendSysMessage("==== Primary and Secondary EQ Classes ====");
@@ -1459,7 +1473,7 @@ public:
                     continue;
             }
 
-            uint8 level = 1;
+            uint8 level = player->GetNewClassStartLevel();
             auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));
             if (levelItr != levelByEQClassID.end())
                 level = levelItr->second;
@@ -1469,6 +1483,9 @@ public:
             {
                 currentLine = " - " + std::to_string(level) + " |cff4CFF00" + GetEQClassStringFromID(static_cast<uint8>(eqClassID)) + "|r";
                 currentLine += " (|cff4CFF00ACTIVE|r)";
+                uint8 effectiveLevel = player->GetClassEffectiveLevel(MW_CLASS_SLOT_SECONDARY);
+                if (eqClassID != EQ_EQCLASS_NONE && effectiveLevel != 0 && effectiveLevel < level)
+                    currentLine += ", playing at level " + std::to_string(effectiveLevel) + ", your Primary class's";
             }
             else
                 currentLine = " - " + std::to_string(level) + " " + GetEQClassStringFromID(static_cast<uint8>(eqClassID));

@@ -14,12 +14,16 @@
 //  You should have received a copy of the GNU General Public License
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include "Chat.h"
 #include "DatabaseEnv.h"
+#include "ItemTemplate.h"
 #include "Log.h"
 #include "MWClasses.h"
 #include "MWWorlds.h"
+#include "Player.h"
 #include "QueryResult.h"
 #include "SpellMgr.h"
+#include "StringFormat.h"
 
 #include "EverQuest.h"
 
@@ -40,6 +44,7 @@ using namespace std;
 // profile for the engine to bring over the first time it is switched to (stage 3a-3; read only, see PrepareLegacyClassImportForPlayer);
 // OnClassDeactivated ends what the outgoing class was doing; OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that
 // did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
+// OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
 // only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the class aura spell ids, the
@@ -98,6 +103,12 @@ public:
     void OnClassSwitchEnded(Player* player, uint8 outcome) override
     {
         EverQuest->HandleNorrathClassSwitchEndedForPlayer(player, outcome);
+    }
+
+    // A Norrath class's own level changed (stage 3b-1: the secondary experience pool raised the Secondary's record)
+    void OnClassLevelChanged(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel) override
+    {
+        EverQuest->HandleNorrathClassLevelChangedForPlayer(player, slot, cls, oldRealLevel);
     }
 
     bool PrepareClassImport(Player* player, MWClassId primary, MWClassId cls, MWClassImport& import, std::string& refusal) const override
@@ -250,4 +261,160 @@ void EverQuestMod::RegisterClassOwnershipData()
 
     NorrathClassHandler.Build(this);
     sMWClassMgr->RegisterWorldHandler(MW_WORLD_NORRATH, &NorrathClassHandler);
+}
+
+// MergedWorlds class system, stage 3b-1 (DESIGN.md 4.4 and B.5): the EverQuest side of per-class levels.  Kept beside the Norrath class handler
+// (and out of EverQuest.cpp, which is at the object file's section limit).  All of it runs on the player's map thread (or the world thread for a
+// command or the login load) and touches only that player's own state, the core's class set and the module's startup data
+
+// The pool pours into the secondary class's own level (MW-DEV stage 3b-1, DESIGN.md D13): the core's Player::GiveClassXP raises the Secondary's class
+// record on the stock curve up to the class's max level and takes only what it used, which is all that leaves the pool.  The character's level and
+// experience never move for it.  Until TODO T4 this is the only way a secondary class levels
+uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut)
+{
+    EverQuestPlayerControllerData& controllerData = *GetOrLoadActivePlayerClassControllerData(player);
+
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    if (player->GetClassSet().loaded == false || secondary.IsSet() == false)
+    {
+        refusalOut = "You have no secondary class for your secondary bonus experience pool to go to.";
+        return 0;
+    }
+    if (controllerData.SecondaryExpPool == 0)
+    {
+        refusalOut = "Your secondary bonus experience pool is empty.";
+        return 0;
+    }
+    std::string className = sMWClassMgr->GetClassName(secondary.cls);
+    uint8 maxLevel = Player::GetClassMaxLevel(secondary.cls);
+    if (player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) >= maxLevel)
+    {
+        refusalOut = Acore::StringFormat("Your {} is already level {}, the highest it can reach.", className, uint32(maxLevel));
+        return 0;
+    }
+
+    uint32 spent = player->GiveClassXP(MW_CLASS_SLOT_SECONDARY, controllerData.SecondaryExpPool);
+    if (spent == 0)
+    {
+        refusalOut = Acore::StringFormat("Your {} could not take any experience from your secondary bonus experience pool.", className);
+        return 0;
+    }
+    controllerData.SecondaryExpPool -= std::min(spent, controllerData.SecondaryExpPool);
+    SaveSecondaryExpPoolForPlayer(player);
+    return spent;
+}
+
+// MergedWorlds class system (stage 3b-1, TODO T29): the death-held talent level is the Primary's, on its class record (Player::GetClassTalentHoldLevel),
+// so a change of secondary class can no longer lose it.  The pre-rewrite value, kept per secondary class in mod_everquest_character_death_talent_level
+// (now only read), is brought over once, at the character's first login with this build: from the row of the secondary class active at this login,
+// when it is above what the record holds.  Called from OnPlayerLoadFromDB, before the core works out the talent points at login (InitTalentForLevel),
+// so the talents it holds are never reset by the change.  The core's flag marks it done whether or not there was a row, and the core writes the flag and
+// the level in one transaction at the end of the load
+void EverQuestMod::CarryLegacyDeathTalentLevelForPlayer(Player* player)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false)
+        return;
+    if ((player->GetClassSet().flags & MW_CHARACTER_FLAG_TALENT_HOLD_CARRIED) != 0)
+        return;
+
+    uint8 eqClassID = GetCurrentSecondEQClassForPlayer(player);
+    uint8 legacyTalentLevel = LoadDeathTalentLevelForPlayerGUIDAndEQClass(player->GetGUID().GetCounter(), eqClassID);
+    if (legacyTalentLevel > player->GetClassTalentHoldLevel())
+    {
+        LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) carried its pre-rewrite death-held talent level {} (secondary EQ class {}) onto its Primary class record (it held {})",
+            player->GetName(), player->GetGUID().GetCounter(), uint32(legacyTalentLevel), uint32(eqClassID), uint32(player->GetClassTalentHoldLevel()));
+        player->SetClassTalentHoldLevel(legacyTalentLevel);
+    }
+    player->AddClassSetFlags(MW_CHARACTER_FLAG_TALENT_HOLD_CARRIED);
+}
+
+// A Norrath class's own level changed outside the character's level-up (stage 3b-1: the secondary experience pool raised the Secondary's record; the
+// core calls this on the player's map thread, or the world thread for a command, after it updated and sent the class set).  The player is told, and the
+// class gets what it has at the level it now plays at, as OnPlayerLevelChanged does for the character's level
+void EverQuestMod::HandleNorrathClassLevelChangedForPlayer(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel)
+{
+    if (IsEnabled == false || player == nullptr)
+        return;
+
+    uint8 realLevel = player->GetClassRealLevel(slot);
+    uint8 level = player->GetClassEffectiveLevel(slot);
+    if (player->GetSession() != nullptr && realLevel > oldRealLevel)
+    {
+        std::string className = sMWClassMgr->GetClassName(cls);
+        if (level < realLevel)
+            ChatHandler(player->GetSession()).PSendSysMessage("Your |cff4CFF00{}|r is now level |cff4CFF00{}|r. It plays at level |cff4CFF00{}|r, your Primary class's, until that is higher.",
+                className, uint32(realLevel), uint32(level));
+        else
+            ChatHandler(player->GetSession()).PSendSysMessage("Your |cff4CFF00{}|r is now level |cff4CFF00{}|r.", className, uint32(realLevel));
+    }
+
+    ApplyAutoLearnedClassSkillsAndSpells(player);
+    RefreshClassAurasForPlayer(player);
+    SendDisciplineReusesToPlayer(player);
+    HandleTrackingRangeChangeForPlayer(player);
+    SendClassInfoAddonMessageToPlayer(player);
+}
+
+uint8 EverQuestMod::GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClassID)
+{
+    uint8 earnedLevel = GetEarnedLevelForPlayer(player);
+    if (player == nullptr || player->GetClassSet().loaded == false)
+        return earnedLevel;
+
+    // The secondary class plays at its own level, never above the Primary's (DESIGN.md 4.4)
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    if (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH && secondary.cls.id == eqClassID)
+        return std::min(player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY), earnedLevel);
+
+    // The Bonus has no level of its own (D5), and the class map's base class is the Bonus of a WoW class
+    MWActiveClass const& bonus = player->GetBonusClass();
+    if ((bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id == eqClassID) || eqClassID == GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)
+        return earnedLevel;
+
+    // A class not in the set: what it would play at if it were the secondary class (its record's level, or a pre-rewrite profile's not brought over yet)
+    map<uint8, uint8> levelsByClass = GetClassLevelsByClassForPlayer(player);
+    auto levelItr = levelsByClass.find(eqClassID);
+    if (levelItr != levelsByClass.end())
+        return std::min(levelItr->second, earnedLevel);
+    return std::min(player->GetNewClassStartLevel(), earnedLevel);
+}
+
+bool EverQuestMod::IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTemplate const* itemTemplate, uint8& levelOut, uint8& eqClassOut)
+{
+    levelOut = 0;
+    eqClassOut = EQ_EQCLASS_NONE;
+    if (player == nullptr || itemTemplate == nullptr || itemTemplate->RequiredLevel <= 1)
+        return true;
+
+    // Only an item that teaches a spell (the class scrolls: item_template spellid_2 with trigger 6)
+    bool teachesSpell = false;
+    for (uint8 spellIndex = 0; spellIndex < MAX_ITEM_PROTO_SPELLS; ++spellIndex)
+        if (itemTemplate->Spells[spellIndex].SpellId > 0 && itemTemplate->Spells[spellIndex].SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID)
+            teachesSpell = true;
+    if (teachesSpell == false)
+        return true;
+
+    // Limited to EQ classes (a zero mask is every class, so it goes by the character's level as any item does)
+    auto itemTemplateItr = ItemTemplatesByEntryID.find(itemTemplate->ItemId);
+    if (itemTemplateItr == ItemTemplatesByEntryID.end() || itemTemplateItr->second.AllowedEQClassMask == 0)
+        return true;
+    uint32 allowedEQClassMask = itemTemplateItr->second.AllowedEQClassMask;
+
+    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
+    for (uint8 eqClassID : { classMap.EQClassIDBase, GetCurrentSecondEQClassForPlayer(player) })
+    {
+        if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID || (allowedEQClassMask & (1u << (eqClassID - 1))) == 0)
+            continue;
+        uint8 classLevel = GetEarnedLevelForPlayerEQClass(player, eqClassID);
+        if (eqClassOut == EQ_EQCLASS_NONE || classLevel > levelOut)
+        {
+            levelOut = classLevel;
+            eqClassOut = eqClassID;
+        }
+    }
+
+    // None of its classes is the character's: IsItemEQClassAllowedForPlayer refuses it for that
+    if (eqClassOut == EQ_EQCLASS_NONE)
+        return true;
+    return uint32(levelOut) >= itemTemplate->RequiredLevel;
 }
