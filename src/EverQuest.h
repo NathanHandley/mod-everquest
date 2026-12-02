@@ -185,16 +185,10 @@ struct BuildValuesCachePosPointers;
 
 // Pre-defined by the WoW core
 #define EQ_DAZE_SPELL_ID                            1604
-#define EQ_DEATHKNIGHT_DEATHGATE_SPELL_ID           50977
-#define EQ_DEATHKNIGHT_RUNEFORGING_SPELL_ID         53428
-#define EQ_DEATHKNIGHT_RUNEFORGING_SKILL_ID         776
 #define EQ_DEATHKNIGHT_GLYPH_REQUIRED_LEVEL         15
 #define EQ_DEATHKNIGHT_BLOODSTRIKE_SPELL_ID         45902
 #define EQ_DEATHKNIGHT_FINAL_QUEST_ALLIANCE_ID      13188 // Where Kings Walk, which LFGMgr requires before a death knight can use the dungeon finder
 #define EQ_DEATHKNIGHT_FINAL_QUEST_HORDE_ID         13189 // Warchief's Blessing, the horde version of the same
-#define EQ_DEATHKNIGHT_SKILL_ID_BLOOD               770
-#define EQ_DEATHKNIGHT_SKILL_ID_FROST               771
-#define EQ_DEATHKNIGHT_SKILL_ID_UNHOLY              772
 #define EQ_RACIAL_SKILL_ID_DWARF                    101
 #define EQ_RACIAL_SKILL_ID_TAUREN                   124
 #define EQ_RACIAL_SKILL_ID_ORC                      125
@@ -2274,13 +2268,6 @@ public:
     bool ConfigSpellSummonPlayerAcrossZones;
     bool ConfigGroupZoneWideLootAndExperienceEnabled;
 
-    // The cross-class and racial spell caches moved into the core's class ownership (MWClassMgr::GetCharacterWideSpellReasons); the death knight ones stay here,
-    // used only by the legacy secondary class switch
-    unordered_set<uint32> DeathKnightSpellIDs;
-    unordered_map<uint32, uint8> DeathKnightSpellMinLevelBySpellID;
-    bool CrossClassExemptSpellIDsBuilt;
-    std::mutex CrossClassExemptSpellIDsMutex;
-
     // Guards the runtime state containers (the trackers keyed by creature/player GUID below). Maps update on parallel
     // worker threads, so any insert/erase/find on these must hold this lock. Never hold it across engine calls
     // (casts, teleports, evades, etc.), since those can re-enter mod hooks that also take it. Values obtained under
@@ -2394,8 +2381,6 @@ public:
     unordered_set<ObjectGuid> PlayersLastDeathWasNotPlayerKill;
     unordered_map<uint32, uint8> DeathPetTalentLevelsByPetNumber;
     unordered_set<ObjectGuid> PlayersPendingLevelCapExperiencePark;
-    unordered_map<ObjectGuid, bool> SecondaryClassChangeCastCompleteByPlayerGUID; // Characters with a secondary class change under way, and whether its cast has finished
-    std::atomic<uint32> SecondaryClassChangeCount{ 0 }; // So the per-update check costs nothing while there are none
     unordered_map<ObjectGuid, EverQuestMentorshipState> MentorshipStatesByPlayerGUID;
     unordered_map<ObjectGuid, EverQuestMentorshipRequest> MentorshipRequestsByTargetGUID;
     std::atomic<uint32> MentorshipStateCount{ 0 };
@@ -3225,13 +3210,8 @@ public:
 
     uint8 GetCurrentSecondEQClassForPlayer(Player* player);
     uint8 GetNextSecondEQClassForPlayer(Player* player);
-    bool CanPlayerChangeSecondaryClassNow(Player* player, std::string& reasonOut);
-    Spell* GetActiveSecondaryClassChangeCastForPlayer(Player* player);
     void BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqClassID);
     void AbandonSecondaryClassChangeForPlayer(Player* player, bool interruptCast);
-    void HandleSecondaryClassChangeCastComplete(Player* player);
-    void UpdateSecondaryClassChangeForPlayer(Player* player);
-    void ClearSecondaryClassChangeForPlayerGUID(ObjectGuid playerGUID);
     void SendClassInfoAddonMessageToPlayer(Player* player);
     uint32 GetSecondaryExpPoolForPlayer(Player* player);
     uint32 AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp);
@@ -3401,32 +3381,6 @@ public:
     std::map<std::string, EverQuestPlayerClassInfoItem> GetPlayerClassInfoByClassNameForPlayer(Player* player);
     std::map<uint8, uint8> GetClassLevelsByClassForPlayer(Player* player);
 
-    bool DoesSavedClassDataExistForPlayer(Player* player, uint8 lookupClass);
-    void CopyCharacterDataIntoModCharacterTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveTalentsToModTalentsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveClassSpellsToModSpellsTable(Player* player, CharacterDatabaseTransaction& transaction, uint8 nextClassLevel);
-    void EnsureCrossClassExemptSpellIDsBuilt();
-    bool IsRacialSkillID(uint32 skillID);
-    bool IsDeathKnightSkillID(uint32 skillID);
-    void BuildDeathKnightSpellMinLevels(const unordered_set<uint32>& autoGrantedSpellIDs);
-    bool IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLevel);
-    bool IsSkillExemptFromClassMove(uint32 skillID);
-    bool IsCrossClassSkillID(uint32 skillID);
-    bool IsProfessionOrRidingSpellID(uint32 spellID);
-    void RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void ReplaceModClassActionCopy(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveGlyphsToModGlyhpsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveAuraToModAuraTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveEquipToModInventoryTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveQuestDataToModQuestTables(Player* player, CharacterDatabaseTransaction& transaction);
-
-    void UpdateCharacterFromModCharacterRow(Player* player, QueryResult const& modCharacterRow, CharacterDatabaseTransaction& transaction);
-    void CopyModSpellTableIntoCharacterSpells(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModActionTableIntoCharacterAction(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModSkillTableIntoCharacterSkills(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModQuestTablesIntoCharacterQuests(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void UpdatePlayerControllerForClassChange(Player* player, uint8 newEQClassID, CharacterDatabaseTransaction& transaction);
     std::unordered_set<uint32> GetAuraSpellIDsKeptOnSecondaryClassSwitch();
     // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.
     // At startup only, after the module's tables load
@@ -3451,10 +3405,6 @@ public:
     bool MoveItemWithinSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 fromEquipSlot, uint8 toEquipSlot, std::string& errorTextOut);
     bool SwapSecondaryClassStorageItemWithLiveEquipment(Player* player, uint8 eqClassID, uint8 storageEquipSlot, uint8 liveEquipSlot, std::string& errorTextOut);
     void SendClassEquipmentAddonMessageToPlayer(Player* player, uint8 eqClassID);
-    // The pre-rewrite (legacy) secondary class switch, unreferenced since stage 3a-2 (the core's class switch engine replaced it, and the legacy
-    // tables are read only).  Kept until stage 3b is verified; that verification deletes it with its park and restore helpers above
-    void AppendClassSwitchToTransaction(Player* player, uint8 nextSecondaryEQClass, bool isNew, uint8 nextClassLevel, QueryResult const& nextClassCharacterRow, CharacterDatabaseTransaction& transaction);
-    bool PerformLiveClassSwitch(Player* player);
     void RefreshPlayerAfterSecondaryClassChange(Player* player);
     bool PerformPlayerDelete(ObjectGuid guid);
 };
