@@ -15026,7 +15026,7 @@ void EverQuestMod::LoadZoneData()
     InstanceDungeonMapIDs.clear();
     OpenWorldMapIDByInstanceMapID.clear();
 
-    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast FROM mod_everquest_zone;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast, InstanceRaidLowCoordinatorOnly FROM mod_everquest_zone;");
     if (queryResult)
     {
         do
@@ -15044,6 +15044,7 @@ void EverQuestMod::LoadZoneData()
             zone.AllowEQLevitate = fields[8].Get<uint8>() != 0;
             zone.IsAirless = fields[9].Get<uint8>() != 0;
             zone.AllowOutdoorCast = fields[10].Get<uint8>() != 0;
+            zone.InstanceRaidLowCoordinatorOnly = fields[11].Get<uint8>() != 0;
             ZoneByMapID[zone.MapID] = zone;
             HighestZoneExpansionID = std::max(HighestZoneExpansionID, zone.ExpansionID);
             if (zone.InstanceRaidLowMapID != 0)
@@ -15607,6 +15608,16 @@ bool EverQuestMod::ShouldZoneLineEnterInstanceRaidLow(Player* player, uint32 rai
 {
     if (player == nullptr || raidLowMapID == 0)
         return false;
+
+    // A copy entered only through its coordinator is never reached by a zone line or zone teleport from outside, not even to a corpse.  Sanctus Seru's coordinator
+    // and graveyard are in the Arx, which only the Arx Key's port reaches, so landing anywhere else in the copy would put the Arx one death away
+    auto openWorldIt = OpenWorldMapIDByInstanceMapID.find(raidLowMapID);
+    if (openWorldIt != OpenWorldMapIDByInstanceMapID.end())
+    {
+        auto zoneIt = ZoneByMapID.find(openWorldIt->second);
+        if (zoneIt != ZoneByMapID.end() && zoneIt->second.InstanceRaidLowCoordinatorOnly == true)
+            return false;
+    }
 
     // Running back to a corpse left inside the instance
     if (player->HasCorpse() == true && player->GetCorpseLocation().GetMapId() == raidLowMapID)

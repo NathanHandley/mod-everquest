@@ -1825,6 +1825,7 @@ public:
     bool AllowEQLevitate = true;
     bool IsAirless = false;
     uint32 InstanceRaidLowMapID = 0;
+    bool InstanceRaidLowCoordinatorOnly = false; // The raid instance copy is entered only through its coordinator: zone lines and zone teleports keep to the open world
     uint32 InstanceDungeonMapID = 0;
     uint32 RequiredKeyItemID = 0;
 };
