@@ -1277,10 +1277,21 @@ public:
         return parsedCount;
     }
 
+    // MergedWorlds class system (stage 3a-2, DESIGN.md B.0): the Secondary Class Equipment window writes mod_everquest_character_class_inventory, which
+    // is read only now, and after a legacy profile is brought over its rows would point at items that are live (one item in two places).  Its
+    // commands are refused with a message until stage 8 gives each class its own equipment page; nothing is written
+    static bool RefuseSecondaryClassEquipmentWindow(ChatHandler* handler)
+    {
+        handler->SendSysMessage("The Secondary Class Equipment window is closed while the class system is being rebuilt. Change to a class to change what it wears.");
+        return true;
+    }
+
     static bool HandleSecondaryEquipInfo(ChatHandler* handler, const char* args)
     {
         if (EverQuest->IsEnabled == false)
             return true;
+        if (EverQuest->IsSecondaryClassEquipmentWindowOpen() == false)
+            return RefuseSecondaryClassEquipmentWindow(handler);
 
         Player* player = handler->GetPlayer();
         uint32 values[1];
@@ -1297,6 +1308,8 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return true;
+        if (EverQuest->IsSecondaryClassEquipmentWindowOpen() == false)
+            return RefuseSecondaryClassEquipmentWindow(handler);
 
         Player* player = handler->GetPlayer();
         uint32 values[5];
@@ -1320,6 +1333,8 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return true;
+        if (EverQuest->IsSecondaryClassEquipmentWindowOpen() == false)
+            return RefuseSecondaryClassEquipmentWindow(handler);
 
         Player* player = handler->GetPlayer();
         uint32 values[4];
@@ -1344,6 +1359,8 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return true;
+        if (EverQuest->IsSecondaryClassEquipmentWindowOpen() == false)
+            return RefuseSecondaryClassEquipmentWindow(handler);
 
         Player* player = handler->GetPlayer();
         uint32 values[3];
@@ -1364,6 +1381,8 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return true;
+        if (EverQuest->IsSecondaryClassEquipmentWindowOpen() == false)
+            return RefuseSecondaryClassEquipmentWindow(handler);
 
         Player* player = handler->GetPlayer();
         uint32 values[3];
@@ -1519,20 +1538,21 @@ static void RegisterEverQuestWorldSweepChecks()
     MWWorlds::RegisterSweepCheck(baseManaCheck);
 }
 
-// GM .mwclass info: the legacy secondary class beside the core record's, flagged when they differ (they must not: SyncClassRecordSecondaryForPlayer).
-// Called on the world thread, where GM commands run while the maps are not updating
+// GM .mwclass info: the settings mirror's secondary class (the controller cache, which every settings upsert writes) beside the core record's, flagged
+// when they differ (they must not: the record is the truth from stage 3a-2 and the mirror follows it).  Called on the world thread, where GM
+// commands run while the maps are not updating
 static void AddEverQuestClassSetInfoLines(Player* player, std::vector<std::string>& lines)
 {
     if (EverQuest->IsEnabled == false || player == nullptr)
         return;
 
-    uint8 legacySecondaryEQClassID = EverQuest->GetCurrentSecondEQClassForPlayer(player);
+    uint8 legacySecondaryEQClassID = EverQuest->GetOrLoadActivePlayerClassControllerData(player)->CurrentSecondClass;
     MWActiveClass const& secondary = player->GetSecondaryClass();
     bool inStep = legacySecondaryEQClassID == EQ_EQCLASS_NONE
         ? secondary.IsSet() == false
         : (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH && secondary.cls.id == legacySecondaryEQClassID && secondary.key == legacySecondaryEQClassID);
     std::string recordText = secondary.IsSet() == true ? fmt::format("({}, {})", uint32(secondary.cls.world), secondary.key) : std::string("none");
-    lines.push_back(fmt::format("mod-everquest: legacy secondary = {} {}, record secondary = {}: {}", uint32(legacySecondaryEQClassID),
+    lines.push_back(fmt::format("mod-everquest: settings mirror secondary = {} {}, record secondary = {}: {}", uint32(legacySecondaryEQClassID),
         legacySecondaryEQClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(legacySecondaryEQClassID), recordText,
         inStep == true ? "in step" : "DIFFERENT"));
     lines.push_back(fmt::format("mod-everquest: legacy primary EQ class (class map base) = {}", uint32(EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)));

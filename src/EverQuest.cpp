@@ -12361,6 +12361,18 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
         reportOut.FailureReason = "The EverQuest module is disabled.";
         return false;
     }
+
+    // MergedWorlds class system (stage 3a-2, DESIGN.md B.0): the restore puts class levels back into mod_everquest_characters and takes stored gear
+    // out of mod_everquest_character_class_inventory, both read only now, and knows nothing of the class switch engine's parked gear
+    // (mw_character_combo_inventory) or of per-class levels (stage 3b).  Refused until it is rebuilt on the new tables (MW-DEV TODO)
+    if (targetPlayer != nullptr)
+    {
+        reportOut.FailureReason = "An Adventurer restore is not available while the class system is being rebuilt: it would put levels and stored gear back into the "
+            "pre-rewrite class tables, which are read only now. Nothing was changed.";
+        LOG_INFO("module.EverQuest", "EverQuestMod refused an EverQuest Adventurer restore on player {} (guid {}): not available until it is rebuilt on the class system's tables",
+            targetPlayer->GetName(), targetPlayer->GetGUID().GetCounter());
+        return false;
+    }
     if (targetPlayer == nullptr || gmPlayer == nullptr || targetPlayer->GetSession() == nullptr || gmPlayer->GetSession() == nullptr)
     {
         reportOut.FailureReason = "Both the target character and the game master have to be online.";
@@ -18779,18 +18791,36 @@ EverQuestPlayerControllerData* EverQuestMod::GetOrLoadActivePlayerClassControlle
     return &ActivePlayerClassControllerDataByGUID.emplace(player->GetGUID(), loadedControllerData).first->second;
 }
 
+// The core's class record is the truth for the secondary EQ class (DESIGN.md B.0, stage 3a-2): its Secondary if that is a Norrath class, else None.
+// The controller cache's copy (and the settings column it writes) mirrors it; it is read only for a character whose class set is not loaded
+// (a character being created).  The record is the player's own and written on its map thread, as the cache entry always was
 uint8 EverQuestMod::GetCurrentSecondEQClassForPlayer(Player* player)
 {
+    if (player != nullptr && player->GetClassSet().loaded == true)
+    {
+        MWActiveClass const& secondary = player->GetSecondaryClass();
+        return (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH) ? uint8(secondary.cls.id) : uint8(EQ_EQCLASS_NONE);
+    }
     return GetOrLoadActivePlayerClassControllerData(player)->CurrentSecondClass;
 }
 
+// The class a change under way is going to (the core's class switch engine holds it while the cast runs), else the current one
 uint8 EverQuestMod::GetNextSecondEQClassForPlayer(Player* player)
 {
-    return GetOrLoadActivePlayerClassControllerData(player)->NextSecondClass;
+    if (player != nullptr && player->IsClassSwitchPending() == true)
+    {
+        MWClassSwitchRequest const& request = player->GetPendingClassSwitch();
+        if (request.secondary.IsSet() == false)
+            return EQ_EQCLASS_NONE;
+        if (request.secondary.world == MW_WORLD_NORRATH)
+            return uint8(request.secondary.id);
+    }
+    return GetCurrentSecondEQClassForPlayer(player);
 }
 
-// A secondary class change is a cast the player sits through, and the change itself happens the moment the cast finishes, with no relog.  While
-// the cast runs the class being changed to is held as the "next" class, which is otherwise always the same as the current one
+// A secondary class change is a cast the player sits through, and the change itself happens the moment the cast finishes, with no relog.  Since
+// stage 3a-2 the core's class switch engine (Player::BeginClassSwitch, PlayerClassSwitch.cpp) runs it; this module's command starts it, and its
+// Norrath class handler (EverQuest_ClassHandler.cpp) does the EverQuest share of it
 
 // Whether a secondary class change can start, or (asked again once its cast has finished) go through
 bool EverQuestMod::CanPlayerChangeSecondaryClassNow(Player* player, std::string& reasonOut)
@@ -18840,28 +18870,12 @@ void EverQuestMod::ClearSecondaryClassChangeForPlayerGUID(ObjectGuid playerGUID)
     SecondaryClassChangeCount.store(static_cast<uint32>(SecondaryClassChangeCastCompleteByPlayerGUID.size()));
 }
 
-// The player picked a secondary class (already checked as one their character can have)
+// The player picked a secondary class (already checked as one their character can have).  The core's class switch engine checks the switch
+// (the character's state, then this module's Norrath class handler: the eligible mask, a game identity form, a legacy profile not brought over
+// yet), has the player cast the change spell and carries the switch out once the cast went through.  Every refusal tells the player why
 void EverQuestMod::BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqClassID)
 {
     ChatHandler handler(player->GetSession());
-    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
-
-    // Picking the class already held calls off a change that is under way
-    if (eqClassID == controllerData->CurrentSecondClass)
-    {
-        if (controllerData->NextSecondClass != controllerData->CurrentSecondClass)
-        {
-            AbandonSecondaryClassChangeForPlayer(player, true);
-            handler.PSendSysMessage("You stop changing your secondary EQ class, and remain |cff4CFF00{}|r.", GetEQClassStringFromID(eqClassID));
-        }
-        else
-        {
-            handler.PSendSysMessage("Your secondary EQ class is already |cff4CFF00{}|r.", GetEQClassStringFromID(eqClassID));
-            SendClassInfoAddonMessageToPlayer(player);
-        }
-        return;
-    }
-
     if (ConfigSystemClassChangeSpellID == 0 || sSpellMgr->GetSpellInfo(ConfigSystemClassChangeSpellID) == nullptr)
     {
         LOG_ERROR("module.EverQuest", "EverQuestMod Secondary class changes need the class change spell (ClassChangeSpellID in mod_everquest_systemconfigs, spell {}), which is missing", ConfigSystemClassChangeSpellID);
@@ -18870,55 +18884,28 @@ void EverQuestMod::BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqCl
         return;
     }
 
-    std::string blockedReason;
-    if (CanPlayerChangeSecondaryClassNow(player, blockedReason) == false)
+    MWClassSwitchRequest request;
+    request.primary = player->GetPrimaryClass().cls;
+    request.primaryKey = player->GetPrimaryClass().key;
+    if (eqClassID != EQ_EQCLASS_NONE)
     {
-        handler.SendSysMessage(blockedReason);
-        SendClassInfoAddonMessageToPlayer(player);
-        return;
+        request.secondary = MWClassId(MW_WORLD_NORRATH, eqClassID);
+        request.secondaryKey = eqClassID;
     }
+    player->BeginClassSwitch(request, ConfigSystemClassChangeSpellID);
 
-    // Picking the class that is already being changed to leaves its cast running
-    if (eqClassID == controllerData->NextSecondClass && GetActiveSecondaryClassChangeCastForPlayer(player) != nullptr)
-        return;
-
-    // One change at a time, so a new pick replaces the one being cast
-    if (controllerData->NextSecondClass != controllerData->CurrentSecondClass)
-        AbandonSecondaryClassChangeForPlayer(player, true);
-
-    controllerData->NextSecondClass = eqClassID;
-    {
-        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        SecondaryClassChangeCastCompleteByPlayerGUID[player->GetGUID()] = false;
-        SecondaryClassChangeCount.store(static_cast<uint32>(SecondaryClassChangeCastCompleteByPlayerGUID.size()));
-    }
-
-    // The cast is the player's own, so it can be refused, pushed back or interrupted like any other, and the client says why
-    if (player->CastSpell(player, ConfigSystemClassChangeSpellID, false) != SPELL_CAST_OK)
-    {
-        AbandonSecondaryClassChangeForPlayer(player, false);
-        return;
-    }
-
-    // Show the picked class as the one being changed to
+    // The class page shows the class being changed to, or the one kept
     SendClassInfoAddonMessageToPlayer(player);
 }
 
 // Drops a change that is under way, leaving the character as it is
 void EverQuestMod::AbandonSecondaryClassChangeForPlayer(Player* player, bool interruptCast)
 {
-    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
-    controllerData->NextSecondClass = controllerData->CurrentSecondClass;
-    ClearSecondaryClassChangeForPlayerGUID(player->GetGUID());
-
-    if (interruptCast == true && GetActiveSecondaryClassChangeCastForPlayer(player) != nullptr)
-        player->InterruptSpell(CURRENT_GENERIC_SPELL, false, false, true);
-
-    if (player->GetSession() != nullptr && player->GetSession()->PlayerLogout() == false)
-        SendClassInfoAddonMessageToPlayer(player);
+    player->CancelClassSwitch(interruptCast, "");
 }
 
-// The class change cast ran its full time.  The change is left for the character's next update, clear of the spell that is still finishing here
+// Legacy (unreferenced since stage 3a-2: the core's Spell::cast tells the class switch engine its cast went through).  Stage 3b's verification
+// deletes it with PerformLiveClassSwitch
 void EverQuestMod::HandleSecondaryClassChangeCastComplete(Player* player)
 {
     std::lock_guard<std::mutex> lock(RuntimeStateMutex);
@@ -18927,6 +18914,8 @@ void EverQuestMod::HandleSecondaryClassChangeCastComplete(Player* player)
         classChangeItr->second = true;
 }
 
+// Legacy (unreferenced since stage 3a-2: the core's class switch engine carries the switch out from the player's update).  Stage 3b's verification
+// deletes it with PerformLiveClassSwitch
 void EverQuestMod::UpdateSecondaryClassChangeForPlayer(Player* player)
 {
     if (SecondaryClassChangeCount.load() == 0)
@@ -18981,21 +18970,185 @@ void EverQuestMod::SetInitialEQClassesForPlayer(Player* player)
         defaultSecondClass,
         0);
 
+    // The first login's pick is the character's first Secondary: it goes on the record as it is
     SyncClassRecordSecondaryForPlayer(player);
 }
 
-// The controller data is the legacy truth: with no settings row it holds the class map's default secondary, as every legacy check sees it.  Runs
-// on the thread that owns the player (the world thread while it logs in, else its map thread), as the core's setters require
+// The settings' secondary class onto the core's record: only for a character that had no mw_character row at this login (the stage 2 bootstrap,
+// DESIGN.md 4.6) and for the first login's initial classes.  With no settings row the controller data holds the class map's default secondary,
+// as every legacy check saw it.  Runs on the thread that owns the player (the world thread while it logs in, else its map thread), as the core's
+// setters require
 void EverQuestMod::SyncClassRecordSecondaryForPlayer(Player* player)
 {
     if (player == nullptr || player->GetClassSet().loaded == false)
         return;
 
-    uint8 secondaryEQClassID = GetCurrentSecondEQClassForPlayer(player);
+    uint8 secondaryEQClassID = GetOrLoadActivePlayerClassControllerData(player)->CurrentSecondClass;
     if (secondaryEQClassID == EQ_EQCLASS_NONE)
         player->ClearSecondaryClass();
     else
         player->SetSecondaryClass(MW_WORLD_NORRATH, secondaryEQClassID, secondaryEQClassID);
+}
+
+// The record's secondary EQ class into the controller cache (whose copy every settings upsert writes back) and, when they differed, into the settings
+// mirror.  At login (reloadDeathTalentLevel: the death-held talent level is read for the class the record names) and whenever the record changes.
+// The cache entry is only touched by the player's own thread
+void EverQuestMod::SyncControllerFromClassRecordForPlayer(Player* player, bool reloadDeathTalentLevel)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false)
+        return;
+
+    uint8 recordEQClassID = GetCurrentSecondEQClassForPlayer(player);
+    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
+    if (controllerData->CurrentSecondClass == recordEQClassID && controllerData->NextSecondClass == recordEQClassID)
+        return;
+
+    if (reloadDeathTalentLevel == true)
+        LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) had secondary EQ class {} in its settings and {} on its class record; the record holds, and the settings follow it",
+            player->GetName(), player->GetGUID().GetCounter(), uint32(controllerData->CurrentSecondClass), uint32(recordEQClassID));
+    controllerData->CurrentSecondClass = recordEQClassID;
+    controllerData->NextSecondClass = recordEQClassID;
+    if (reloadDeathTalentLevel == true)
+        controllerData->DeathTalentLevel = LoadDeathTalentLevelForPlayerGUIDAndEQClass(player->GetGUID().GetCounter(), recordEQClassID);
+    WriteSecondaryClassMirrorForPlayer(player);
+}
+
+void EverQuestMod::WriteSecondaryClassMirrorForPlayer(Player* player)
+{
+    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
+    uint8 eqClassID = controllerData->CurrentSecondClass;
+    CharacterDatabase.Execute("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`) VALUES ({}, {}, {}, {}) "
+        "ON DUPLICATE KEY UPDATE `currentSecondaryClass` = {}, `nextSecondaryClass` = {}",
+        player->GetGUID().GetCounter(), eqClassID, eqClassID, controllerData->SecondaryExpPool, eqClassID, eqClassID);
+}
+
+// A pre-rewrite (legacy) profile of the class that has not been brought over (DESIGN.md B.0's import marks): the class has a mod_everquest_characters
+// row, no mark and no row in a new parked or combination table.  A stale row of a class the engine has marked (the class that was active at its first
+// switch) is never one.  For None (eqclass 0, no class record) the new tables' rows of the combination (Primary, none) stand in for the mark.  Stage
+// 3a-3 imports such a profile; until then a switch into it is refused.  Reads only (the legacy tables are read only from stage 3a-2)
+bool EverQuestMod::IsLegacyProfileAwaitingImportForPlayer(Player* player, uint8 eqClassID)
+{
+    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
+    QueryResult legacyResult = CharacterDatabase.Query("SELECT 1 FROM `mod_everquest_characters` WHERE `guid` = {} AND `eqclass` = {}", playerGUIDCounter, uint32(eqClassID));
+    if (!legacyResult)
+        return false;
+
+    if (eqClassID != EQ_EQCLASS_NONE)
+    {
+        MWClassRecordState state;
+        if (player->QueryClassRecordState(MWClassId(MW_WORLD_NORRATH, eqClassID), eqClassID, state) == false)
+            return true; // Could not tell, so it is treated as not brought over (refused, nothing lost)
+        return (state.flags & MW_CHARACTER_CLASS_FLAGS_MARKED) == 0 && state.parkedRows == 0 && state.comboRows == 0;
+    }
+
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    QueryResult comboResult = CharacterDatabase.Query("SELECT CAST("
+        "(SELECT COUNT(*) FROM `mw_character_combo_action` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) + "
+        "(SELECT COUNT(*) FROM `mw_character_combo_aura` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) + "
+        "(SELECT COUNT(*) FROM `mw_character_combo_inventory` WHERE `guid` = {0} AND `p_world` = {1} AND `p_key` = {2} AND `s_world` = {3}) AS UNSIGNED)",
+        playerGUIDCounter, uint32(primary.cls.world), primary.key, uint32(MW_CLASS_WORLD_NONE));
+    if (!comboResult)
+        return true;
+    return comboResult->Fetch()[0].Get<uint64>() == 0;
+}
+
+// The Norrath class handler's CanSwitch (the core's class switch engine asks it, at the request and again just before the switch): the legacy rules
+// a secondary EQ class change always had beyond the core's own checks.  The class map's base EQ class of the WoW class is the Bonus, which comes with
+// the set and is never a pick, so the eligible mask is not asked of it
+bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut)
+{
+    if (IsEnabled == false || player == nullptr)
+        return true;
+
+    // A game identity form (the Ragnarok Online form) wears the other game's gear, which the switch would park as EQ class gear
+    if (IsInGameIdentityForm(player) == true)
+    {
+        reasonOut = "Your secondary EverQuest class can't be changed while you are in another world's form.";
+        return false;
+    }
+    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
+    {
+        reasonOut = "Your secondary class equipment is still being saved. Try again in a moment.";
+        return false;
+    }
+
+    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
+    if (to.IsSet() == true && to.world == MW_WORLD_NORRATH)
+    {
+        if (to.id == classMap.EQClassIDBase)
+            return true;
+        uint8 eqClassID = uint8(to.id);
+        if (to.id == EQ_EQCLASS_NONE || to.id > EQ_EQCLASS_HIGHEST_ID || (classMap.EQClassIDEligibleSecondMask & (1u << (to.id - 1))) == 0)
+        {
+            reasonOut = Acore::StringFormat("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(eqClassID));
+            return false;
+        }
+        if (IsLegacyProfileAwaitingImportForPlayer(player, eqClassID) == true)
+        {
+            LOG_INFO("module.EverQuest", "EverQuestMod refused player {} (guid {}) a change to secondary EQ class {}: its legacy profile has not been brought over yet (stage 3a-3)",
+                player->GetName(), player->GetGUID().GetCounter(), uint32(eqClassID));
+            reasonOut = Acore::StringFormat("That class's stored data has not been brought over yet, so you cannot change to |cffFF0000{}|r for now.", GetEQClassStringFromID(eqClassID));
+            return false;
+        }
+        return true;
+    }
+
+    // Becoming None: the legacy None profile is a profile like any other
+    if (to.IsSet() == false && from.IsSet() == true && from.world == MW_WORLD_NORRATH && from.id != classMap.EQClassIDBase)
+    {
+        if (IsLegacyProfileAwaitingImportForPlayer(player, EQ_EQCLASS_NONE) == true)
+        {
+            LOG_INFO("module.EverQuest", "EverQuestMod refused player {} (guid {}) a change to secondary EQ class None: its legacy None profile has not been brought over yet (stage 3a-3)",
+                player->GetName(), player->GetGUID().GetCounter());
+            reasonOut = "That class's stored data has not been brought over yet, so you cannot change to |cffFF0000None|r for now.";
+            return false;
+        }
+    }
+    return true;
+}
+
+// A Norrath class leaves the set (the switch engine, the player's map thread, before the character is saved for it): what it was doing ends as at a
+// logout.  A borrowed mentorship level is handed back before the save.  Idempotent, so the Secondary and the Bonus leaving together do no harm
+void EverQuestMod::HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 /*slot*/, MWClassId /*cls*/)
+{
+    if (IsEnabled == false || player == nullptr)
+        return;
+    EndMentorshipForPlayer(player, "you changed class", true);
+    if (ConfigPlayerLevelCap != 0)
+        ProcessLevelCapStateForPlayer(player);
+    StopTrackingForPlayer(player, false);
+    ClearClassAuraStateForPlayer(player);
+}
+
+// A Norrath class enters the set, the character already holding its rows.  A secondary class taken on for the first time is owed its start items
+// (pendingStartItemEQClass, a settings column; the refresh that ends the switch hands them over, or a later login if the bags are full).  The
+// start-item grant used to key on the legacy table (DoesSavedClassDataExistForPlayer); the core's record state decides it now
+void EverQuestMod::HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime)
+{
+    if (IsEnabled == false || player == nullptr)
+        return;
+    SyncControllerFromClassRecordForPlayer(player, false);
+    if (firstTime == true && slot == MW_CLASS_SLOT_SECONDARY && PlayerClassStartItemWOWIDsByEQClassID.find(uint8(cls.id)) != PlayerClassStartItemWOWIDsByEQClassID.end())
+        SetPendingStartItemEQClassForPlayer(player, uint8(cls.id));
+}
+
+// The switch engine is done (MWClassSwitchOutcome): the controller cache follows the record; a switch that went through gets the module's share of a
+// login (RefreshPlayerAfterSecondaryClassChange, before the core tells the client); one that did not reach the database gets back what
+// HandleNorrathClassDeactivatedForPlayer ended.  The class page is told in every case (after a switch, from OnPlayerClassSetChanged)
+void EverQuestMod::HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome)
+{
+    if (IsEnabled == false || player == nullptr)
+        return;
+    SyncControllerFromClassRecordForPlayer(player, false);
+    if (outcome == MW_CLASS_SWITCH_SWITCHED)
+    {
+        RefreshPlayerAfterSecondaryClassChange(player);
+        return;
+    }
+    if (outcome == MW_CLASS_SWITCH_NOT_COMMITTED)
+        ReapplyClassAurasForPlayer(player);
+    if (player->GetSession() != nullptr && player->GetSession()->PlayerLogout() == false)
+        SendClassInfoAddonMessageToPlayer(player);
 }
 
 // The data comes from the client, so nothing in it is trusted until it has been checked
@@ -22812,26 +22965,32 @@ map<string, EverQuestPlayerClassInfoItem> EverQuestMod::GetPlayerClassInfoByClas
     return playerClassInfoByClass;
 }
 
+// The level of each secondary EQ class the character has (the EQ class page, .class info, the Adventurer level snapshot).  Since stage 3a-2 the core's
+// class record is the source (mw_character_class, world Norrath, as the class set holds it); a legacy profile not brought over yet keeps the level of
+// its mod_everquest_characters row, read only.  The active secondary class plays at the character's own level until stage 3b
 map<uint8, uint8> EverQuestMod::GetClassLevelsByClassForPlayer(Player* player)
 {
-    // Pull the other class levels first
     map<uint8, uint8> levelsByClass;
-    QueryResult classQueryResult = CharacterDatabase.Query("SELECT `eqclass`, `level` FROM mod_everquest_characters WHERE guid = {} AND eqclass <> {}", player->GetGUID().GetCounter(), GetCurrentSecondEQClassForPlayer(player));
+    QueryResult classQueryResult = CharacterDatabase.Query("SELECT `eqclass`, `level` FROM mod_everquest_characters WHERE guid = {}", player->GetGUID().GetCounter());
     if (classQueryResult)
     {
         do
         {
             Field* fields = classQueryResult->Fetch();
-            uint8 returnedClass = fields[0].Get<uint8>();
-            uint8 returnedLevel = fields[1].Get<uint8>();
-            levelsByClass.insert(pair<uint8, uint8>(returnedClass, returnedLevel));
+            levelsByClass[fields[0].Get<uint8>()] = fields[1].Get<uint8>();
         } while (classQueryResult->NextRow());
-
     }
 
-    // Add this class level
-    levelsByClass.insert(pair<uint8, uint8>(GetCurrentSecondEQClassForPlayer(player), player->GetLevel()));
+    for (MWClassRecordRow const& row : player->GetClassSet().records)
+        if (row.world == MW_WORLD_NORRATH && row.key != EQ_EQCLASS_NONE && row.key <= EQ_EQCLASS_HIGHEST_ID)
+            levelsByClass[uint8(row.key)] = row.level;
 
+    // The active class's level is the character's own (in a game identity form the unit's level is the form's)
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    uint8 ownLevel = secondary.IsSet() == true ? secondary.realLevel : player->GetLevel();
+    if (ownLevel == 0)
+        ownLevel = player->GetLevel();
+    levelsByClass[GetCurrentSecondEQClassForPlayer(player)] = ownLevel;
     return levelsByClass;
 }
 
@@ -23950,15 +24109,13 @@ bool EverQuestMod::IsItemEQClassAllowedForPlayerSecondaryClass(Player* player, u
 
 uint8 EverQuestMod::GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqClassID)
 {
-    // The active class carries its level on the player itself, and every other class has it parked in the mod character table
-    if (eqClassID == GetCurrentSecondEQClassForPlayer(player))
-        return player->GetLevel();
+    // The record's level, or a legacy profile's not brought over yet (GetClassLevelsByClassForPlayer; stage 3a-2)
+    map<uint8, uint8> levelsByClass = GetClassLevelsByClassForPlayer(player);
+    auto levelItr = levelsByClass.find(eqClassID);
+    if (levelItr != levelsByClass.end())
+        return levelItr->second;
 
-    QueryResult queryResult = CharacterDatabase.Query("SELECT `level` FROM mod_everquest_characters WHERE guid = {} AND eqclass = {}", player->GetGUID().GetCounter(), eqClassID);
-    if (queryResult)
-        return queryResult->Fetch()[0].Get<uint8>();
-
-    // A class that has never been played starts at the configured start level, matching what AppendClassSwitchToTransaction does for a new class
+    // A class that has never been played starts at the configured start level
     uint32 startLevel = player->getClass() != CLASS_DEATH_KNIGHT
         ? sWorld->getIntConfig(CONFIG_START_PLAYER_LEVEL)
         : sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL);

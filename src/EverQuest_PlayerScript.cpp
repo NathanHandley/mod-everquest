@@ -611,8 +611,7 @@ public:
         if (currentForm == FORM_BEAR || currentForm == FORM_DIREBEAR)
             EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
-        // A secondary class change whose cast has finished is carried out here, last, so nothing above runs half way through it
-        EverQuest->UpdateSecondaryClassChangeForPlayer(player);
+        // A secondary class change whose cast has finished is carried out by the core's class switch engine, right after this hook (Player::Update)
     }
 
     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank /*newRank*/, ReputationRank /*oldRank*/, bool /*increased*/) override
@@ -987,14 +986,30 @@ public:
         return EverQuest->HandleCombinerItemUse(player, item, targets, castCount, glyphIndex) == false;
     }
 
-    // Runs inside Player::LoadFromDB, after the core read the class set and before the skills, spells and inventory load: the core's class
-    // record takes the legacy secondary class here, so the class set sent with the login packets already has it
+    // Runs inside Player::LoadFromDB, after the core read the class set and before the skills, spells and inventory load.  The record is the
+    // truth for the secondary EQ class (stage 3a-2, DESIGN.md B.0): the controller cache and the settings mirror follow it.  Only a character that
+    // had no mw_character row (the stage 2 bootstrap) takes its legacy secondary class from the settings onto the record, so the class set sent
+    // with the login packets has it
     void OnPlayerLoadFromDB(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->SyncClassRecordSecondaryForPlayer(player);
+        if (player->GetClassSet().rowLoaded == false)
+            EverQuest->SyncClassRecordSecondaryForPlayer(player);
+        else
+            EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
+    }
+
+    // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
+    // the EQ class page is told.  The login load is left to OnPlayerLoadFromDB
+    void OnPlayerClassSetChanged(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false || player->IsInWorld() == false)
+            return;
+
+        EverQuest->SyncControllerFromClassRecordForPlayer(player, false);
+        EverQuest->SendClassInfoAddonMessageToPlayer(player);
     }
 
     void OnPlayerLogin(Player* player) override
@@ -1299,7 +1314,8 @@ public:
         EverQuest->ClearAuctionRealmFilterForPlayer(player);
         EverQuest->ClearAuctionSearchScanForPlayer(player);
 
-        // A secondary class change that was still being cast goes no further (the controller data it is held in outlives the logout)
+        // A secondary class change that was still being cast goes no further (the core's class switch engine holds it on the player, which the
+        // logout ends anyway; called off here so nothing is left pending)
         EverQuest->AbandonSecondaryClassChangeForPlayer(player, false);
     }
 

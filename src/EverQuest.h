@@ -3372,9 +3372,19 @@ public:
 
     void SendExpPoolAddonMessageToPlayer(Player* player, uint32 gainedExp);
     void SetInitialEQClassesForPlayer(Player* player);
-    // The core's class record (MWClasses.h) follows the legacy secondary class: its Secondary is (Norrath, the current secondary EQ class), or
-    // none for EQ class None.  At login (OnPlayerLoadFromDB), after the first login's initial classes and after a class switch
+    // MergedWorlds class system (stage 3a-2, DESIGN.md B.0): the core's class record is the truth for the secondary EQ class, and
+    // mod_everquest_character_settings.currentSecondaryClass a mirror this module writes from it.  SyncClassRecordSecondaryForPlayer pushes the
+    // settings' class onto the record only for a character that had no mw_character row (the stage 2 bootstrap at login) and for the first
+    // login's initial classes; SyncControllerFromClassRecordForPlayer puts the record's class in the controller cache and the mirror
     void SyncClassRecordSecondaryForPlayer(Player* player);
+    void SyncControllerFromClassRecordForPlayer(Player* player, bool reloadDeathTalentLevel);
+    void WriteSecondaryClassMirrorForPlayer(Player* player);
+    // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler)
+    bool CanSwitchNorrathClassForPlayer(Player* player, MWClassId from, MWClassId to, std::string& reasonOut);
+    bool IsLegacyProfileAwaitingImportForPlayer(Player* player, uint8 eqClassID);
+    void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
+    void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
+    void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
     void SetInitialCreatePositionForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);
@@ -3412,6 +3422,9 @@ public:
     // At startup only, after the module's tables load
     void RegisterClassOwnershipData();
 
+    // The Secondary Class Equipment window (.class equipinfo/equipset/equipremove/equipmove/equipswap) is closed from stage 3a-2 until stage 8 (DESIGN.md B.0)
+    bool IsSecondaryClassEquipmentWindowOpen() const { return SecondaryClassEquipmentWindowOpen; }
+    bool SecondaryClassEquipmentWindowOpen = false;
     bool IsEQClassValidEquipmentStorageTargetForPlayer(Player* player, uint8 eqClassID);
     bool IsEquipmentStorageCommitPendingForPlayer(Player* player);
     void SetEquipmentStorageCommitPendingForPlayerGUID(ObjectGuid playerGUID, bool pending);
@@ -3428,6 +3441,8 @@ public:
     bool MoveItemWithinSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 fromEquipSlot, uint8 toEquipSlot, std::string& errorTextOut);
     bool SwapSecondaryClassStorageItemWithLiveEquipment(Player* player, uint8 eqClassID, uint8 storageEquipSlot, uint8 liveEquipSlot, std::string& errorTextOut);
     void SendClassEquipmentAddonMessageToPlayer(Player* player, uint8 eqClassID);
+    // The pre-rewrite (legacy) secondary class switch, unreferenced since stage 3a-2 (the core's class switch engine replaced it, and the legacy
+    // tables are read only).  Kept until stage 3b is verified; that verification deletes it with its park and restore helpers above
     void AppendClassSwitchToTransaction(Player* player, uint8 nextSecondaryEQClass, bool isNew, uint8 nextClassLevel, QueryResult const& nextClassCharacterRow, CharacterDatabaseTransaction& transaction);
     bool PerformLiveClassSwitch(Player* player);
     void RefreshPlayerAfterSecondaryClassChange(Player* player);

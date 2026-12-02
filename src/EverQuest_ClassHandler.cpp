@@ -19,6 +19,7 @@
 #include "MWClasses.h"
 #include "MWWorlds.h"
 #include "QueryResult.h"
+#include "SpellMgr.h"
 
 #include "EverQuest.h"
 
@@ -29,12 +30,21 @@ using namespace std;
 // - the spells it learns from a class scroll (ScrollLearnLevelByEQClassIDBySpellID: the scroll items limited to that class, AllowedEQClassMask);
 // - its disciplines (mod_everquest_discipline.EQClassID);
 // - its class aura spells (the EQ_CLASSAURA_* spell types named for the class: its passive, its aura and the procs and toggles of it);
-// and the skill lines of its rows in mod_everquest_playerautolearnskills (all weapon and armor lines today, which the core counts as character-wide,
-// so MWClassMgr::ClassOwnsSkill answers no for them; the handler's own answer stays as data says).
+// and the skill lines of its rows in mod_everquest_playerautolearnskills (all weapon and armor lines today: since stage 3a-2 they belong to the classes
+// that grant them, DESIGN.md B.0 ruling 1).  Ruling 2: the converter opens Subtlety (39), Lockpicking (633) and Marksmanship (163) to every class; the EQ
+// Rogue also owns 39 and 633 and the EQ Ranger 163, with every spell on those lines (Stealth, Pick Lock and the like follow the EQ class as well as the
+// WoW one).
+//
+// The class switch engine's share (stage 3a-2; the core calls these on the player's map thread, CanSwitch also from a command on the world thread):
+// CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form) and refuses a class whose legacy profile has not been
+// brought over yet (stage 3a-3); OnClassDeactivated ends what the outgoing class was doing; OnClassActivated owes a new secondary class its start
+// items; OnClassSwitchEnded runs the module's share of a login (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that
+// did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
-// only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the class aura spell ids).  The
-// handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread
+// only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the class aura spell ids, the
+// SkillLineAbility store).  The handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread.  The switch
+// calls touch only the player's own state (its controller cache entry, its class aura state) on the player's thread, and read the database
 class EverQuestNorrathClassHandler : public MWClassWorldHandler
 {
 public:
@@ -45,7 +55,21 @@ public:
         if (classId == 0 || classId > 32)
             return false;
         auto itr = SpellClassMask.find(spellId);
-        return itr != SpellClassMask.end() && (itr->second & (1u << (classId - 1))) != 0;
+        if (itr != SpellClassMask.end() && (itr->second & (1u << (classId - 1))) != 0)
+            return true;
+
+        // Ruling 2: a spell on a line the class owns by that ruling.  The SkillLineAbility map is final before the first switch (it is built after
+        // this module's tables, World::SetInitialWorldSettings) and never written after, so it is read with no lock
+        if (classId != EQ_EQCLASS_ROGUE && classId != EQ_EQCLASS_RANGER)
+            return false;
+        SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+        for (SkillLineAbilityMap::const_iterator abilityItr = bounds.first; abilityItr != bounds.second; ++abilityItr)
+        {
+            auto lineItr = RulingTwoSkillClassMask.find(abilityItr->second->SkillLine);
+            if (lineItr != RulingTwoSkillClassMask.end() && (lineItr->second & (1u << (classId - 1))) != 0)
+                return true;
+        }
+        return false;
     }
 
     bool ClassOwnsSkill(uint16 classId, uint32 skillId) const override
@@ -56,12 +80,33 @@ public:
         return itr != SkillClassMask.end() && (itr->second & (1u << (classId - 1))) != 0;
     }
 
-    // Stage 3a-2: the class's autolearn spells and skills, its class auras and its start items
-    void OnClassActivated(Player* /*player*/, uint8 /*slot*/, MWClassId /*cls*/, bool /*firstTime*/) override { }
-    // Stage 3a-2
-    void OnClassDeactivated(Player* /*player*/, uint8 /*slot*/, MWClassId /*cls*/) override { }
-    // Stage 3a-2: the legacy switch's eligible secondary mask and blocking conditions
-    bool CanSwitch(Player* /*player*/, MWClassId /*from*/, MWClassId /*to*/, std::string& /*reason*/) const override { return true; }
+    void OnClassActivated(Player* player, uint8 slot, MWClassId cls, bool firstTime) override
+    {
+        EverQuest->HandleNorrathClassActivatedForPlayer(player, slot, cls, firstTime);
+    }
+
+    void OnClassDeactivated(Player* player, uint8 slot, MWClassId cls) override
+    {
+        EverQuest->HandleNorrathClassDeactivatedForPlayer(player, slot, cls);
+    }
+
+    bool CanSwitch(Player* player, MWClassId from, MWClassId to, std::string& reason) const override
+    {
+        return EverQuest->CanSwitchNorrathClassForPlayer(player, from, to, reason);
+    }
+
+    void OnClassSwitchEnded(Player* player, uint8 outcome) override
+    {
+        EverQuest->HandleNorrathClassSwitchEndedForPlayer(player, outcome);
+    }
+
+    void AddClassSwitchKeptAuras(std::unordered_set<uint32>& spellIds) const override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        for (uint32 spellID : EverQuest->GetAuraSpellIDsKeptOnSecondaryClassSwitch())
+            spellIds.insert(spellID);
+    }
 
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy
     // profiles' spells and skills (mod_everquest_character_class_spell, _skills; eqclass 0 is the "None" profile, which parks under no EQ class).
@@ -153,7 +198,17 @@ public:
                 SkillClassMask[skillID] |= 1u << (classPair.first - 1);
         }
 
-        LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants, {} class aura spells), {} skill lines",
+        // Ruling 2 (DESIGN.md B.0, stage 3a-2): Subtlety (39) and Lockpicking (633) for the EQ Rogue, Marksmanship (163) for the EQ Ranger.  The spells
+        // on them are found through the SkillLineAbility map at lookup time (ClassOwnsSpell), since the DBC stores load after this
+        RulingTwoSkillClassMask.clear();
+        RulingTwoSkillClassMask[EQ_RULING_TWO_SKILL_SUBTLETY] |= 1u << (EQ_EQCLASS_ROGUE - 1);
+        RulingTwoSkillClassMask[EQ_RULING_TWO_SKILL_LOCKPICKING] |= 1u << (EQ_EQCLASS_ROGUE - 1);
+        RulingTwoSkillClassMask[EQ_RULING_TWO_SKILL_MARKSMANSHIP] |= 1u << (EQ_EQCLASS_RANGER - 1);
+        for (auto const& linePair : RulingTwoSkillClassMask)
+            SkillClassMask[linePair.first] |= linePair.second;
+
+        LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants, {} class aura spells), {} skill lines "
+            "(lines 39 and 633 for the Rogue, 163 for the Ranger, with their spells)",
             SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, classAuraSpellCount, SkillClassMask.size());
     }
 
@@ -166,8 +221,13 @@ private:
         return true;
     }
 
+    static constexpr uint32 EQ_RULING_TWO_SKILL_SUBTLETY = 39;
+    static constexpr uint32 EQ_RULING_TWO_SKILL_MARKSMANSHIP = 163;
+    static constexpr uint32 EQ_RULING_TWO_SKILL_LOCKPICKING = 633;
+
     unordered_map<uint32, uint32> SpellClassMask;  // Spell -> EQ class mask (bit eqclass - 1)
     unordered_map<uint32, uint32> SkillClassMask;  // Skill line -> EQ class mask
+    unordered_map<uint32, uint32> RulingTwoSkillClassMask;  // Skill line -> EQ class mask, for the lines of ruling 2 only
 };
 
 static EverQuestNorrathClassHandler NorrathClassHandler;
