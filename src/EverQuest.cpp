@@ -4380,6 +4380,9 @@ bool EverQuestMod::IsCreatureBanishCast(Spell const* spell, SpellCastTargets con
     if (caster == nullptr || caster->IsCreature() == false || caster->IsControlledByPlayer() == true)
         return false;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
+    // Only EQ's banishes: an EQ spell, or an EQ creature.  WoW's own teleporters (the wormhole, Archmage Malin, Keristrasza) still send players on
+    if (spellInfo == nullptr || (IsSpellAnEQSpell(spellInfo->Id) == false && IsCreatureTemplateIDAnEQCreatureTemplateID(caster->GetEntry()) == false))
+        return false;
     uint32 banishEffectMask = GetBanishEffectMask(spellInfo);
     if (banishEffectMask == 0)
         return false;
