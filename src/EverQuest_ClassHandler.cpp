@@ -46,6 +46,7 @@ using namespace std;
 // the same when the Primary changes, whatever EQ classes are held (the module derives its class auras, tracking and mentorship from the class byte);
 // OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login
 // (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
+// AddClassSwitchDerivedAuras (stage 6 chunk 6.5) names the class auras the module works out itself, which no class combination parks.
 // OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
@@ -135,6 +136,16 @@ public:
             return;
         for (uint32 spellID : EverQuest->GetAuraSpellIDsKeptOnSecondaryClassSwitch())
             spellIds.insert(spellID);
+    }
+
+    // MW-DEV stage 6 chunk 6.5 (D105): the class auras the module works out from what the character has (EQ_CLASSAURA_MOD_OWNED_TYPES), which are no
+    // class combination's: the engine drops them at a switch and HandleNorrathClassSwitchEndedForPlayer's refresh (ReapplyClassAurasForPlayer) puts the
+    // right ones back.  Startup data; any thread
+    void AddClassSwitchDerivedAuras(std::unordered_set<uint32>& spellIds) const override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
     }
 
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy

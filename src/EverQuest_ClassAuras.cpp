@@ -146,6 +146,21 @@ uint32 EverQuestMod::GetClassAuraSpellID(EverQuestClassAuraSpellType spellType)
     return ConfigSystemClassAuraSpellIDs[spellType];
 }
 
+// MW-DEV stage 6 chunk 6.5 (D105, MWDevNotes research 11 section 5 item 2): the class auras this module owns outright (EQ_CLASSAURA_MOD_OWNED_TYPES: put on and
+// taken off by the module from what the character has, never by a cast, rebuilt at login by ReapplyClassAurasForPlayer).  The class switch engine neither parks
+// nor restores them (MWClassWorldHandler::AddClassSwitchDerivedAuras); the switch's refresh puts the right ones back.  The player's own toggles (Ranger's Focus,
+// Warspirit) are not named: the player casts them, so they stay the combination's.  Thread safety: reads the class aura spell ids, which come from
+// mod_everquest_systemconfigs at startup only (never on a config reload), and writes only the caller's set; any thread
+void EverQuestMod::AddModOwnedClassAuraSpellIDs(std::unordered_set<uint32>& spellIDs)
+{
+    for (size_t i = 0; i < EQ_CLASSAURA_MOD_OWNED_COUNT; ++i)
+    {
+        uint32 spellID = GetClassAuraSpellID(EQ_CLASSAURA_MOD_OWNED_TYPES[i]);
+        if (spellID != 0)
+            spellIDs.insert(spellID);
+    }
+}
+
 // The EQ class a class aura spell type belongs to, from the class its name starts with (EQ_EQCLASS_NONE for the shared helpers and Vah Shir
 // Instincts, a racial).  The Norrath class handler's ownership reads it once at startup
 uint8 EverQuestMod::GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType)

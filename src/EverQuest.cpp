@@ -10996,7 +10996,9 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
     {
         for (auto skillID : GetAutoLearnSkillsForClass(autoLearnEQClassID))
         {
-            if (player->GetSkillValue(skillID) == 0)
+            // MW-DEV stage 6 chunk 6.5 (W7): "has not got the line", not "its value counts as 0": these are weapon lines, which the level can hold
+            // low, and a negative skill bonus on a held line must never bring this grant (1 of 1) down on a trained value
+            if (player->HasSkill(skillID) == false)
             {
                 player->SetSkill((uint16)skillID, 0, 1, 1);
                 needsUpdate = true;
@@ -22873,23 +22875,10 @@ void EverQuestMod::RebuildLevelDerivedStateAfterMentorshipForPlayer(Player* play
     player->InitTaxiNodesForLevel();
     player->UpdateSkillsForLevel();
 
-    // Player::UpdateSkillsForLevel moves the maximum but leaves the value where it was, since in normal play a level only ever goes up.  Coming back down off a borrowed one it has to come with,
-    // or an apprentice keeps the weapon and defense skill they ground out at a level they never earned.  Only skills whose ceiling is the level itself are touched, so professions and the like are left completely alone
-    uint16 maxSkillForLevel = player->GetMaxSkillValueForLevel();
-    if (maxSkillForLevel == 0)
-        return;
-    for (uint32 skillID = 1; skillID < ConfigMaxSkillIDCheck; ++skillID)
-    {
-        if (player->GetPureSkillValue(skillID) <= maxSkillForLevel)
-            continue;
-        // MW-DEV stage 5b (chunk 5b.2): the line's row for the class byte or another active WoW class (the core's Player::GetSkillRaceClassInfoForClasses)
-        SkillRaceClassInfoEntry const* skillRaceClassInfo = player->GetSkillRaceClassInfoForClasses(skillID);
-        if (skillRaceClassInfo == nullptr)
-            continue;
-        if (GetSkillRangeType(skillRaceClassInfo) != SKILL_RANGE_LEVEL)
-            continue;
-        player->SetSkill(static_cast<uint16>(skillID), player->GetSkillStep(static_cast<uint16>(skillID)), maxSkillForLevel, maxSkillForLevel);
-    }
+    // MW-DEV stage 6 chunk 6.5 (W7, TODO T66): coming back down off a borrowed level, a skill that goes by level is held by the core to the real
+    // level's maximum (it shows and counts the lower of its trained value and the maximum, Player::IsSkillHeldToMax), so what an apprentice ground
+    // out at the borrowed level no longer counts.  Its trained value is kept and shows again as the character's own level reaches it.  This used to
+    // cut the value itself to the maximum, which now would also take away what another class of the character had trained: nothing is cut
 }
 
 void EverQuestMod::RestoreMentorshipStateOnLoginForPlayer(Player* player)

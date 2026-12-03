@@ -2705,6 +2705,7 @@ public:
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
     uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
+    void AddModOwnedClassAuraSpellIDs(std::unordered_set<uint32>& spellIDs); // MW-DEV stage 6 chunk 6.5: the class switch's derived auras
     uint8 GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType);
     bool IsClassAuraSpell(uint32 spellID);
     bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
