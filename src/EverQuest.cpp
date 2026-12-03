@@ -15073,8 +15073,7 @@ static uint32 GetInstanceResetPeriodInSec(uint32 resetTimeInSec)
 void EverQuestMod::AlignRaidInstanceResetTimes()
 {
     // The core runs a separate reset cycle for every raid map, anchored to whichever day that map's instance_reset row was first created
-    // This will align the EQ raids to Zul'Aman or Molten Core depending on the lock duration.  The stock raids on Zul'Aman's three day
-    // cycle (Zul'Gurub, Ruins of Ahn'Qiraj) are aligned to it too, so every three day raid resets on the same day
+    // This will align them to ZG or MC depending on the lock duration
     if (InstanceRaidLowMapIDs.empty())
         return;
 
@@ -15093,7 +15092,6 @@ void EverQuestMod::AlignRaidInstanceResetTimes()
         uint32 ResetPeriodInSec;
     };
     vector<EverQuestRaidMapDifficulty> raidMapDifficulties;
-    vector<EverQuestRaidMapDifficulty> stockMapDifficulties;
     unordered_map<uint32, uint32> referenceMapIDByResetPeriodInSec;
     for (uint32 i = 0; i < mapDifficultyFile.GetNumRows(); ++i)
     {
@@ -15109,18 +15107,6 @@ void EverQuestMod::AlignRaidInstanceResetTimes()
             referenceMapIDByResetPeriodInSec[resetPeriodInSec] = mapID;
         if (InstanceRaidLowMapIDs.find(mapID) != InstanceRaidLowMapIDs.end())
             raidMapDifficulties.push_back({ mapID, difficulty, resetPeriodInSec });
-        else if (mapID != EQ_RAID_RESET_REFERENCE_MAP_ID_3_DAY || difficulty != 0)
-            stockMapDifficulties.push_back({ mapID, difficulty, resetPeriodInSec });
-    }
-
-    // The stock maps that share the three day reference's period
-    for (unordered_map<uint32, uint32>::const_iterator referenceItr = referenceMapIDByResetPeriodInSec.begin(); referenceItr != referenceMapIDByResetPeriodInSec.end(); ++referenceItr)
-    {
-        if (referenceItr->second != EQ_RAID_RESET_REFERENCE_MAP_ID_3_DAY)
-            continue;
-        for (const EverQuestRaidMapDifficulty& stockMapDifficulty : stockMapDifficulties)
-            if (stockMapDifficulty.ResetPeriodInSec == referenceItr->first)
-                raidMapDifficulties.push_back(stockMapDifficulty);
     }
 
     unordered_map<uint64, uint32> resetTimeByMapDifficultyKey;
