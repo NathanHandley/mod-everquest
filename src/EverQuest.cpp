@@ -20945,8 +20945,9 @@ void EverQuestMod::LowerPlayerLevelWithFullRefreshForPlayer(Player* player, uint
     player->SetCreateHealth(classLevelInfo.basehealth);
     player->SetCreateMana(player->GetClassBaseMana(newLevel)); // The active classes' base mana (0 while none of them uses mana)
 
-    // Talent points are still counted from the level just recorded, so this resets nothing and only refreshes the client.  With EverQuest.ExpLossOnDeath.KeepTalentPoints off, a character carrying
-    // more talent points than the lower level allows is reset by this instead, which the core would do at the next login anyway, so it happens now while the message explaining the lost level is still on screen
+    // Talent points are still counted from the level just recorded, so this holds nothing and only refreshes the client.  With EverQuest.ExpLossOnDeath.KeepTalentPoints off, a build carrying
+    // more talent points than the lower level allows has its last points held by its pick order instead (the core's pass, MW-DEV stage 6 chunk 6.4b: nothing is reset, the points come back with the
+    // level), which the core would do at the next login anyway, so it happens now while the message explaining the lost level is still on screen
     player->InitTalentForLevel();
     player->InitTaxiNodesForLevel();
     player->InitGlyphsForLevel();
