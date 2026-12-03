@@ -284,10 +284,24 @@ void EverQuestMod::RegisterClassOwnershipData()
 // bring over is not refused here (stage 3a-3): the switch imports it.  Reads only the player's own state and startup data (the class map), on the
 // thread the engine calls from (the player's map thread, or the world thread for a command while the maps are not updating); the pending
 // equipment storage test takes RuntimeStateMutex itself
+// MW-DEV stage 5b (chunk 5b.2, research 10 section 7.6): a Norrath class entering the Primary slot is allowed when the module is enabled (refused when it is
+// not: the module is what makes a Norrath Primary right), the character is in no game identity form and no equipment storage commit is pending.  Under a
+// Primary of another world (the request's) no pre-rewrite list is asked of the Secondary, entering or kept (D76): with the roles and alignment unset the
+// GM command takes any Secondary (the player's own switch is refused before it gets here, BeginSecondaryClassChangeForPlayer); with them set the core's
+// class matrix has decided already and the helper answers from it.  The class byte is never read here: a stand-in's list is never consulted
 bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MWClassId from, MWClassId to, MWClassSwitchRequest const& request, std::string& reasonOut)
 {
-    if (IsEnabled == false || player == nullptr)
+    if (player == nullptr)
         return true;
+    if (IsEnabled == false)
+    {
+        if (slot == MW_CLASS_SLOT_PRIMARY && to.IsSet() == true && to.world == MW_WORLD_NORRATH)
+        {
+            reasonOut = "EverQuest classes cannot be your Primary class right now.";
+            return false;
+        }
+        return true;
+    }
 
     // A game identity form (the Ragnarok Online form) wears the other game's gear, which the switch would park as EQ class gear
     if (IsInGameIdentityForm(player) == true)
@@ -301,15 +315,18 @@ bool EverQuestMod::CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MW
         return false;
     }
 
-    // Only a Secondary is ever a pick (a Norrath Primary is stage 5b's)
+    // A Norrath Primary (stage 5b) passes on the three tests above; only a Secondary is put to a list
     if (slot != MW_CLASS_SLOT_SECONDARY || to.IsSet() == false || to.world != MW_WORLD_NORRATH)
+        return true;
+    // No pre-rewrite list under a Primary of another world (D76): the matrix when it is in force for this switch, else any (a GM's pick)
+    if (request.primary.world != MW_WORLD_AZEROTH && player->HasClassMatrixAttributes(request) == false)
         return true;
 
     // MW-DEV stage 2b (D42): for a character with its roles and alignment set the core's class matrix decides instead of the class map (the core asks it of
     // the class entering the slot before this handler, and a Secondary kept through a Primary change is open already), so the helper answers from it.
     // Stage 2c: judged by the roles and alignment the switch is judged by (IsEQClassEligibleSecondaryForSwitch): the new ones for a switch that lands a
     // change of them, which may put the matrix in force where the class map's list was asked before
-    uint8 primaryWOWClassID = request.primary.world == MW_WORLD_AZEROTH ? uint8(request.primary.id) : player->getClass();
+    uint8 primaryWOWClassID = request.primary.world == MW_WORLD_AZEROTH ? uint8(request.primary.id) : uint8(0);
     uint8 eqClassID = uint8(to.id);
     if (to.id > EQ_EQCLASS_HIGHEST_ID || IsEQClassEligibleSecondaryForSwitch(player, request, primaryWOWClassID, eqClassID) == false)
     {
@@ -337,6 +354,7 @@ bool EverQuestMod::IsEQClassEligibleSecondaryForSwitch(Player* player, MWClassSw
         return false;
     if (player != nullptr && player->HasClassMatrixAttributes(request) == true)
         return player->GetClassClosedReasons(MWClassId(MW_WORLD_NORRATH, eqClassID), request) == 0;
+    // MW-DEV stage 5b: the request's Primary of another world has no list (primaryWOWClassID 0)
     return IsEQClassEligibleSecondaryForPlayer(player, primaryWOWClassID, eqClassID);
 }
 
@@ -349,9 +367,97 @@ bool EverQuestMod::IsEQClassEligibleSecondaryForPlayer(Player* player, uint8 pri
     if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID)
         return false;
     if (player != nullptr && player->HasClassMatrixAttributes() == true)
+    {
+        // MW-DEV stage 5b (chunk 5b.2, D61): a Norrath Primary's own class is never offered as its Secondary
+        MWActiveClass const& primary = player->GetPrimaryClass();
+        if (player->GetClassSet().loaded == true && primary.IsSet() == true && primary.cls == MWClassId(MW_WORLD_NORRATH, eqClassID))
+            return false;
         return player->IsClassOpen(MWClassId(MW_WORLD_NORRATH, eqClassID));
+    }
+    // MW-DEV stage 5b (chunk 5b.2, D76): a Primary of another world has no pre-rewrite list (GetSecondaryListWOWClassIDForPlayer gives 0)
+    if (primaryWOWClassID == 0)
+        return false;
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(primaryWOWClassID);
     return (classMap.EQClassIDEligibleSecondMask & (1u << (eqClassID - 1))) != 0;
+}
+
+// MW-DEV stage 5b (chunk 5b.2; EverQuest.h).  The player's own class set, on the thread that runs the player; startup data; no lock
+uint8 EverQuestMod::GetSecondaryListWOWClassIDForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return 0;
+    if (player->GetClassSet().loaded == false)
+        return player->getClass();
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    return (primary.IsSet() == true && primary.cls.world == MW_WORLD_AZEROTH) ? uint8(primary.cls.id) : uint8(0);
+}
+
+bool EverQuestMod::IsSecondaryClassSetByGameMasterOnlyForPlayer(Player* player)
+{
+    return player != nullptr && player->GetClassSet().loaded == true && GetSecondaryListWOWClassIDForPlayer(player) == 0 && player->HasClassMatrixAttributes() == false;
+}
+
+// MW-DEV stage 5b (chunk 5b.2, research 10 section 7.6, D80; EverQuest.h): the class list.  Slot order (Primary, Secondary, Bonus); a class is listed
+// once.  Every caller combines the entries order-free (any of them allows; the lowest or highest level or reach; a mask of all of them), except
+// autolearn, which learns each class's rows in turn (the final set of spells and skills does not depend on the order).  The player's own class set
+// on the thread that runs the player; the class map is startup data; a set not loaded reads the settings cache entry (its own thread too)
+std::vector<EverQuestMod::EverQuestPlayerEQClass> EverQuestMod::GetEQClassesForPlayer(Player* player, bool forPermission)
+{
+    std::vector<EverQuestPlayerEQClass> classes;
+    if (player == nullptr)
+        return classes;
+    auto addClass = [&classes](uint8 eqClassID, uint8 slot)
+    {
+        if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID)
+            return;
+        for (EverQuestPlayerEQClass const& listed : classes)
+            if (listed.EQClassID == eqClassID)
+                return;
+        EverQuestPlayerEQClass entry;
+        entry.EQClassID = eqClassID;
+        entry.Slot = slot;
+        classes.push_back(entry);
+    };
+
+    // Before the class set: the class byte's class map base and the settings' secondary class, for granting and permitting alike (as before)
+    if (player->GetClassSet().loaded == false)
+    {
+        addClass(GetClassMapForWOWClassID(player->getClass()).EQClassIDBase, uint8(MAX_MW_CLASS_SLOTS));
+        addClass(GetOrLoadActivePlayerClassControllerData(player)->CurrentSecondClass, uint8(MW_CLASS_SLOT_SECONDARY));
+        return classes;
+    }
+
+    for (uint8 slot = 0; slot < MAX_MW_CLASS_SLOTS; ++slot)
+    {
+        MWActiveClass const& active = player->GetClassSet().slots[slot];
+        if (active.IsSet() == true && active.cls.world == MW_WORLD_NORRATH)
+            addClass(uint8(std::min<uint16>(active.cls.id, 255)), slot);
+    }
+
+    // D80: a WoW Primary's class map base still permits (the class of the set's Primary slot; the class byte's but for the moment of a Primary change
+    // between the engine's set and its reload)
+    if (forPermission == true)
+    {
+        MWActiveClass const& primary = player->GetPrimaryClass();
+        if (primary.IsSet() == true && primary.cls.world == MW_WORLD_AZEROTH)
+            addClass(GetClassMapForWOWClassID(uint8(primary.cls.id)).EQClassIDBase, uint8(MAX_MW_CLASS_SLOTS));
+    }
+    return classes;
+}
+
+// MW-DEV stage 5b (chunk 5b.2).  The player's own class set (its thread); before it loads, the class byte's class map base, as before
+uint8 EverQuestMod::GetDisplayPrimaryEQClassForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return EQ_EQCLASS_NONE;
+    if (player->GetClassSet().loaded == false)
+        return GetClassMapForWOWClassID(player->getClass()).EQClassIDBase;
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (primary.IsSet() == true && primary.cls.world == MW_WORLD_NORRATH && primary.cls.id <= EQ_EQCLASS_HIGHEST_ID)
+        return uint8(primary.cls.id);
+    if (primary.IsSet() == true && primary.cls.world == MW_WORLD_AZEROTH)
+        return GetClassMapForWOWClassID(uint8(primary.cls.id)).EQClassIDBase;
+    return EQ_EQCLASS_NONE;
 }
 
 // The EQ class whose abilities this character gets as its WoW class's base EQ class (stage 4, step 0e, D17, TODO T32): the Bonus, which the core derives
@@ -456,9 +562,13 @@ void EverQuestMod::CarryLegacyDeathTalentLevelForPlayer(Player* player)
 // refresh (RefreshPlayerAfterSecondaryClassChange) then adds Blood Strike and the dungeon finder quest by the class byte, as a login does.
 // Thread safety: OnClassSwitchEnded runs on the player's map thread (the switch engine, inside Player::Update).  This touches only the player's own
 // spells, skills and auras, and reads the config and the create data map, both loaded at startup and never written after, so it takes no lock
+// MW-DEV stage 5b (chunk 5b.2, coordinator decision 1): "the Death Knight is an active WoW class of this character" (Player::IsWowClassActiveForRules), never
+// the class byte, which is the Death Knight's stand-in for a Shadow Knight Primary (D73).  For a WoW Death Knight Primary it is exactly the byte's answer
+// (the rule mask is built from the byte when it is not a stand-in); a Death Knight Secondary (chunk 5.4, refused by the core today) would answer true.
+// The player's own class set and spells, on its map thread
 void EverQuestMod::GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player)
 {
-    if (IsEnabled == false || player == nullptr || ConfigDeathKnightsStartLikeOtherClasses == false || player->getClass() != CLASS_DEATH_KNIGHT)
+    if (IsEnabled == false || player == nullptr || ConfigDeathKnightsStartLikeOtherClasses == false || player->IsWowClassActiveForRules(CLASS_DEATH_KNIGHT) == false)
         return;
 
     bool const firstTime = player->HasSpell(50977) == false;
@@ -468,6 +578,7 @@ void EverQuestMod::GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player
         player->learnSpell(53428); // Runeforging
     if (player->GetSkillValue(776) == 0)
         player->SetSkill((uint16)776, 0, 1, 1);
+    // The create tables stay keyed (race, class byte) (research 10 section 7.6); the core cast Blood Presence only for a Death Knight's own first time
     if (firstTime == true && HasCreatePlayerData(player->getRace(), player->getClass()) == true)
         player->RemoveAura(48266); // Blood Presence
 
@@ -508,14 +619,22 @@ uint8 EverQuestMod::GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClass
     if (player == nullptr || player->GetClassSet().loaded == false)
         return earnedLevel;
 
+    // MW-DEV stage 5b (chunk 5b.2): a Norrath Primary plays at the character's own (earned) level
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (primary.IsSet() == true && primary.cls.world == MW_WORLD_NORRATH && primary.cls.id == eqClassID)
+        return earnedLevel;
+
     // The secondary class plays at its own level, never above the Primary's (DESIGN.md 4.4)
     MWActiveClass const& secondary = player->GetSecondaryClass();
     if (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH && secondary.cls.id == eqClassID)
         return std::min(player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY), earnedLevel);
 
-    // The Bonus has no level of its own (D5), and the class map's base class is the Bonus of a WoW class
+    // The Bonus has no level of its own (D5): it plays at the Primary's whatever record it has (a class that was the Primary once keeps a record of
+    // that time, D134), and the class map's base class is the Bonus of a WoW class.  MW-DEV stage 5b: the class map base of a WoW Primary only (the
+    // set's Primary slot), never a stand-in byte's
     MWActiveClass const& bonus = player->GetBonusClass();
-    if ((bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id == eqClassID) || eqClassID == GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)
+    if ((bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id == eqClassID)
+        || (primary.IsSet() == true && primary.cls.world == MW_WORLD_AZEROTH && eqClassID == GetClassMapForWOWClassID(uint8(primary.cls.id)).EQClassIDBase))
         return earnedLevel;
 
     // A class not in the set: what it would play at if it were the secondary class (its record's level, or a pre-rewrite profile's not brought over yet)
@@ -547,10 +666,12 @@ bool EverQuestMod::IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTe
         return true;
     uint32 allowedEQClassMask = itemTemplateItr->second.AllowedEQClassMask;
 
-    const EverQuestClassMap classMap = GetClassMapForWOWClassID(player->getClass());
-    for (uint8 eqClassID : { classMap.EQClassIDBase, GetCurrentSecondEQClassForPlayer(player) })
+    // MW-DEV stage 5b (chunk 5b.2): the character's EQ classes with a WoW Primary's class map base (GetEQClassesForPlayer, for a permission).  The best
+    // level of them decides; the order only names eqClassOut on a tie
+    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
     {
-        if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID || (allowedEQClassMask & (1u << (eqClassID - 1))) == 0)
+        uint8 eqClassID = eqClass.EQClassID;
+        if ((allowedEQClassMask & (1u << (eqClassID - 1))) == 0)
             continue;
         uint8 classLevel = GetEarnedLevelForPlayerEQClass(player, eqClassID);
         if (eqClassOut == EQ_EQCLASS_NONE || classLevel > levelOut)

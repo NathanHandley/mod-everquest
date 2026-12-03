@@ -632,8 +632,10 @@ static int32 GetEQDeathKnightDiseaseChance(Player* player, uint32 talentRank1Spe
 // talents key on all deal damage
 void EverQuestMod::HandleEQDeathKnightTalentsOnSpellCast(Player* player, Spell* spell)
 {
-    // Only a Death Knight can hold these talents, which keeps every other caster out before any aura lookup
-    if (IsEQTalentInteractionEnabled() == false || player == nullptr || spell == nullptr || spell->IsTriggered() == true || player->getClass() != CLASS_DEATH_KNIGHT)
+    // Only a Death Knight can hold these talents, which keeps every other caster out before any aura lookup.  MW-DEV stage 5b (chunk 5b.2, coordinator
+    // decision 1): the Death Knight is an active WoW class (Player::IsWowClassActiveForRules), never the class byte (a Shadow Knight's stand-in, D73).  The
+    // caster's own thread (Spell::cast), its own class set
+    if (IsEQTalentInteractionEnabled() == false || player == nullptr || spell == nullptr || spell->IsTriggered() == true || player->IsWowClassActiveForRules(CLASS_DEATH_KNIGHT) == false)
         return;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
     if (spellInfo == nullptr || IsSpellAnEQSpell(spellInfo->Id) == false || spellInfo->IsPositive() == true)

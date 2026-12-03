@@ -187,6 +187,8 @@ struct BuildValuesCachePosPointers;
 #define EQ_DAZE_SPELL_ID                            1604
 #define EQ_DEATHKNIGHT_GLYPH_REQUIRED_LEVEL         15
 #define EQ_DEATHKNIGHT_BLOODSTRIKE_SPELL_ID         45902
+// MW-DEV stage 5b (chunk 5b.2, coordinator point 4): the player's own Secondary switch under a Primary of another world with roles and alignment unset
+#define EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT        "The classes of this character are set by a game master until its roles and alignment are chosen."
 #define EQ_DEATHKNIGHT_FINAL_QUEST_ALLIANCE_ID      13188 // Where Kings Walk, which LFGMgr requires before a death knight can use the dungeon finder
 #define EQ_DEATHKNIGHT_FINAL_QUEST_HORDE_ID         13189 // Warchief's Blessing, the horde version of the same
 #define EQ_RACIAL_SKILL_ID_DWARF                    101
@@ -1933,6 +1935,10 @@ struct EverQuestPlayerControllerData
     uint32 DeathExpRestGranted = 0;
     uint8 DeathExpLostSecondaryClass = 0;
     uint8 PendingStartItemEQClass = 0;
+    // MW-DEV stage 5b (chunk 5b.2): the Primary's EverQuest class when the Primary is a Norrath class, else EQ_EQCLASS_NONE.  A copy of the class set's
+    // Primary for the visible gear patch, which runs while ANOTHER player's update is built: written by SyncControllerFromClassRecordForPlayer on this
+    // player's own thread and read by TryGetGearSwapPlayerState, both under RuntimeStateMutex
+    uint8 PrimaryNorrathEQClass = 0;
     uint8 DruidFormBear = EQ_DRUID_FORM_BEAR_FACTION_DEFAULT;
     uint8 DruidFormCat = EQ_DRUID_FORM_CAT_FACTION_DEFAULT;
     uint8 DruidFormTravel = EQ_DRUID_FORM_TRAVEL_AZEROTH_CHEETAH;
@@ -2501,7 +2507,8 @@ public:
     bool IsItemTemplateIDAnEQItemTemplateID(uint32 itemTemplateID);
     bool IsSpellIDAnEQSpellID(uint32 spellID); // In Norrath by ID (the core's world), whether or not the module has a row for it (IsSpellAnEQSpell)
     void LoadItemWoWToEQSwapData();
-    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID);
+    // primaryNorrathEQClassID (when given): PrimaryNorrathEQClass of the controller cache (MW-DEV stage 5b)
+    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID = nullptr);
     uint32 GetGearSwapItemTemplateIDForWornItem(uint32 wearingPlayerGUIDCounter, uint8 rolledEQClassID, uint8 fallbackEQClassID, uint8 equipSlot, uint32 itemTemplateID);
     void PatchVisibleGearFieldsInValuesUpdate(Player* wearingPlayer, ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPointers& posPointers);
     void SetAuctionUsableFilterActiveForPlayer(ObjectGuid playerGUID, bool active);
@@ -3123,6 +3130,30 @@ public:
     const EverQuestClassMap& GetClassMapForWOWClassID(uint8 wowClassID);
     bool IsEQClassABaseEQClass(uint8 eqClassID);
     bool DoesPlayerHaveEQClassOfWOWClass(Player* player, uint8 wowClassID);
+    // MW-DEV stage 5b (chunk 5b.2, research 10 section 7.6, D80; EverQuest_ClassHandler.cpp): THE character's EverQuest classes.  The Norrath classes of
+    // the core's class set in slot order (Primary, Secondary, Bonus), each with its slot (MW_CLASS_SLOT_*), so a caller can ask the level it plays at.
+    // forPermission (what the character may wear, use, learn from a scroll, the level a spell or a discipline is had at, tracking, the auction filter,
+    // "has the EQ class of a WoW class"): for a WoW Primary only, that class's class map base EQ class is added when it is not in the list already
+    // (Slot = MAX_MW_CLASS_SLOTS): the pre-rewrite rule kept until stage 8 (D17, TODO T64c), so a character with no Norrath class still may use its
+    // base class's things.  Without it (what GRANTS: autolearn): only the classes the character holds.  For a Norrath Primary the class byte is a
+    // stand-in and its class map base is never consulted.  A character whose class set is not loaded (being created, the first lines of a login):
+    // the class byte's class map base and the settings' secondary class, as every site read them before.  Reads the player's own class set on the
+    // thread that runs the player (no lock); never call it for ANOTHER player (the visible gear site keeps its cached copy)
+    struct EverQuestPlayerEQClass
+    {
+        uint8 EQClassID = 0;
+        uint8 Slot = 0;
+    };
+    std::vector<EverQuestPlayerEQClass> GetEQClassesForPlayer(Player* player, bool forPermission);
+    // The EQ class shown as the character's EverQuest Primary in texts (the class page's header, .class info, the login text, $C in emotes, GM
+    // .mwclass info): the Primary itself when it is a Norrath class, else the class map base of the WoW Primary (the class byte before the set loads)
+    uint8 GetDisplayPrimaryEQClassForPlayer(Player* player);
+    // MW-DEV stage 5b (chunk 5b.2, coordinator point 4, D76): a character whose Primary is not a WoW class and whose roles and alignment are not all
+    // set has no pre-rewrite secondary list: its classes are set by a game master (GM .mwclass) and the player's own Secondary switch is refused
+    bool IsSecondaryClassSetByGameMasterOnlyForPlayer(Player* player);
+    // The WoW class whose pre-rewrite eligible secondary list applies to this character: its WoW Primary's (the class byte before the set loads);
+    // 0 for a Primary of another world, which has none (D76)
+    uint8 GetSecondaryListWOWClassIDForPlayer(Player* player);
 
     const char* GetTetherColumnPrefix(uint8 tetherType);
     const char* GetTetherDisplayName(uint8 tetherType);
@@ -3374,14 +3405,16 @@ public:
     // Whether an EQ class may be this character's Secondary under a Primary of that WoW class (EverQuest_ClassHandler.cpp; MW-DEV stage 2b, D42).  For a
     // character whose two roles and alignment are set (Player::HasClassMatrixAttributes) the core's class matrix alone decides (Player::IsClassOpen) and the
     // class map's eligible list is not asked; for every other character the class map's eligible list, as before.  None and an id past the EQ classes: false
+    // MW-DEV stage 5b (chunk 5b.2): primaryWOWClassID 0 (a Primary of another world, GetSecondaryListWOWClassIDForPlayer) has no list: false unless the
+    // matrix is in force; with the matrix, a Norrath Primary's own class is never eligible (a class sits in one slot only, D61)
     bool IsEQClassEligibleSecondaryForPlayer(Player* player, uint8 primaryWOWClassID, uint8 eqClassID);
     // MW-DEV stage 2c: the same for a class switch, judged by the roles and alignment the switch is judged by (the new ones for a switch that lands a change
     // of them; else exactly the above).  The Norrath handler's CanSwitch asks it
     bool IsEQClassEligibleSecondaryForSwitch(Player* player, MWClassSwitchRequest const& request, uint8 primaryWOWClassID, uint8 eqClassID);
     // The EQ class this character gets its WoW class's base EQ class abilities as (stage 4, step 0e, D17; EverQuest_ClassHandler.cpp): the class set's
     // Bonus when that is a Norrath class, else none (no Secondary, or the Secondary is that class itself).  For a character whose class set is not
-    // loaded (being created) the class map's base EQ class of its WoW class, as before.  Only what GRANTS (autolearn) asks this; what permits (wear
-    // tests, tracking, filters) still asks the class map
+    // loaded (being created) the class map's base EQ class of its WoW class, as before.  MW-DEV stage 5b (chunk 5b.2): no site asks it any more; the
+    // grants and the permissions ask the class list (GetEQClassesForPlayer)
     uint8 GetBonusEQClassForPlayer(Player* player);
     bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut);
     // The refusal when a pre-rewrite profile (eqClassID, EQ_EQCLASS_NONE for having no Secondary) was made under another WoW class than the

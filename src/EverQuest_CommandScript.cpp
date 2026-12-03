@@ -85,8 +85,9 @@ static string GetEligibleSecondClassListForPlayer(Player* player)
     std::string list = "none";
     for (uint8 eqClassID = EQ_EQCLASS_WARRIOR; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {
-        // The class map's list, or the class matrix for a character with its roles and alignment set (MW-DEV stage 2b)
-        if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), eqClassID) == true)
+        // The class map's list, or the class matrix for a character with its roles and alignment set (MW-DEV stage 2b).  MW-DEV stage 5b (chunk 5b.2): the
+        // WoW Primary's list, none for a Primary of another world (GetSecondaryListWOWClassIDForPlayer), never the stand-in byte's
+        if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, EverQuest->GetSecondaryListWOWClassIDForPlayer(player), eqClassID) == true)
         {
             list.append(", ");
             list.append(GetEQClassCommandNameFromID(eqClassID));
@@ -946,8 +947,9 @@ public:
         handler->PSendSysMessage("Dispel messages (.eqdispelmessage): |cff4CFF00{}|r, in |cff{:06X}this color|r", EverQuest->GetShowDispelMessageForPlayer(player) == true ? "on" : "off", EverQuest->GetDispelMessageColorForPlayer(player));
         handler->PSendSysMessage("Mesmerize break messages (.eqmezbreakmessage): |cff4CFF00{}|r", EverQuest->GetShowMezBreakMessageForPlayer(player) == true ? "on" : "off");
         handler->PSendSysMessage("Horse inertia (.eqhorseinertia): |cff4CFF00{}|r", EverQuest->GetMountInertiaForPlayer(player) == true ? "on" : "off");
-        // Shapeshift forms only belong to WoW druids, so nobody else is shown a list of looks they can never wear
-        if (player->getClass() == CLASS_DRUID)
+        // Shapeshift forms only belong to WoW druids, so nobody else is shown a list of looks they can never wear.  MW-DEV stage 5b (chunk 5b.2): a WoW
+        // Druid among the active WoW classes (Player::IsWowClassActiveForRules), never the class byte, the EverQuest Druid's stand-in
+        if (player->IsWowClassActiveForRules(CLASS_DRUID) == true)
         {
             handler->PSendSysMessage("Druid form looks (.eqdruidform):");
             PrintDruidFormSettingsToPlayer(handler, player);
@@ -1144,6 +1146,13 @@ public:
             handler->PSendSysMessage("Your secondary EverQuest class can't be changed while you are in another world's form.");
             return true;
         }
+        // MW-DEV stage 5b (chunk 5b.2, coordinator point 4): no pre-rewrite list for a Primary of another world; its classes are a game master's to set
+        // until its roles and alignment are chosen (BeginSecondaryClassChangeForPlayer refuses the same)
+        if (EverQuest->IsSecondaryClassSetByGameMasterOnlyForPlayer(player) == true)
+        {
+            handler->PSendSysMessage(EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT);
+            return true;
+        }
         std::string eligibleClassList = GetEligibleSecondClassListForPlayer(player);
 
         if (!*args)
@@ -1203,7 +1212,7 @@ public:
         // engine puts the class to the class matrix and its refusal says whether the alignment or the roles keep the class from the character
         if (classInt != EQ_EQCLASS_NONE && player->HasClassMatrixAttributes() == false)
         {
-            if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), uint8(classInt)) == false)
+            if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, EverQuest->GetSecondaryListWOWClassIDForPlayer(player), uint8(classInt)) == false)
             {
                 handler->PSendSysMessage("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(classInt));
                 handler->PSendSysMessage("Valid EQ Class Values: {}", eligibleClassList);
@@ -1442,7 +1451,11 @@ public:
 
         // Get the player data
         Player* player = handler->GetPlayer();
-        EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
+        // MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is named itself (GetDisplayPrimaryEQClassForPlayer); the list is the WoW Primary's, none under a
+        // Primary of another world with roles and alignment unset (only the current row), never the stand-in byte's
+        uint8 displayPrimaryEQClassID = EverQuest->GetDisplayPrimaryEQClassForPlayer(player);
+        bool setByGameMasterOnly = EverQuest->IsSecondaryClassSetByGameMasterOnlyForPlayer(player);
+        uint8 secondaryListWOWClassID = EverQuest->GetSecondaryListWOWClassIDForPlayer(player);
         uint8 currentSecondClass = EverQuest->GetCurrentSecondEQClassForPlayer(player);
 
         // Each class's own level (MW-DEV stage 3b-1: the active secondary class's too; it plays at it held to the Primary's).  A class the player has
@@ -1456,7 +1469,7 @@ public:
 
         // Primary Class
         handler->PSendSysMessage("==== Primary and Secondary EQ Classes ====");
-        string primaryLine = "Primary EQ Class: |cff4CFF00" + GetEQClassStringFromID(classMap.EQClassIDBase) + "|r";
+        string primaryLine = "Primary EQ Class: |cff4CFF00" + GetEQClassStringFromID(displayPrimaryEQClassID) + "|r";
         handler->PSendSysMessage(primaryLine);
 
         // Secondary Classes
@@ -1464,7 +1477,12 @@ public:
         for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
         {
             // None is always top result (the others: the class map's list, or the class matrix for a character with its roles and alignment set)
-            if (eqClassID != EQ_EQCLASS_NONE && EverQuest->IsEQClassEligibleSecondaryForPlayer(player, player->getClass(), uint8(eqClassID)) == false)
+            if (setByGameMasterOnly == true)
+            {
+                if (eqClassID != currentSecondClass)
+                    continue;
+            }
+            else if (eqClassID != EQ_EQCLASS_NONE && EverQuest->IsEQClassEligibleSecondaryForPlayer(player, secondaryListWOWClassID, uint8(eqClassID)) == false)
                 continue;
 
             uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
@@ -1487,7 +1505,10 @@ public:
         }
 
         // Footer
-        handler->PSendSysMessage("Type |cff4CFF00.class |rto change or edit your secondary EQ class.");
+        if (setByGameMasterOnly == true)
+            handler->PSendSysMessage(EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT);
+        else
+            handler->PSendSysMessage("Type |cff4CFF00.class |rto change or edit your secondary EQ class.");
 
         return true;
     }
@@ -1566,7 +1587,13 @@ static void AddEverQuestClassSetInfoLines(Player* player, std::vector<std::strin
     lines.push_back(fmt::format("mod-everquest: settings mirror secondary = {} {}, record secondary = {}: {}", uint32(legacySecondaryEQClassID),
         legacySecondaryEQClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(legacySecondaryEQClassID), recordText,
         inStep == true ? "in step" : "DIFFERENT"));
-    lines.push_back(fmt::format("mod-everquest: legacy primary EQ class (class map base) = {}", uint32(EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)));
+    // MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is its own EverQuest class; the class byte is only its stand-in, whose class map base is not used
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (player->GetClassSet().loaded == true && primary.IsSet() == true && primary.cls.world == MW_WORLD_NORRATH)
+        lines.push_back(fmt::format("mod-everquest: primary EQ class = {} (the Primary itself; class byte {} is its stand-in, whose class map base {} is not used)",
+            uint32(primary.cls.id), uint32(player->getClass()), uint32(EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)));
+    else
+        lines.push_back(fmt::format("mod-everquest: legacy primary EQ class (class map base) = {}", uint32(EverQuest->GetDisplayPrimaryEQClassForPlayer(player))));
 }
 
 void AddEverQuestCommandScripts()

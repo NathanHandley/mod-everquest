@@ -66,7 +66,8 @@ public:
                 return true;
         }
 
-        // Allows for non-rogues to pick pocket
+        // Allows for non-rogues to pick pocket.  MW-DEV stage 5b (chunk 5b.2): by the class list and the active WoW classes, never the class byte (a Monk on
+        // the Rogue's stand-in byte does not have the EverQuest Rogue).  IsClass is asked on the thread that runs the player: its own set, no lock
         if (context == CLASS_CONTEXT_ABILITY && playerClass == CLASS_ROGUE && EverQuest->DoesPlayerHaveEQClassOfWOWClass(const_cast<Player*>(player), CLASS_ROGUE) == true)
             return true;
 
@@ -1186,19 +1187,20 @@ public:
         // A loaded mirror image flag with no character-model illusion behind it would render the player undressed
         EverQuest->ClearStaleMirrorImageFlagForPlayer(player);
 
-        // Grab EQ class info for the login summary message
-        EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
+        // Grab EQ class info for the login summary message.  MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is named itself, never its stand-in byte's
+        // class map base
+        uint8 primaryEQClassID = EverQuest->GetDisplayPrimaryEQClassForPlayer(player);
         uint8 secondClassID = EverQuest->GetCurrentSecondEQClassForPlayer(player);
         if (EverQuest->ConfigShowClassMessageOnLogin == true)
         {
             if (secondClassID != EQ_EQCLASS_NONE)
             {
-                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and secondary is |cff4CFF00'{}'|r.", GetEQClassStringFromID(classMap.EQClassIDBase), GetEQClassStringFromID(secondClassID));
+                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and secondary is |cff4CFF00'{}'|r.", GetEQClassStringFromID(primaryEQClassID), GetEQClassStringFromID(secondClassID));
                 ChatHandler(player->GetSession()).SendSysMessage(text);
             }
             else
             {
-                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and you have no secondary EQ class.", GetEQClassStringFromID(classMap.EQClassIDBase));
+                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and you have no secondary EQ class.", GetEQClassStringFromID(primaryEQClassID));
                 ChatHandler(player->GetSession()).SendSysMessage(text);
             }
         }
