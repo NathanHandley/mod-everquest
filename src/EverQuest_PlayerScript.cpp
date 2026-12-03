@@ -1229,6 +1229,20 @@ public:
         EverQuest->ReapplyClassAurasForPlayer(player);
     }
 
+    // MW-DEV stage 6 (chunk 6.2): the core's learned class spells changed in the world (a gated spell unlocked by a level, learned, unlearned, or taken
+    // out by a class set change).  What this module derives from the spells the character knows follows in one place: the EQ class auras (worked out
+    // from HasSpell of each class's passive) and the discipline reuse list the tooltips show.  A login and the class switch's end refresh both
+    // already.  Thread safety: the player's own thread (its map thread, or the world thread for a GM command while no map updates); both read the
+    // player's own spell map and auras and the module's startup tables (the class aura ids, DisciplinesBySpellID), and write only the player's own
+    // auras and packets to its own session: nothing shared between players, no lock needed (as at their other callers)
+    void OnPlayerClassSpellsChanged(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->RefreshClassAurasForPlayer(player);
+        EverQuest->SendDisciplineReusesToPlayer(player);
+    }
+
     void OnPlayerLearnSpell(Player* player, uint32 spellID) override
     {
         if (EverQuest->IsEnabled == false || EverQuest->IsDisciplineSpell(spellID) == false)

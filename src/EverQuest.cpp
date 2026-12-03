@@ -10956,8 +10956,11 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
 
     // Learn any spells the player may not have.  Each class is measured against its own level (stage 3b-1, GetEarnedLevelForPlayerEQClass): the
     // Bonus against the Primary's, the secondary class against its own held to the Primary's.  Spells learned here
-    // are permanent, so it is the level actually earned rather than one borrowed from a mentorship.  Nothing is ever taken away here because a
-    // class's level is below the one a spell was learned at
+    // are permanent, so it is the level actually earned rather than one borrowed from a mentorship.  Nothing is taken away here.  MW-DEV stage 6
+    // (chunk 6.2): the core holds back what is above a class's level: a gated spell (an ability every class that owns it has a level row for) is
+    // learned once into the character's learned record and is in the spell map only while an active class has reached its level, so "has not got
+    // it" is "has not learned it" (HasLearnedClassSpell, or HasSpell for the rest): a learned spell that is locked is not offered again at every
+    // login.  Thread safety: the player's own thread (login, level-up, the class switch's end); reads its own record
     bool needsUpdate = false;
     for (uint8 autoLearnEQClassID : autoLearnEQClassIDs)
     {
@@ -10977,7 +10980,7 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
                 continue;
             if (ConfigSpellDisciplinesEnabled == false && IsDisciplineSpell(autoLearnSpell.SpellID) == true)
                 continue;
-            if (player->HasSpell(autoLearnSpell.SpellID) == false)
+            if (player->HasLearnedClassSpell(autoLearnSpell.SpellID) == false && player->HasSpell(autoLearnSpell.SpellID) == false)
             {
                 player->learnSpell(autoLearnSpell.SpellID);
                 needsUpdate = true;
