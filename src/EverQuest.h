@@ -55,7 +55,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              150
+#define EQ_MOD_VERSION                              151
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
 #define EVERQUEST_MAP_WORLD                         5
@@ -651,6 +651,7 @@ public:
     uint32 EQSpellID = 0;
     uint32 FocusTraits = 0; // What item focus limits ask about the EQ spell, set by the converter's SpellFocusTraits
     uint32 IdentityTraitSpellID = 0; // On a racial guise's form spell: the hidden aura with the vision and regeneration that race's illusion has, for the identity look
+    bool IsCreatureDamageBaked = false; // A creature's copy with its spell damage multiplier already in the amounts, so only the world boss multiplier is added
     bool IsEQPartialResistCapable = false; // TAKP IsPartialCapableSpell, so only a deep resist roll fully resists it
 };
 
@@ -1824,6 +1825,7 @@ public:
     bool AllowEQLevitate = true;
     bool IsAirless = false;
     uint32 InstanceRaidLowMapID = 0;
+    bool InstanceRaidLowCoordinatorOnly = false; // The raid instance copy is entered only through its coordinator: zone lines and zone teleports keep to the open world
     uint32 InstanceDungeonMapID = 0;
     uint32 RequiredKeyItemID = 0;
 };
@@ -2838,7 +2840,8 @@ public:
     void ApplyWarderLookToPet(Pet* pet);
     void RefreshPetScalingFromOwner(Pet* pet);
     bool ShouldPetLoadAtOwnerWhenPositionInvalid(Pet const* pet);
-    void RemoveDisciplineStandInsOnAuraRemove(Player* player, Aura const* aura);
+    void RemoveDisciplineStandInsOnAuraRemove(Player* player, Aura const* aura, AuraRemoveMode mode);
+    void SendDisciplineCooldownsToClient(Player* player, uint32 skipSpellID, uint32 lockoutInMS);
     void RemoveInvalidPetSilentDisplays();
     void LoadDruidFormDisplayData();
     void RemoveInvalidDruidFormDisplays();
@@ -2972,7 +2975,7 @@ public:
     bool IsSpellRipostedByCreatureEnrage(Spell* spell, Unit* target, SpellMissInfo missCondition);
     void HandleCreatureEnrageRiposteOnSpellCast(Spell* spell, Unit* caster);
     void ApplyCreatureCombatAbilityDamageMod(Unit* attacker, uint32& damage);
-    float GetCreatureSpellDamageMultiplier(Unit const* attacker);
+    float GetCreatureSpellDamageMultiplier(Unit const* attacker, SpellInfo const* spellInfo);
     bool IsEQWorldBossTierCreature(Unit const* unit);
     void ApplyWorldBossHealthMultiplier(Creature* creature);
     void ApplyWorldBossMeleeDamageMultiplier(Unit* attacker, uint32& damage);

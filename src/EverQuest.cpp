@@ -4149,6 +4149,43 @@ void EverQuestMod::HandleDisciplineCast(Player* player, SpellInfo const* spellIn
     uint32 reuseInSeconds = GetDisciplineReuseInSecondsForPlayer(player, spellInfo->Id);
     if (reuseInSeconds < discipline.ReuseInSeconds)
         player->ModifySpellCooldown(spellInfo->Id, -int32(discipline.ReuseInSeconds - reuseInSeconds) * int32(IN_MILLISECONDS));
+
+    // A timed discipline holds every other one back while it runs (HandleDisciplineOnCheckCast), so their icons show that wait too
+    if (discipline.IsTimed == true)
+    {
+        int32 durationInMS = int32(GetSpellDataForSpellID(spellInfo->Id).AuraDurationMaxInMS);
+        if (durationInMS == 0)
+            durationInMS = spellInfo->GetMaxDuration();
+        if (durationInMS > 0)
+            SendDisciplineCooldownsToClient(player, spellInfo->Id, uint32(durationInMS));
+    }
+}
+
+// Shows each discipline the player knows, other than skipSpellID, on the client with its own cooldown, or with lockoutInMS if that's longer.  A lockout of 0 hands
+// back just their own cooldowns, as when a running discipline ends early
+void EverQuestMod::SendDisciplineCooldownsToClient(Player* player, uint32 skipSpellID, uint32 lockoutInMS)
+{
+    uint32 nowMS = (uint32)GameTime::GetGameTimeMS().count();
+    for (auto const& disciplineEntry : DisciplinesBySpellID)
+    {
+        uint32 spellID = disciplineEntry.first;
+        if (spellID == skipSpellID || player->HasSpell(spellID) == false)
+            continue;
+        uint32 ownRemainingInMS = 0;
+        SpellCooldowns::const_iterator cooldownItr = player->GetSpellCooldownMap().find(spellID);
+        if (cooldownItr != player->GetSpellCooldownMap().end() && cooldownItr->second.end > nowMS)
+            ownRemainingInMS = cooldownItr->second.end - nowMS;
+        if (lockoutInMS != 0 && lockoutInMS <= ownRemainingInMS)
+            continue;
+        if (lockoutInMS == 0)
+            player->SendClearCooldown(spellID, player);
+        uint32 shownInMS = std::max(lockoutInMS, ownRemainingInMS);
+        if (shownInMS == 0)
+            continue;
+        WorldPacket cooldownPacket;
+        player->BuildCooldownPacket(cooldownPacket, SPELL_COOLDOWN_FLAG_NONE, spellID, shownInMS);
+        player->SendDirectMessage(&cooldownPacket);
+    }
 }
 
 // The reuse of a discipline for this player, in seconds.  It's the cast's (HandleDisciplineCast) and the tooltip's (SendDisciplineReusesToPlayer), so the two can't differ
@@ -4237,12 +4274,24 @@ void EverQuestMod::RemoveActiveDisciplines(Player* player)
 
 // The dodge that stands in for a parry discipline ends with it, however the discipline ends.  The two only ever run together as the stand-in, since a discipline
 // starting takes every other one off first
-void EverQuestMod::RemoveDisciplineStandInsOnAuraRemove(Player* player, Aura const* aura)
+void EverQuestMod::RemoveDisciplineStandInsOnAuraRemove(Player* player, Aura const* aura, AuraRemoveMode mode)
 {
     if (player == nullptr || aura == nullptr || DisciplinesBySpellID.empty() == true)
         return;
     uint32 spellID = aura->GetId();
-    if (spellID == EQ_DISCIPLINE_NIMBLE_SPELL_ID || IsDisciplineSpell(spellID) == false || aura->GetSpellInfo()->HasAura(SPELL_AURA_MOD_PARRY_PERCENT) == false)
+    if (spellID == EQ_DISCIPLINE_NIMBLE_SPELL_ID || IsDisciplineSpell(spellID) == false)
+        return;
+
+    // A timed discipline that ends early (clicked off, dispelled, death) frees the others, so their icons go back to their own cooldowns.  One replaced by a new
+    // discipline is left alone, as the new one sends its own wait
+    if (mode == AURA_REMOVE_BY_CANCEL || mode == AURA_REMOVE_BY_ENEMY_SPELL || mode == AURA_REMOVE_BY_DEATH)
+    {
+        auto disciplineIter = DisciplinesBySpellID.find(spellID);
+        if (disciplineIter != DisciplinesBySpellID.end() && disciplineIter->second.IsTimed == true)
+            SendDisciplineCooldownsToClient(player, spellID, 0);
+    }
+
+    if (aura->GetSpellInfo()->HasAura(SPELL_AURA_MOD_PARRY_PERCENT) == false)
         return;
     if (player->HasAura(EQ_DISCIPLINE_NIMBLE_SPELL_ID) == true)
         player->RemoveAurasDueToSpell(EQ_DISCIPLINE_NIMBLE_SPELL_ID);
@@ -4331,6 +4380,9 @@ bool EverQuestMod::IsCreatureBanishCast(Spell const* spell, SpellCastTargets con
     if (caster == nullptr || caster->IsCreature() == false || caster->IsControlledByPlayer() == true)
         return false;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
+    // Only EQ's banishes: an EQ spell, or an EQ creature.  WoW's own teleporters (the wormhole, Archmage Malin, Keristrasza) still send players on
+    if (spellInfo == nullptr || (IsSpellAnEQSpell(spellInfo->Id) == false && IsCreatureTemplateIDAnEQCreatureTemplateID(caster->GetEntry()) == false))
+        return false;
     uint32 banishEffectMask = GetBanishEffectMask(spellInfo);
     if (banishEffectMask == 0)
         return false;
@@ -5975,7 +6027,7 @@ void EverQuestMod::LoadSpellData()
     SpellDataBySpellID.clear();
     BardSongTickSpellIDs.clear();
     IdentityTraitSpellIDs.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID FROM mod_everquest_spell ORDER BY SpellID;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID, IsCreatureDamageBaked FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
         do
@@ -6023,6 +6075,7 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.FocusTraits = fields[35 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.BlockedOnRaidBossTargets = fields[36 + MAX_SPELL_EFFECTS].Get<bool>();
             everQuestSpell.IdentityTraitSpellID = fields[37 + MAX_SPELL_EFFECTS].Get<uint32>();
+            everQuestSpell.IsCreatureDamageBaked = fields[38 + MAX_SPELL_EFFECTS].Get<uint8>() != 0;
             if (everQuestSpell.IdentityTraitSpellID != 0)
                 IdentityTraitSpellIDs.insert(everQuestSpell.IdentityTraitSpellID);
             SpellDataBySpellID[everQuestSpell.SpellID] = everQuestSpell;
@@ -13383,7 +13436,7 @@ void EverQuestMod::ApplyCreatureCombatAbilityDamageMod(Unit* attacker, uint32& d
     damage = damage * state->ActiveSwingDamageModPct / 100;
 }
 
-float EverQuestMod::GetCreatureSpellDamageMultiplier(Unit const* attacker)
+float EverQuestMod::GetCreatureSpellDamageMultiplier(Unit const* attacker, SpellInfo const* spellInfo)
 {
     if (attacker == nullptr || attacker->IsCreature() == false || attacker->IsCharmedOwnedByPlayerOrPlayer() == true)
         return 1.0f;
@@ -13393,6 +13446,14 @@ float EverQuestMod::GetCreatureSpellDamageMultiplier(Unit const* attacker)
     if (creatureIterator->second.SpellDamageMultiplier < 0.0f)
         return 0.0f;
     float spellDamageMultiplier = creatureIterator->second.SpellDamageMultiplier;
+
+    // The converter's copy of the spell for this creature already has its multiplier in the amounts, so only the open world boss part is left
+    if (spellInfo != nullptr)
+    {
+        unordered_map<uint32, EverQuestSpell>::const_iterator spellDataItr = SpellDataBySpellID.find(spellInfo->Id);
+        if (spellDataItr != SpellDataBySpellID.end() && spellDataItr->second.IsCreatureDamageBaked == true)
+            spellDamageMultiplier = 1.0f;
+    }
     if (IsEQWorldBossTierCreature(attacker) == true)
         spellDamageMultiplier *= ConfigCreatureWorldBossDamageMultiplier;
     return spellDamageMultiplier;
@@ -14965,7 +15026,7 @@ void EverQuestMod::LoadZoneData()
     InstanceDungeonMapIDs.clear();
     OpenWorldMapIDByInstanceMapID.clear();
 
-    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast FROM mod_everquest_zone;");
+    QueryResult queryResult = WorldDatabase.Query("SELECT MapID, AllowBind, ExpansionID, MaxAgroZDistance, InstanceRaidLowMapID, InstanceDungeonMapID, RequiredKeyItemID, AllowEQMount, AllowEQLevitate, IsAirless, AllowOutdoorCast, InstanceRaidLowCoordinatorOnly FROM mod_everquest_zone;");
     if (queryResult)
     {
         do
@@ -14983,6 +15044,7 @@ void EverQuestMod::LoadZoneData()
             zone.AllowEQLevitate = fields[8].Get<uint8>() != 0;
             zone.IsAirless = fields[9].Get<uint8>() != 0;
             zone.AllowOutdoorCast = fields[10].Get<uint8>() != 0;
+            zone.InstanceRaidLowCoordinatorOnly = fields[11].Get<uint8>() != 0;
             ZoneByMapID[zone.MapID] = zone;
             HighestZoneExpansionID = std::max(HighestZoneExpansionID, zone.ExpansionID);
             if (zone.InstanceRaidLowMapID != 0)
@@ -15546,6 +15608,16 @@ bool EverQuestMod::ShouldZoneLineEnterInstanceRaidLow(Player* player, uint32 rai
 {
     if (player == nullptr || raidLowMapID == 0)
         return false;
+
+    // A copy entered only through its coordinator is never reached by a zone line or zone teleport from outside, not even to a corpse.  Sanctus Seru's coordinator
+    // and graveyard are in the Arx, which only the Arx Key's port reaches, so landing anywhere else in the copy would put the Arx one death away
+    auto openWorldIt = OpenWorldMapIDByInstanceMapID.find(raidLowMapID);
+    if (openWorldIt != OpenWorldMapIDByInstanceMapID.end())
+    {
+        auto zoneIt = ZoneByMapID.find(openWorldIt->second);
+        if (zoneIt != ZoneByMapID.end() && zoneIt->second.InstanceRaidLowCoordinatorOnly == true)
+            return false;
+    }
 
     // Running back to a corpse left inside the instance
     if (player->HasCorpse() == true && player->GetCorpseLocation().GetMapId() == raidLowMapID)

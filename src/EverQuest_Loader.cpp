@@ -110,8 +110,8 @@ static float ModifyEverQuestSpellThreat(Unit const* caster, SpellInfo const* spe
     return threat * std::max(0.0f, float(100 + percent) / 100.0f);
 }
 
-// EverQuest's long heals over time, the ones whose ticks show no floating number (lasting over 30 seconds or until cancelled, as the client decides it),
-// draw no aggro to the healer as they tick
+// EverQuest's long heals over time and mana regen buffs, the ones whose ticks show no floating number (lasting over 30 seconds or until cancelled,
+// as the client decides it), draw no aggro to the caster as they tick
 static bool IsEverQuestHealTickThreatless(AuraEffect const* auraEffect)
 {
     if (EverQuest->IsEnabled == false || EverQuest->IsSpellAnEQSpell(auraEffect->GetId()) == false)
