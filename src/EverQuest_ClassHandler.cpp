@@ -564,8 +564,9 @@ void EverQuestMod::CarryLegacyDeathTalentLevelForPlayer(Player* player)
 // spells, skills and auras, and reads the config and the create data map, both loaded at startup and never written after, so it takes no lock
 // MW-DEV stage 5b (chunk 5b.2, coordinator decision 1): "the Death Knight is an active WoW class of this character" (Player::IsWowClassActiveForRules), never
 // the class byte, which is the Death Knight's stand-in for a Shadow Knight Primary (D73).  For a WoW Death Knight Primary it is exactly the byte's answer
-// (the rule mask is built from the byte when it is not a stand-in); a Death Knight Secondary (chunk 5.4, refused by the core today) would answer true.
-// The player's own class set and spells, on its map thread
+// (the rule mask is built from the byte when it is not a stand-in); a Death Knight Secondary (allowed by the core since chunk 5.4) answers true, so it
+// gets the same three things the first time it enters the Secondary slot and keeps them parked with the class between visits (each is the Death Knight's by
+// ownership).  The player's own class set and spells, on its map thread
 void EverQuestMod::GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player)
 {
     if (IsEnabled == false || player == nullptr || ConfigDeathKnightsStartLikeOtherClasses == false || player->IsWowClassActiveForRules(CLASS_DEATH_KNIGHT) == false)

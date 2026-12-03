@@ -1021,6 +1021,17 @@ public:
 
         EverQuest->SyncControllerFromClassRecordForPlayer(player, false);
         EverQuest->SendClassInfoAddonMessageToPlayer(player);
+
+        // MW-DEV stage 5 (chunk 5.4, research 10 section 5.4 item 5): the Death Knight's kit after a switch that made it active, whatever the worlds of
+        // the two sets.  The Norrath handler's OnClassSwitchEnded gives it only when a Norrath class is in either set or the Primary changes, and a
+        // Warrior with no Secondary taking the Death Knight as its Secondary has none (no Bonus beside a WoW Secondary, D62): Death Gate, Runeforging and
+        // skill 776 (Blood Presence taken off the first time, as for a Death Knight Primary), and Blood Strike, which every login's autolearn gives (so
+        // the switch matches a relog).  Both are idempotent (each tests what the character has) and do nothing without the Death Knight active, so
+        // a switch the Norrath handler already served, a setter, or a character without the Death Knight gets nothing more.  Thread safety: the
+        // engine calls this at the end of a switch on the player's map thread (a setter: the thread that owns the player); it touches only the
+        // player's own spells, skills and auras and reads the module config and create data, loaded at startup and never written after: no lock
+        EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
+        EverQuest->GrantDeathKnightStarterAbilitiesIfNeeded(player);
     }
 
     void OnPlayerLogin(Player* player) override
