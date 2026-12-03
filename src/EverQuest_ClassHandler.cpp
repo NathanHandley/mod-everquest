@@ -167,6 +167,29 @@ public:
             } while (result->NextRow());
         }
 
+        // MW-DEV stage 6 chunk 6.1 (.mwclass spellcoverage): each pre-rewrite profile's own level (mod_everquest_characters; under the pre-rewrite model the
+        // active profile's level was the character's) and the highest level it held before a death took levels (mod_everquest_character_death_talent_level,
+        // read only since stage 3b-1).  eqclass 0, the "None" profile, is keyed (5, 0).  Thread safety: as the rest of this function (read only,
+        // synchronous, the world thread that runs the command; it writes only the caller's input)
+        if (QueryResult result = CharacterDatabase.Query("SELECT `guid`, `eqclass`, `level` FROM `mod_everquest_characters`"))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                MWClassId cls(MW_WORLD_NORRATH, fields[1].Get<uint8>());
+                input.levelsByGuidClass[std::make_pair(fields[0].Get<uint32>(), cls.Packed())].level = fields[2].Get<uint8>();
+            } while (result->NextRow());
+        }
+        if (QueryResult result = CharacterDatabase.Query("SELECT `guid`, `eqclass`, `talentLevel` FROM `mod_everquest_character_death_talent_level`"))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                MWClassId cls(MW_WORLD_NORRATH, fields[1].Get<uint8>());
+                input.levelsByGuidClass[std::make_pair(fields[0].Get<uint32>(), cls.Packed())].holdLevel = fields[2].Get<uint8>();
+            } while (result->NextRow());
+        }
+
         if (QueryResult result = CharacterDatabase.Query("SELECT `guid`, `eqclass`, `skill` FROM `mod_everquest_character_class_skills`"))
         {
             std::vector<MWClassCoverageRow>& rows = input.skillRowsBySource["mod_everquest_character_class_skills"];
@@ -193,25 +216,67 @@ public:
         uint32 disciplineCount = 0;
         uint32 classAuraSpellCount = 0;
 
+        // MW-DEV stage 6 chunk 6.1 (MWDevNotes research 11 sections 3.2 and 7 item 1): each grant that makes a class own a spell here is also that
+        // class's LEVEL ROW in the core's class-spell registry (MWClassMgr::RegisterClassSpellLevel), from the same three tables in the same pass, so
+        // ownership and level rows cannot disagree and nothing is derived twice: an autolearn row at its level (auto; also conditional when the
+        // module grants it to that class only under a further condition: a row naming a WoW class, or the class's rows for the spell naming fewer races
+        // than the table's rows do, e.g. 86911 Slam, 4 of 10 races; the table has one row per race), a class scroll at its RequiredLevel (item; the module's own scroll level map,
+        // built with the item focus data), a discipline at its UseLevel (discipline).  The class aura spells get no row: they are worked out from known
+        // spells, never learned.  The core joins two rows of one class and spell (the lower level, both flags).  Thread safety: startup only, the
+        // world thread in OnAfterConfigLoad (never on a reload); it reads the module's startup tables and writes only the core's registry, which the
+        // core freezes later in the same startup (BuildClassSpellLevels) and every thread then reads with no lock
+        uint32 levelRowCount = 0;
+        set<uint8> autoLearnRaces;                                          // Every race the autolearn table names
+        map<pair<uint8, uint32>, set<uint8>> autoLearnRacesByClassSpell;    // (class, spell) -> the races its rows name
+        set<pair<uint8, uint32>> autoLearnByWowClass;                       // (class, spell) pairs with a row naming a WoW class
+        for (auto const& classPair : everQuest->PlayerAutoLearnSpellsByClassID)
+            for (EverQuestAutoLearnSpell const& autoLearnSpell : classPair.second)
+            {
+                autoLearnRaces.insert(autoLearnSpell.RaceID);
+                autoLearnRacesByClassSpell[make_pair(classPair.first, autoLearnSpell.SpellID)].insert(autoLearnSpell.RaceID);
+                if (autoLearnSpell.WOWClassID != 0)
+                    autoLearnByWowClass.insert(make_pair(classPair.first, autoLearnSpell.SpellID));
+            }
         for (auto const& classPair : everQuest->PlayerAutoLearnSpellsByClassID)
         {
             for (EverQuestAutoLearnSpell const& autoLearnSpell : classPair.second)
             {
                 if (AddSpell(autoLearnSpell.SpellID, classPair.first))
+                {
                     ++autoLearnSpellCount;
+                    pair<uint8, uint32> classSpell = make_pair(classPair.first, autoLearnSpell.SpellID);
+                    set<uint8> const& races = autoLearnRacesByClassSpell[classSpell];
+                    bool conditional = autoLearnByWowClass.count(classSpell) != 0 || (races.count(0) == 0 && races.size() < autoLearnRaces.size());
+                    uint8 flags = MW_CLASS_SPELL_LEVEL_AUTO | (conditional ? MW_CLASS_SPELL_LEVEL_CONDITIONAL : 0);
+                    sMWClassMgr->RegisterClassSpellLevel(MW_WORLD_NORRATH, classPair.first, autoLearnSpell.SpellID, autoLearnSpell.Level, flags);
+                    ++levelRowCount;
+                }
             }
         }
         for (auto const& spellPair : everQuest->ScrollLearnLevelByEQClassIDBySpellID)
         {
             for (auto const& classLevelPair : spellPair.second)
+            {
                 if (AddSpell(spellPair.first, classLevelPair.first))
+                {
                     ++scrollSpellCount;
+                    sMWClassMgr->RegisterClassSpellLevel(MW_WORLD_NORRATH, classLevelPair.first, spellPair.first, uint8(std::min<uint32>(classLevelPair.second, 255)),
+                        MW_CLASS_SPELL_LEVEL_ITEM);
+                    ++levelRowCount;
+                }
+            }
         }
         for (auto const& disciplinePair : everQuest->DisciplinesBySpellID)
         {
             for (auto const& classLevelPair : disciplinePair.second.UseLevelsByEQClassID)
+            {
                 if (AddSpell(disciplinePair.first, classLevelPair.first))
+                {
                     ++disciplineCount;
+                    sMWClassMgr->RegisterClassSpellLevel(MW_WORLD_NORRATH, classLevelPair.first, disciplinePair.first, classLevelPair.second, MW_CLASS_SPELL_LEVEL_DISCIPLINE);
+                    ++levelRowCount;
+                }
+            }
         }
         for (uint32 spellType = 0; spellType < EQ_CLASSAURA_SPELL_TYPE_COUNT; ++spellType)
         {
@@ -237,8 +302,8 @@ public:
             SkillClassMask[linePair.first] |= linePair.second;
 
         LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants, {} class aura spells), {} skill lines "
-            "(lines 39 and 633 for the Rogue, 163 for the Ranger, with their spells)",
-            SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, classAuraSpellCount, SkillClassMask.size());
+            "(lines 39 and 633 for the Rogue, 163 for the Ranger, with their spells); {} class spell level registrations",
+            SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, classAuraSpellCount, SkillClassMask.size(), levelRowCount);
     }
 
 private:
