@@ -1769,6 +1769,16 @@ public:
     vector<std::string> Notes;
 };
 
+// MW-DEV stage 8 chunk 8.7: what the Adventurer restore does with one Norrath class's recorded level (EverQuestMod::GetAdventurerRestoreLevelActionForPlayer)
+enum EverQuestAdventurerLevelAction : uint8
+{
+    EQ_ADVENTURER_LEVEL_SAME        = 0,    // at the recorded level already
+    EQ_ADVENTURER_LEVEL_PRIMARY     = 1,    // the active Primary: the character's level (GiveLevel)
+    EQ_ADVENTURER_LEVEL_SECONDARY   = 2,    // the active Secondary: its own level (Player::SetClassRealLevel)
+    EQ_ADVENTURER_LEVEL_HELD        = 3,    // held and not active: its record (Player::SetHeldClassLevel)
+    EQ_ADVENTURER_LEVEL_NOTE        = 4     // nothing changed, said why (None, the Bonus, a class no longer held or never brought over)
+};
+
 class EverQuestAdventurerStrippedItem
 {
 public:
@@ -2940,8 +2950,14 @@ public:
     void SaveAdventurerLevelSnapshotForPlayer(Player* player);
     bool TryGetAdventurerLevelSnapshotForPlayerGUID(uint32 playerGUIDCounter, EverQuestAdventurerLossSnapshot& snapshotOut);
     bool RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPlayer, EverQuestAdventurerRestoreReport& reportOut);
-    void CollectNonEverQuestItemsFromLiveInventory(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report);
-    void CollectNonEverQuestItemsFromClassStorage(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, CharacterDatabaseTransaction& transaction);
+    // MW-DEV stage 8 chunk 8.7: the restore on the class sets (the stock slots and class containers, the stored sets of the classes that are not
+    // active, the bags), its notes of what it leaves, and the level half's rule for one class (shared with .eqadventurer info)
+    void CollectNonEverQuestItemsFromLiveInventory(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    bool CollectNonEverQuestItemsFromStoredClassSets(Player* player, Player* gmPlayer, std::vector<std::pair<uint8, uint32>> const& storedClasses,
+        vector<MWClassEquipmentMailPlan>& plans, std::string& refusal);
+    void AddAdventurerRestoreNotTakenNotes(Player* player, EverQuestAdventurerRestoreReport& report);
+    EverQuestAdventurerLevelAction GetAdventurerRestoreLevelActionForPlayer(Player* player, uint8 eqClassID, uint8 snapshotLevel, uint8& currentLevelOut, std::string& reasonOut);
     void GrantAdventurerAchievementIfAccountEarned(Player* player);
     void ProcessAdventurerStateOnLevelChange(Player* player);
     void LoadCreatureLootData();

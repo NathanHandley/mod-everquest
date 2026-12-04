@@ -193,6 +193,9 @@ public:
         handler->PSendSysMessage("Lost the buff at unix time {}, while playing {}.", snapshot.LossTimestamp, GetEQClassStringFromID(snapshot.LossSecondaryClass));
         handler->SendSysMessage("Levels at the time of the loss, against the levels now:");
 
+        // The levels now are the class records' (GetClassLevelsByClassForPlayer: a pre-rewrite profile never brought over shows its own, read only);
+        // whether a restore changes one is the restore's own rule (MW-DEV stage 8 chunk 8.7: the active Primary and Secondary and the held classes; never
+        // None, the Bonus, or a class not held)
         map<uint8, uint8> currentLevelsByEQClass = EverQuest->GetClassLevelsByClassForPlayer(targetPlayer);
         for (uint8 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; eqClassID++)
         {
@@ -201,8 +204,19 @@ public:
             uint8 currentLevel = (currentLevelIter == currentLevelsByEQClass.end()) ? 0 : currentLevelIter->second;
             if (snapshotLevel == 0 && currentLevel == 0)
                 continue;
-            handler->PSendSysMessage("  {}: was {}, now {}{}", GetEQClassStringFromID(eqClassID), uint32(snapshotLevel), uint32(currentLevel),
-                (snapshotLevel != 0 && snapshotLevel != currentLevel) ? "  <- a restore would change this" : "");
+            std::string marker;
+            if (snapshotLevel != 0)
+            {
+                uint8 restoreCurrentLevel = 0;
+                std::string reason;
+                EverQuestAdventurerLevelAction action = EverQuest->GetAdventurerRestoreLevelActionForPlayer(targetPlayer, eqClassID, snapshotLevel, restoreCurrentLevel, reason);
+                if (action == EQ_ADVENTURER_LEVEL_PRIMARY || action == EQ_ADVENTURER_LEVEL_SECONDARY || action == EQ_ADVENTURER_LEVEL_HELD)
+                    marker = "  <- a restore would change this";
+                else if (action == EQ_ADVENTURER_LEVEL_NOTE && snapshotLevel != currentLevel)
+                    marker = "  (a restore leaves this: " + reason + ")";
+            }
+            handler->PSendSysMessage("  {}: was {}, now {}{}", eqClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(eqClassID), uint32(snapshotLevel),
+                uint32(currentLevel), marker);
         }
         return true;
     }
@@ -228,7 +242,8 @@ public:
         }
 
         handler->PSendSysMessage("Restored the EverQuest Adventurer buff on {}.", targetPlayer->GetName());
-        handler->PSendSysMessage("  Non-EverQuest items mailed to you: {} across {} mail(s).", report.ItemsMailed, report.MailsSent);
+        handler->PSendSysMessage("  Non-EverQuest items mailed to you: {} across {} mail(s), from its slots, its classes' places and stored sets and its bags; every EverQuest "
+            "item stays where it is.", report.ItemsMailed, report.MailsSent);
         if (report.HadLevelSnapshot == true)
             handler->PSendSysMessage("  Class levels reset to the recorded loss: {}.", report.ClassLevelsChanged);
         for (std::string const& note : report.Notes)
