@@ -1583,7 +1583,7 @@ void EverQuestMod::LoadCreatureEmoteData()
     }
 }
 
-static void ReplaceAllInString(string& subject, const string& token, const string& replacement)
+void ReplaceAllInString(string& subject, const string& token, const string& replacement)
 {
     size_t tokenPosition = subject.find(token);
     while (tokenPosition != string::npos)
@@ -1593,7 +1593,7 @@ static void ReplaceAllInString(string& subject, const string& token, const strin
     }
 }
 
-static string GetRaceNameForPlayerRaceID(uint8 raceID)
+string GetRaceNameForPlayerRaceID(uint8 raceID)
 {
     switch (raceID)
     {
@@ -3855,8 +3855,6 @@ void EverQuestMod::LoadTrapData()
         } while (queryResult->NextRow());
     }
 }
-
-static uint32 GetStretchedLevelForEQLevel(uint32 eqLevel);
 
 void EverQuestMod::UpdateTrapsForPlayer(Player* player, uint32 diffInMS)
 {
@@ -11330,7 +11328,7 @@ void EverQuestMod::GrantLegacyAchievementIfEligible(Player* player)
 }
 
 // The converter's stretch (Tools\SoL\stretch_levels.py map_level): EQ 51 to 58 take two WOW levels each and EQ 59 to 66 share one between two, filling WOW 50 to 70
-static uint32 GetStretchedLevelForEQLevel(uint32 eqLevel)
+uint32 GetStretchedLevelForEQLevel(uint32 eqLevel)
 {
     if (eqLevel <= 50)
         return eqLevel;

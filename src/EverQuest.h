@@ -3481,6 +3481,10 @@ public:
 std::string GetEQClassStringFromID(uint8 classID);
 std::string GetEQClassCommandNameFromID(uint8 classID);
 std::set<uint32> GetSetFromConfigString(string configStringName);
+// Helpers that more than one of the module's source files use (they were file-private while all of it was in EverQuest.cpp)
+void ReplaceAllInString(string& subject, const string& token, const string& replacement);
+string GetRaceNameForPlayerRaceID(uint8 raceID);
+uint32 GetStretchedLevelForEQLevel(uint32 eqLevel);
 
 #define EverQuest EverQuestMod::instance()
 
