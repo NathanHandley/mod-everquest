@@ -49,7 +49,7 @@ using namespace std;
 // AddClassSwitchDerivedAuras (stage 6 chunk 6.5) names the class auras the module works out itself, which no class combination parks.
 // OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
 // GetEquipmentGroupMask and ClassMayWearItem (stage 8 chunk 8.2, MWDevNotes research 12 sections 4.1 and 4.2) are Norrath's equipment answers: an
-// EverQuest class has the stock groups 0 to 18 but the shirt (3) and the tabard (18) (the owner's Y10; Face and Arms, 19 and 20, come with chunk 8.5),
+// EverQuest class has the stock groups 0 to 18 but the shirt (3) and the tabard (18) (the owner's Y10), and Face and Arms, 19 and 20 (chunk 8.5b),
 // and may wear an item whose AllowedEQClassMask is 0 (or which has no module row) or names it, and whose proficiency line it can have
 // (MWClassMgr::CanClassHaveSkill, which asks ClassOwnsSkill below: a line no EverQuest class owns, such as Cloth, every class can have).
 //
@@ -156,7 +156,9 @@ public:
     }
 
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and
-    // the tabard (18): an all-EverQuest character has neither (the owner's Y10, D147).  Face (19) and Arms (20) come with chunk 8.5.  A constant: any thread
+    // the tabard (18): an all-EverQuest character has neither (the owner's Y10, D147).  Face (19) and Arms (20) since chunk 8.5b: their items (inventory
+    // types 29 and 31) live in the class's container and are in effect while the class is chosen there (the core's Player::GetClassContainerItemInEffect).
+    // A constant: any thread
     uint32 GetEquipmentGroupMask(uint16 classId) const override
     {
         if (classId == EQ_EQCLASS_NONE || classId > EQ_EQCLASS_HIGHEST_ID)
@@ -389,8 +391,8 @@ private:
     unordered_map<uint32, uint32> RulingTwoSkillClassMask;  // Skill line -> EQ class mask, for the lines of ruling 2 only
     unordered_map<uint32, uint32> ItemEQClassMask;  // Item entry -> AllowedEQClassMask, for the items with one that is not 0 (stage 8 chunk 8.2)
 
-    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard
-    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = 0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD));
+    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard; with 19, Face, and 20, Arms (MW-DEV stage 8 chunk 8.5b: 0x1BFFF7)
+    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = (0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD))) | MW_EQUIP_GROUP_NO_STOCK_MASK;
 };
 
 static EverQuestNorrathClassHandler NorrathClassHandler;

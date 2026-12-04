@@ -134,7 +134,15 @@ public:
         }
 
         // A lore item can't be worn in two slots at once by having another of its slotshift versions on too
-        uint8 replacedEquipSlot = (swap == true && pItem->GetTemplate() != nullptr) ? player->FindEquipSlot(pItem->GetTemplate(), slot, true) : uint8(NULL_SLOT);
+        // MW-DEV stage 8 chunk 8.5b: a Face or Arms item going into its group's place (19, 20: no stock slot) replaces the item in effect there
+        uint8 replacedEquipSlot = NULL_SLOT;
+        if (swap == true && pItem->GetTemplate() != nullptr)
+        {
+            if (slot >= EQUIPMENT_SLOT_END && slot < MW_EQUIP_GROUP_COUNT && (Player::GetEquipGroupMaskOfItem(pItem->GetTemplate()) & (1u << slot)) != 0)
+                replacedEquipSlot = slot;
+            else
+                replacedEquipSlot = player->FindEquipSlot(pItem->GetTemplate(), slot, true);
+        }
         if (EverQuest->IsOtherSlotshiftVersionOfUniqueItemEquippedForPlayer(player, pItem, replacedEquipSlot) == true)
         {
             ChatHandler(player->GetSession()).PSendSysMessage("You are already wearing another version of that lore item.");

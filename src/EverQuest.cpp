@@ -3728,9 +3728,10 @@ uint32 EverQuestMod::GetItemFocusPercentForPlayer(Player* player, uint32 focusTy
     bool hasSpellLimitValues = false;
     uint32 spellLevel = 0;
     int32 durationAtCasterLevel = 0;
-    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < EQUIPMENT_SLOT_END; ++equipSlot)
+    // MW-DEV stage 8 chunk 8.5b: every worn item, the Face and Arms items in effect in the class containers too (groups 19 and 20, no stock slot)
+    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
     {
-        Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot);
+        Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
         if (item == nullptr)
             continue;
         auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
@@ -3805,9 +3806,10 @@ void EverQuestMod::RefreshItemFocusRangeAuraForPlayer(Player* player)
     if (ItemFocusByItemTemplateID.empty() == true)
         return;
     uint32 bestPercent = 0;
-    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < EQUIPMENT_SLOT_END; ++equipSlot)
+    // MW-DEV stage 8 chunk 8.5b: the Face and Arms items in effect count as worn
+    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
     {
-        Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot);
+        Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
         if (item == nullptr)
             continue;
         auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
@@ -4466,6 +4468,10 @@ void EverQuestMod::RemoveOrphanedItemEquipAurasForPlayer(Player* player)
         if (equippedItem != nullptr)
             equippedItemGUIDs.push_back(equippedItem->GetGUID());
     }
+    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect in its class's container is worn, and its equip auras are not orphans
+    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+        if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
+            equippedItemGUIDs.push_back(inEffectItem->GetGUID());
 
     // Removing an aura invalidates the aura map iterators, so the orphans get identified before any of them are taken off
     vector<pair<uint32, ObjectGuid>> orphanedSpellIDsAndCastItemGUIDs;
@@ -4523,12 +4529,13 @@ bool EverQuestMod::IsOtherSlotshiftVersionOfUniqueItemEquippedForPlayer(Player* 
         return false;
     if (GetSlotshiftNextItemTemplateEntryID(item->GetEntry()) == 0)
         return false;
-    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < EQUIPMENT_SLOT_END; ++equipSlot)
+    // MW-DEV stage 8 chunk 8.5b: the Face and Arms items in effect are worn too (replacedEquipSlot 19 or 20 is the one of that group being replaced)
+    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
     {
         // The item being swapped out by this equip doesn't count
         if (equipSlot == replacedEquipSlot)
             continue;
-        Item* equippedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot);
+        Item* equippedItem = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
         if (equippedItem == nullptr || equippedItem == item || equippedItem->GetEntry() == item->GetEntry())
             continue;
         if (AreItemTemplatesInSameSlotshiftRing(item->GetEntry(), equippedItem->GetEntry()) == true)
@@ -4542,6 +4549,8 @@ char const* EverQuestMod::GetSlotshiftSlotName(uint32 inventoryType)
     switch (inventoryType)
     {
         case INVTYPE_HEAD: return "Head";
+        case INVTYPE_EQ_FACE: return "Face";    // MW-DEV stage 8 chunk 8.5b
+        case INVTYPE_EQ_ARMS: return "Arms";
         case INVTYPE_NECK: return "Neck";
         case INVTYPE_SHOULDERS: return "Shoulder";
         case INVTYPE_CLOAK: return "Back";
@@ -9607,6 +9616,10 @@ uint32 EverQuestMod::GetEquippedBaseArmorExcludedFromBearFormMultiplierForPlayer
     uint32 totalExcludedArmor = 0;
     for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
         totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    // MW-DEV stage 8 chunk 8.5b: the Face and Arms items in effect put their armor into the base value too
+    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+        if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
+            totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(inEffectItem);
     return totalExcludedArmor;
 }
 
@@ -23033,8 +23046,10 @@ std::unordered_set<uint32> EverQuestMod::GetAuraSpellIDsKeptOnSecondaryClassSwit
 // What OnPlayerLogin does for the parts of a character that come and go with the secondary class, for one who has just changed class in the world
 void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
 {
-    // The equipment is the new class's, so clean up auras, and put the right light source aura on
+    // The equipment is the new class's, so clean up auras, and put the right light source aura on.  MW-DEV stage 8 chunk 8.5b: and the worn range
+    // focus aura, which the switch's reload took off with every aura (seen with a Face item in effect; an item in a stock slot lost it the same way)
     RemoveOrphanedItemEquipAurasForPlayer(player);
+    RefreshItemFocusRangeAuraForPlayer(player);
     RefreshCarriedLightForPlayer(player);
 
     // Give players the ability to see invis vs undead

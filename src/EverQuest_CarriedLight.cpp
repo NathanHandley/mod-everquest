@@ -128,6 +128,13 @@ bool EverQuestMod::IsCarriedLightItemInEffectForPlayer(Player* player, uint32 it
         if (item != nullptr && item->GetEntry() == itemTemplateID)
             return true;
     }
+    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect in its class's container is worn
+    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    {
+        Item* item = player->GetClassContainerItemInEffect(group);
+        if (item != nullptr && item->GetEntry() == itemTemplateID)
+            return true;
+    }
 
     if (lightType < 9 || lightType > 13)
         return false;
@@ -229,10 +236,13 @@ uint8 EverQuestMod::CalculateCarriedLightTypeForPlayer(Player* player)
     // Same choice the EQ client makes.  The brightest equipped light wins, and the first one found keeps a tie
     uint8 carriedLightType = 0;
     uint8 carriedLightLevel = 0;
-    // The light source slot on the character sheet counts as one more equipped slot
-    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot <= EQUIPMENT_SLOT_END; ++equipSlot)
+    // The light source slot on the character sheet counts as one more equipped slot.  MW-DEV stage 8 chunk 8.5b: and the Face and Arms items in effect
+    // in the class containers (groups 19 and 20) two more, after it
+    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot <= EQUIPMENT_SLOT_END + MW_EQUIP_GROUP_NO_STOCK_COUNT; ++equipSlot)
     {
-        Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot == EQUIPMENT_SLOT_END ? uint8(LIGHT_SOURCE_SLOT) : equipSlot);
+        Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot)
+            : equipSlot == EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, uint8(LIGHT_SOURCE_SLOT))
+            : player->GetClassContainerItemInEffect(uint8(equipSlot - 1));
         if (item == nullptr)
             continue;
         uint8 lightType = GetCarriedLightTypeForItemTemplateID(item->GetEntry());

@@ -845,9 +845,11 @@ void EverQuestMod::RefreshMonkArmorAuraForPlayer(Player* player)
     if (PlayerHasClassAura(player, EQ_CLASSAURA_SPELL_MONK_AURA) == true)
     {
         bool isWearingHeavy = false;
-        for (uint8 equipSlotIndex = EQUIPMENT_SLOT_START; equipSlotIndex < EQUIPMENT_SLOT_END; ++equipSlotIndex)
+        // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect is worn armor too
+        for (uint8 equipSlotIndex = EQUIPMENT_SLOT_START; equipSlotIndex < MW_EQUIP_GROUP_COUNT; ++equipSlotIndex)
         {
-            Item* equippedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlotIndex);
+            Item* equippedItem = equipSlotIndex < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlotIndex)
+                : player->GetClassContainerItemInEffect(equipSlotIndex);
             if (equippedItem == nullptr)
                 continue;
             ItemTemplate const* itemTemplate = equippedItem->GetTemplate();
