@@ -5039,16 +5039,19 @@ void EverQuestMod::LoadItemWoWToEQSwapData()
     LOG_INFO("module.EverQuest", "EverQuestMod::LoadItemWoWToEQSwapData loaded {} gear swap candidates across {} pools", candidateCount, (uint32)GearSwapCandidatesByLookupKey.size());
 }
 
-bool EverQuestMod::TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID)
+bool EverQuestMod::TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID, uint8* bonusEQClassID)
 {
     std::lock_guard<std::mutex> lock(RuntimeStateMutex);
     auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
     if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
         return false;
     hideWoWGear = controllerDataIt->second.HideWoWGear;
-    secondEQClassID = controllerDataIt->second.CurrentSecondClass;
+    // MW-DEV stage 8 chunk 8.2: the class set's Secondary (its copy in the cache), no longer the settings' cached secondary class
+    secondEQClassID = controllerDataIt->second.SecondaryNorrathEQClass;
     if (primaryNorrathEQClassID != nullptr)
         *primaryNorrathEQClassID = controllerDataIt->second.PrimaryNorrathEQClass;
+    if (bonusEQClassID != nullptr)
+        *bonusEQClassID = controllerDataIt->second.BonusNorrathEQClass;
     return true;
 }
 
@@ -5081,15 +5084,18 @@ uint32 EverQuestMod::GetGearSwapItemTemplateIDForWornItem(uint32 wearingPlayerGU
 void EverQuestMod::PatchVisibleGearFieldsInValuesUpdate(Player* wearingPlayer, ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPointers& posPointers)
 {
     // The wearer's classes are resolved once up front instead of per slot, so building a values update takes RuntimeStateMutex a single time no matter how many pieces of gear travel in it
-    // MW-DEV stage 5b (chunk 5b.2): this runs while ANOTHER player's update is built, so the wearer's class set is never read: its Primary's Norrath class
-    // comes from the controller cache under RuntimeStateMutex (PrimaryNorrathEQClass, written where the cache is synced); for a WoW Primary (0 there) the
-    // class map base of the class byte, a field read, as before
+    // MW-DEV stage 5b (chunk 5b.2): this runs while ANOTHER player's update is built, so the wearer's class set is never read: its classes come from the
+    // controller cache under RuntimeStateMutex (written where the cache is synced, CacheClassSetEQClassesForPlayer).  MW-DEV stage 8 chunk 8.2: they are
+    // the class set's EverQuest classes, never the class byte's class map base nor the settings' cached secondary class: the first is the Norrath
+    // Primary, else the Bonus; the second the Secondary.  A wearer with no EverQuest class (a WoW class with no Secondary, since D17) has no pool, so its
+    // gear of other worlds is hidden to a viewer with .eqhidewowgear on, as gear with no stand-in always was
     uint32 wearingPlayerGUIDCounter = wearingPlayer->GetGUID().GetCounter();
     bool wearingPlayerHideWoWGear = false;
     uint8 secondaryEQClassID = EQ_EQCLASS_NONE;
     uint8 primaryNorrathEQClassID = EQ_EQCLASS_NONE;
-    TryGetGearSwapPlayerState(wearingPlayer, wearingPlayerHideWoWGear, secondaryEQClassID, &primaryNorrathEQClassID);
-    uint8 primaryEQClassID = primaryNorrathEQClassID != EQ_EQCLASS_NONE ? primaryNorrathEQClassID : GetClassMapForWOWClassID(wearingPlayer->getClass()).EQClassIDBase;
+    uint8 bonusEQClassID = EQ_EQCLASS_NONE;
+    TryGetGearSwapPlayerState(wearingPlayer, wearingPlayerHideWoWGear, secondaryEQClassID, &primaryNorrathEQClassID, &bonusEQClassID);
+    uint8 primaryEQClassID = primaryNorrathEQClassID != EQ_EQCLASS_NONE ? primaryNorrathEQClassID : bonusEQClassID;
 
     // Either of the character's two EverQuest classes can drive the look, and which one it is stays fixed per character
     uint8 rolledEQClassID = primaryEQClassID;
@@ -5149,10 +5155,21 @@ bool EverQuestMod::IsItemEQClassAllowedForPlayer(Player* player, uint32 itemTemp
     if (allowedEQClassMask == 0)
         return true;
 
-    // MW-DEV stage 5b (chunk 5b.2): any of the character's EQ classes, a WoW Primary's class map base among them (GetEQClassesForPlayer, for a permission:
-    // the pre-rewrite base class and second class for a WoW Primary; the Primary, the Secondary and never the stand-in's base class for a Norrath one).
-    // Every WoW class has a class map row with a base class (mod_everquest_classmap), so the old "no base class allows" case cannot arise
-    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
+    // MW-DEV stage 8 chunk 8.2 (research 12 section 9, the coordinator's point 4): a mask naming every EverQuest class is every class (food, drink, bags,
+    // trade goods: as the Azeroth handler takes an AllowableClass naming every playable class), so it needs no EverQuest class
+    if ((allowedEQClassMask & EQ_EQCLASS_ALL_MASK) == EQ_EQCLASS_ALL_MASK)
+        return true;
+    if (player == nullptr)
+        return false;
+    // A character being created has no class set yet: its outfit is judged at its first login, by the class whose slot it is in (the changeover)
+    if (player->GetClassSet().loaded == false)
+        return true;
+
+    // MW-DEV stage 8 chunk 8.2: the ACTIVE EverQuest classes of the class set (a Norrath Primary, the Secondary, the Bonus; GetEQClassesForPlayer without
+    // the permission clause), never the class byte's class map base nor the settings' cached secondary class.  So since D17 a WoW class with no Secondary
+    // has no EverQuest class here (the owner's Y1 for worn gear, W4 for scrolls).  An item worn in a class's slot is judged by that class in the core
+    // first (Player::CanClassWearItem); this answer for one is implied by it (the core's owner is an active Norrath class the mask names)
+    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, false))
         if ((allowedEQClassMask & (1u << (eqClass.EQClassID - 1))) != 0)
             return true;
     return false;
@@ -5161,12 +5178,13 @@ bool EverQuestMod::IsItemEQClassAllowedForPlayer(Player* player, uint32 itemTemp
 bool EverQuestMod::TryGetEQClassFilterBitsForPlayer(Player* player, uint32& eqClassBits)
 {
     eqClassBits = 0;
-    if (player == nullptr)
+    if (player == nullptr || player->GetClassSet().loaded == false)
         return false;
-    // MW-DEV stage 5b (chunk 5b.2): the character's EQ classes, a WoW Primary's class map base among them (GetEQClassesForPlayer, for a permission)
-    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
+    // MW-DEV stage 8 chunk 8.2: the active EverQuest classes of the class set, as IsItemEQClassAllowedForPlayer.  Known even when there is none (a WoW
+    // class with no Secondary): then only the items every class may use pass the filter
+    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, false))
         eqClassBits |= 1u << (eqClass.EQClassID - 1);
-    return eqClassBits != 0;
+    return true;
 }
 
 bool EverQuestMod::IsItemEQClassAllowedForClassBits(uint32 itemTemplateID, uint32 eqClassBits, bool eqClassBitsKnown)
@@ -5176,6 +5194,9 @@ bool EverQuestMod::IsItemEQClassAllowedForClassBits(uint32 itemTemplateID, uint3
         return true;
     uint32 allowedEQClassMask = itemTemplateItr->second.AllowedEQClassMask;
     if (allowedEQClassMask == 0)
+        return true;
+    // MW-DEV stage 8 chunk 8.2: a mask naming every EverQuest class is every class (IsItemEQClassAllowedForPlayer's rule)
+    if ((allowedEQClassMask & EQ_EQCLASS_ALL_MASK) == EQ_EQCLASS_ALL_MASK)
         return true;
     if (eqClassBitsKnown == false)
         return true;
@@ -18940,6 +18961,31 @@ void EverQuestMod::SyncClassRecordSecondaryForPlayer(Player* player)
         player->ClearSecondaryClass();
     else
         player->SetSecondaryClass(MW_WORLD_NORRATH, secondaryEQClassID, secondaryEQClassID);
+    // MW-DEV stage 8 chunk 8.2: a login that takes this path never runs SyncControllerFromClassRecordForPlayer, and the stand-ins need the copy
+    CacheClassSetEQClassesForPlayer(player);
+}
+
+// MW-DEV stage 8 chunk 8.2 (research 12 section 9: stand-ins by the class set's EverQuest classes).  The class set's Norrath Primary, Secondary and
+// Bonus, copied for PatchVisibleGearFieldsInValuesUpdate, which runs while ANOTHER player's update is built and so never reads this player's class
+// set.  Thread safety: called on this player's own thread (the login's world thread, its map thread at a class set change or a switch's end), it reads
+// its own class set and writes the three copies under RuntimeStateMutex; TryGetGearSwapPlayerState reads them under the same lock
+void EverQuestMod::CacheClassSetEQClassesForPlayer(Player* player)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false)
+        return;
+    auto norrathClassOf = [](MWActiveClass const& active) -> uint8
+    {
+        return (active.IsSet() == true && active.cls.world == MW_WORLD_NORRATH && active.cls.id != EQ_EQCLASS_NONE && active.cls.id <= EQ_EQCLASS_HIGHEST_ID)
+            ? uint8(active.cls.id) : uint8(EQ_EQCLASS_NONE);
+    };
+    uint8 primaryNorrathEQClassID = norrathClassOf(player->GetPrimaryClass());
+    uint8 secondaryNorrathEQClassID = norrathClassOf(player->GetSecondaryClass());
+    uint8 bonusNorrathEQClassID = norrathClassOf(player->GetBonusClass());
+    EverQuestPlayerControllerData* controllerData = GetOrLoadActivePlayerClassControllerData(player);
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    controllerData->PrimaryNorrathEQClass = primaryNorrathEQClassID;
+    controllerData->SecondaryNorrathEQClass = secondaryNorrathEQClassID;
+    controllerData->BonusNorrathEQClass = bonusNorrathEQClassID;
 }
 
 // The record's secondary EQ class into the controller cache (whose copy every settings upsert writes back) and, when they differed, into the settings
@@ -18955,14 +19001,8 @@ void EverQuestMod::SyncControllerFromClassRecordForPlayer(Player* player, bool a
 
     // MW-DEV stage 5b (chunk 5b.2): the Primary's Norrath class (EQ_EQCLASS_NONE for a WoW Primary), for the visible gear site, which reads it under
     // RuntimeStateMutex while another player's update is built.  Written on every sync (the login, every class set change and every switch's end), so a
-    // Primary change that keeps the Secondary updates it too
-    {
-        MWActiveClass const& primary = player->GetPrimaryClass();
-        uint8 primaryNorrathEQClassID = (primary.IsSet() == true && primary.cls.world == MW_WORLD_NORRATH && primary.cls.id <= EQ_EQCLASS_HIGHEST_ID)
-            ? uint8(primary.cls.id) : uint8(EQ_EQCLASS_NONE);
-        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        controllerData->PrimaryNorrathEQClass = primaryNorrathEQClassID;
-    }
+    // Primary change that keeps the Secondary updates it too.  MW-DEV stage 8 chunk 8.2: with the Secondary's and the Bonus's
+    CacheClassSetEQClassesForPlayer(player);
 
     if (controllerData->CurrentSecondClass == recordEQClassID && controllerData->NextSecondClass == recordEQClassID)
         return;
@@ -23226,80 +23266,6 @@ void EverQuestMod::SendExpPoolAddonMessageToPlayer(Player* player, uint32 gained
     player->SendDirectMessage(&data);
 }
 
-// The slots of a class's stored equipment: its equipment and its light source slot
-static bool IsStorageEquipSlot(uint8 equipSlot)
-{
-    return equipSlot <= EQUIPMENT_SLOT_TABARD || equipSlot == LIGHT_SOURCE_SLOT;
-}
-
-static bool CanInventoryTypeGoIntoEquipSlot(uint32 inventoryType, uint8 equipSlot)
-{
-    switch (inventoryType)
-    {
-    case INVTYPE_HEAD:              return equipSlot == EQUIPMENT_SLOT_HEAD;
-    case INVTYPE_NECK:              return equipSlot == EQUIPMENT_SLOT_NECK;
-    case INVTYPE_SHOULDERS:         return equipSlot == EQUIPMENT_SLOT_SHOULDERS;
-    case INVTYPE_BODY:              return equipSlot == EQUIPMENT_SLOT_BODY;
-    case INVTYPE_CHEST:             return equipSlot == EQUIPMENT_SLOT_CHEST;
-    case INVTYPE_ROBE:              return equipSlot == EQUIPMENT_SLOT_CHEST;
-    case INVTYPE_WAIST:             return equipSlot == EQUIPMENT_SLOT_WAIST;
-    case INVTYPE_LEGS:              return equipSlot == EQUIPMENT_SLOT_LEGS;
-    case INVTYPE_FEET:              return equipSlot == EQUIPMENT_SLOT_FEET;
-    case INVTYPE_WRISTS:            return equipSlot == EQUIPMENT_SLOT_WRISTS;
-    case INVTYPE_HANDS:             return equipSlot == EQUIPMENT_SLOT_HANDS;
-    case INVTYPE_FINGER:            return equipSlot == EQUIPMENT_SLOT_FINGER1 || equipSlot == EQUIPMENT_SLOT_FINGER2;
-    case INVTYPE_TRINKET:           return equipSlot == EQUIPMENT_SLOT_TRINKET1 || equipSlot == EQUIPMENT_SLOT_TRINKET2;
-    case INVTYPE_CLOAK:             return equipSlot == EQUIPMENT_SLOT_BACK;
-    case INVTYPE_WEAPON:            return equipSlot == EQUIPMENT_SLOT_MAINHAND || equipSlot == EQUIPMENT_SLOT_OFFHAND;
-    case INVTYPE_2HWEAPON:          return equipSlot == EQUIPMENT_SLOT_MAINHAND;
-    case INVTYPE_WEAPONMAINHAND:    return equipSlot == EQUIPMENT_SLOT_MAINHAND;
-    case INVTYPE_WEAPONOFFHAND:     return equipSlot == EQUIPMENT_SLOT_OFFHAND;
-    case INVTYPE_SHIELD:            return equipSlot == EQUIPMENT_SLOT_OFFHAND;
-    case INVTYPE_HOLDABLE:          return equipSlot == EQUIPMENT_SLOT_OFFHAND;
-    case INVTYPE_RANGED:            return equipSlot == EQUIPMENT_SLOT_RANGED;
-    case INVTYPE_RANGEDRIGHT:       return equipSlot == EQUIPMENT_SLOT_RANGED;
-    case INVTYPE_THROWN:            return equipSlot == EQUIPMENT_SLOT_RANGED;
-    case INVTYPE_RELIC:             return equipSlot == EQUIPMENT_SLOT_RANGED;
-    case INVTYPE_TABARD:            return equipSlot == EQUIPMENT_SLOT_TABARD;
-    default:                        return false;
-    }
-}
-
-static bool ConvertClientBagPositionToServer(uint8 clientBagID, uint8 clientSlotID, uint8& serverBagOut, uint8& serverSlotOut)
-{
-    // Backpack with 1-based slots
-    if (clientBagID == 0)
-    {
-        if (clientSlotID < 1 || clientSlotID > (INVENTORY_SLOT_ITEM_END - INVENTORY_SLOT_ITEM_START))
-            return false;
-        serverBagOut = INVENTORY_SLOT_BAG_0;
-        serverSlotOut = INVENTORY_SLOT_ITEM_START + (clientSlotID - 1);
-        return true;
-    }
-    // Bags 1-4 with 1 based slots
-    else if (clientBagID <= 4)
-    {
-        if (clientSlotID < 1 || clientSlotID > MAX_BAG_SIZE)
-            return false;
-        serverBagOut = INVENTORY_SLOT_BAG_START + (clientBagID - 1);
-        serverSlotOut = clientSlotID - 1;
-        return true;
-    }
-    return false;
-}
-
-bool EverQuestMod::IsEQClassValidEquipmentStorageTargetForPlayer(Player* player, uint8 eqClassID)
-{
-    if (eqClassID > EQ_EQCLASS_HIGHEST_ID)
-        return false;
-    if (eqClassID == GetCurrentSecondEQClassForPlayer(player))
-        return false;
-    if (eqClassID == EQ_EQCLASS_NONE)
-        return true;
-    // MW-DEV stage 5b (chunk 5b.2): never the stand-in byte's list (a Primary of another world has none)
-    return IsEQClassEligibleSecondaryForPlayer(player, GetSecondaryListWOWClassIDForPlayer(player), eqClassID);
-}
-
 static const uint64 EQ_EQUIPSTORAGE_PENDING_EXPIRY_MS = 10000;
 
 bool EverQuestMod::IsEquipmentStorageCommitPendingForPlayer(Player* player)
@@ -23324,60 +23290,6 @@ void EverQuestMod::SetEquipmentStorageCommitPendingForPlayerGUID(ObjectGuid play
         PendingEquipmentStorageCommitMSByGUID[playerGUID] = uint64(GameTime::GetGameTimeMS().count());
     else
         PendingEquipmentStorageCommitMSByGUID.erase(playerGUID);
-}
-
-bool EverQuestMod::IsItemEQClassAllowedForPlayerSecondaryClass(Player* player, uint8 eqClassID, uint32 itemTemplateID)
-{
-    // No EQ template data = allowed
-    auto itemTemplateItr = ItemTemplatesByEntryID.find(itemTemplateID);
-    if (itemTemplateItr == ItemTemplatesByEntryID.end())
-        return true;
-
-    // Zero mask = all
-    uint32 allowedEQClassMask = itemTemplateItr->second.AllowedEQClassMask;
-    if (allowedEQClassMask == 0)
-        return true;
-
-    // MW-DEV stage 5b (chunk 5b.2): the character's EQ classes with a WoW Primary's class map base (GetEQClassesForPlayer, for a permission)
-    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
-        if ((allowedEQClassMask & (1u << (eqClass.EQClassID - 1))) != 0)
-            return true;
-
-    // Passed secondary class
-    if (eqClassID == EQ_EQCLASS_NONE)
-        return false;
-    uint32 secondEQClassBit = 1u << (eqClassID - 1);
-    return (allowedEQClassMask & secondEQClassBit) != 0;
-}
-
-// The level an EQ class's gear is checked against (the Secondary Class Equipment window, closed until stage 8): what the class plays at, or would play at
-// as the secondary class (stage 3b-1: its own level held to the Primary's, GetEarnedLevelForPlayerEQClass)
-uint8 EverQuestMod::GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqClassID)
-{
-    if (player->GetClassSet().loaded == true)
-        return GetEarnedLevelForPlayerEQClass(player, eqClassID);
-
-    // The record's level, or a legacy profile's not brought over yet (GetClassLevelsByClassForPlayer; stage 3a-2)
-    map<uint8, uint8> levelsByClass = GetClassLevelsByClassForPlayer(player);
-    auto levelItr = levelsByClass.find(eqClassID);
-    if (levelItr != levelsByClass.end())
-        return levelItr->second;
-
-    // A class that has never been played starts at the configured start level (the core's rule, Player::GetNewClassStartLevel)
-    return Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, eqClassID));
-}
-
-bool EverQuestMod::IsItemRequiredLevelMetByPlayerSecondaryClass(Player* player, uint8 eqClassID, ItemTemplate const* itemTemplate, uint8& classLevelOut)
-{
-    classLevelOut = GetLevelForPlayerSecondaryEQClass(player, eqClassID);
-    if (itemTemplate == nullptr)
-        return true;
-    return uint32(classLevelOut) >= itemTemplate->RequiredLevel;
-}
-
-static std::string GetSecondaryClassRequiredLevelErrorText(uint8 eqClassID, uint8 classLevel, uint32 requiredLevel, const std::string& itemDescription)
-{
-    return itemDescription + " requires level " + std::to_string(requiredLevel) + ", and your " + GetEQClassStringFromID(eqClassID) + " is level " + std::to_string(uint32(classLevel)) + ".";
 }
 
 void EverQuestMod::AppendCharacterRowLockAnchor(CharacterDatabaseTransaction& transaction, uint32 playerGUIDCounter)
@@ -23411,21 +23323,18 @@ Item* EverQuestMod::LoadDetachedItemForPlayer(uint32 itemGUIDCounter, Player* pl
     return item;
 }
 
-static void SendClassEquipmentAddonMessageAfterCommit(ObjectGuid playerGUID, uint8 eqClassID, bool /*commitSucceeded*/)
+// MW-DEV stage 8 chunk 8.2: the window this told of its stored equipment was removed with its commands; only the pending mark is cleared now
+static void ClearEquipmentStorageCommitPendingAfterCommit(ObjectGuid playerGUID, uint8 /*eqClassID*/, bool /*commitSucceeded*/)
 {
     // The commit landed (or definitively failed), so the next storage mutation may proceed
     EverQuest->SetEquipmentStorageCommitPendingForPlayerGUID(playerGUID, false);
-
-    Player* player = ObjectAccessor::FindConnectedPlayer(playerGUID);
-    if (player != nullptr)
-        EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
 }
 
 void EverQuestMod::QueuePendingEquipmentStorageTransaction(Player* player, uint8 eqClassID, CharacterDatabaseTransaction& transaction)
 {
     SetEquipmentStorageCommitPendingForPlayerGUID(player->GetGUID(), true);
     TransactionCallback callback = CharacterDatabase.AsyncCommitTransaction(transaction);
-    callback.AfterComplete(std::bind(&SendClassEquipmentAddonMessageAfterCommit, player->GetGUID(), eqClassID, std::placeholders::_1));
+    callback.AfterComplete(std::bind(&ClearEquipmentStorageCommitPendingAfterCommit, player->GetGUID(), eqClassID, std::placeholders::_1));
 
     std::lock_guard<std::mutex> lock(PendingStorageTransactionMutex);
     PendingStorageTransactionCallbacksByGUID.erase(player->GetGUID());
@@ -23462,533 +23371,6 @@ void EverQuestMod::WaitForPendingEquipmentStorageCommitForPlayer(ObjectGuid play
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     LOG_ERROR("module.EverQuest", "EverQuestMod Timed out waiting on a pending equipment storage commit for player guid {}", playerGUID.GetCounter());
-}
-
-// Whether a stored item may sit in a slot: by what it is worn on, or, in the light source slot, by being a light source
-bool EverQuestMod::CanItemGoIntoStorageSlot(ItemTemplate const* itemTemplate, uint8 equipSlot)
-{
-    if (equipSlot == LIGHT_SOURCE_SLOT)
-        return GetCarriedLightTypeForItemTemplateID(itemTemplate->ItemId) != 0;
-    return CanInventoryTypeGoIntoEquipSlot(itemTemplate->InventoryType, equipSlot);
-}
-
-bool EverQuestMod::EquipItemIntoSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 clientBagID, uint8 clientSlotID, uint8 equipSlot, uint32 expectedItemTemplateID, std::string& errorTextOut)
-{
-    if (IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == false)
-    {
-        errorTextOut = "That is not one of your inactive secondary EQ classes.";
-        return false;
-    }
-    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
-    {
-        errorTextOut = "Your previous equipment change is still processing, try again in a moment.";
-        return false;
-    }
-    if (IsStorageEquipSlot(equipSlot) == false)
-    {
-        errorTextOut = "That is not a valid equipment slot.";
-        return false;
-    }
-
-    // Convert the client bag position into server terms
-    uint8 serverBag;
-    uint8 serverSlot;
-    if (ConvertClientBagPositionToServer(clientBagID, clientSlotID, serverBag, serverSlot) == false)
-    {
-        errorTextOut = "Only items in your bags can be stored.";
-        return false;
-    }
-
-    Item* item = player->GetItemByPos(serverBag, serverSlot);
-    if (item == nullptr || item->GetEntry() != expectedItemTemplateID)
-    {
-        errorTextOut = "That item could not be found in your bags.";
-        return false;
-    }
-    if (item->IsNotEmptyBag() == true)
-    {
-        errorTextOut = "That item cannot be stored.";
-        return false;
-    }
-    ItemTemplate const* itemTemplate = item->GetTemplate();
-    if (CanItemGoIntoStorageSlot(itemTemplate, equipSlot) == false)
-    {
-        errorTextOut = "That item cannot go into that equipment slot.";
-        return false;
-    }
-    // Anyone can carry a light: only worn gear answers to class and level
-    if (equipSlot != LIGHT_SOURCE_SLOT && IsItemEQClassAllowedForPlayerSecondaryClass(player, eqClassID, item->GetEntry()) == false)
-    {
-        errorTextOut = "That item cannot be used by a " + GetEQClassStringFromID(eqClassID) + ".";
-        return false;
-    }
-    uint8 secondaryClassLevel = 0;
-    if (equipSlot != LIGHT_SOURCE_SLOT && IsItemRequiredLevelMetByPlayerSecondaryClass(player, eqClassID, itemTemplate, secondaryClassLevel) == false)
-    {
-        errorTextOut = GetSecondaryClassRequiredLevelErrorText(eqClassID, secondaryClassLevel, itemTemplate->RequiredLevel, "That item");
-        return false;
-    }
-
-    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
-
-    // A stored two-hander demands an empty off hand and the reverse, since the restore-at-login path skips equip validation
-    if (equipSlot == EQUIPMENT_SLOT_MAINHAND && itemTemplate->InventoryType == INVTYPE_2HWEAPON)
-    {
-        QueryResult offHandResult = CharacterDatabase.Query("SELECT item FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, EQUIPMENT_SLOT_OFFHAND);
-        if (offHandResult)
-        {
-            errorTextOut = "Remove the stored off hand item before storing a two-handed weapon.";
-            return false;
-        }
-    }
-    if (equipSlot == EQUIPMENT_SLOT_OFFHAND)
-    {
-        QueryResult mainHandResult = CharacterDatabase.Query("SELECT II.itemEntry FROM mod_everquest_character_class_inventory CI INNER JOIN item_instance II ON II.guid = CI.item WHERE CI.guid = {} AND CI.eqclass = {} AND CI.bag = 0 AND CI.slot = {}", playerGUIDCounter, eqClassID, EQUIPMENT_SLOT_MAINHAND);
-        if (mainHandResult)
-        {
-            ItemTemplate const* mainHandTemplate = sObjectMgr->GetItemTemplate(mainHandResult->Fetch()[0].Get<uint32>());
-            if (mainHandTemplate != nullptr && mainHandTemplate->InventoryType == INVTYPE_2HWEAPON)
-            {
-                errorTextOut = "Remove the stored two-handed weapon before storing an off hand item.";
-                return false;
-            }
-        }
-    }
-
-    // Pre-load any stored occupant of the target slot so the two can swap
-    Item* occupantItem = nullptr;
-    QueryResult occupantResult = CharacterDatabase.Query("SELECT item FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, equipSlot);
-    if (occupantResult)
-    {
-        occupantItem = LoadDetachedItemForPlayer(occupantResult->Fetch()[0].Get<uint32>(), player);
-        if (occupantItem == nullptr)
-        {
-            errorTextOut = "The stored item in that slot could not be loaded.";
-            return false;
-        }
-    }
-
-    // Pull the incoming item out of the live inventory, freeing its bag position for the displaced occupant
-    uint32 itemGUIDCounter = item->GetGUID().GetCounter();
-    player->MoveItemFromInventory(serverBag, serverSlot, true);
-
-    // Make sure the displaced occupant has a home before committing to anything
-    ItemPosCountVec occupantDest;
-    if (occupantItem != nullptr)
-    {
-        InventoryResult storeResult = player->CanStoreItem(serverBag, serverSlot, occupantDest, occupantItem, false);
-        if (storeResult != EQUIP_ERR_OK)
-            storeResult = player->CanStoreItem(NULL_BAG, NULL_SLOT, occupantDest, occupantItem, false);
-        if (storeResult != EQUIP_ERR_OK)
-        {
-            // Undo the removal (the source slot was just freed, so this cannot fail in practice)
-            ItemPosCountVec revertDest;
-            if (player->CanStoreItem(serverBag, serverSlot, revertDest, item, false) == EQUIP_ERR_OK)
-            {
-                item->SetState(ITEM_UNCHANGED);
-                player->MoveItemToInventory(revertDest, item, true);
-            }
-            else
-                LOG_ERROR("module.EverQuest", "EverQuestMod EquipItemIntoSecondaryClassStorage could not revert item {} for guid {} after a failed swap", itemGUIDCounter, playerGUIDCounter);
-            delete occupantItem;
-            errorTextOut = "You do not have enough bag space to swap that item.";
-            return false;
-        }
-    }
-
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-    AppendCharacterRowLockAnchor(transaction, playerGUIDCounter);
-
-    // Persist the incoming item's latest state and detach it from the live inventory rows
-    item->FSetState(ITEM_NEW);
-    item->SaveToDB(transaction);
-    Item::DeleteFromInventoryDB(transaction, itemGUIDCounter);
-
-    // A live item that was restored from storage at a past class switch still has its old row under the now-active class (the switch-in restore copies rows without deleting them)
-    transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE item = {}", itemGUIDCounter);
-    transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, equipSlot);
-    transaction->Append("INSERT INTO mod_everquest_character_class_inventory (guid, class, eqclass, bag, slot, item) VALUES ({}, {}, {}, 0, {}, {})", playerGUIDCounter, player->getClass(), eqClassID, equipSlot, itemGUIDCounter);
-
-    // Hand the displaced occupant to the player
-    if (occupantItem != nullptr)
-    {
-        occupantItem->SetState(ITEM_UNCHANGED);
-        player->MoveItemToInventory(occupantDest, occupantItem, true);
-    }
-
-    player->SaveInventoryAndGoldToDB(transaction);
-    QueuePendingEquipmentStorageTransaction(player, eqClassID, transaction);
-
-    delete item;
-    return true;
-}
-
-static bool IsInventoryResultAnItemUniquenessFailure(InventoryResult inventoryResult)
-{
-    return inventoryResult == EQUIP_ERR_CANT_CARRY_MORE_OF_THIS || inventoryResult == EQUIP_ERR_ITEM_MAX_LIMIT_CATEGORY_COUNT_EXCEEDED;
-}
-
-static const std::string EQ_EQUIPSTORAGE_UNIQUE_ITEM_ERROR_TEXT = "This item is unique and you already have one, move failed.";
-
-bool EverQuestMod::RemoveItemFromSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 equipSlot, uint8 clientBagID, uint8 clientSlotID, bool useSpecificBagPosition, std::string& errorTextOut)
-{
-    if (IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == false)
-    {
-        errorTextOut = "That is not one of your inactive secondary EQ classes.";
-        return false;
-    }
-    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
-    {
-        errorTextOut = "Your previous equipment change is still processing, try again in a moment.";
-        return false;
-    }
-    if (IsStorageEquipSlot(equipSlot) == false)
-    {
-        errorTextOut = "That is not a valid equipment slot.";
-        return false;
-    }
-
-    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
-    QueryResult storedResult = CharacterDatabase.Query("SELECT item FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, equipSlot);
-    if (!storedResult)
-    {
-        errorTextOut = "There is no stored item in that slot.";
-        return false;
-    }
-    uint32 itemGUIDCounter = storedResult->Fetch()[0].Get<uint32>();
-    Item* item = LoadDetachedItemForPlayer(itemGUIDCounter, player);
-    if (item == nullptr)
-    {
-        errorTextOut = "The stored item could not be loaded.";
-        return false;
-    }
-
-    ItemPosCountVec dest;
-    if (useSpecificBagPosition == true)
-    {
-        uint8 serverBag;
-        uint8 serverSlot;
-        if (ConvertClientBagPositionToServer(clientBagID, clientSlotID, serverBag, serverSlot) == false)
-        {
-            delete item;
-            errorTextOut = "That is not a valid bag slot.";
-            return false;
-        }
-        if (player->GetItemByPos(serverBag, serverSlot) != nullptr)
-        {
-            delete item;
-            errorTextOut = "That bag slot is occupied.";
-            return false;
-        }
-        InventoryResult storeResult = player->CanStoreItem(serverBag, serverSlot, dest, item, false);
-        if (storeResult != EQUIP_ERR_OK)
-        {
-            delete item;
-            errorTextOut = IsInventoryResultAnItemUniquenessFailure(storeResult) ? EQ_EQUIPSTORAGE_UNIQUE_ITEM_ERROR_TEXT : "The item cannot go in that bag slot.";
-            return false;
-        }
-    }
-    else
-    {
-        InventoryResult storeResult = player->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false);
-        if (storeResult != EQUIP_ERR_OK)
-        {
-            delete item;
-            errorTextOut = IsInventoryResultAnItemUniquenessFailure(storeResult) ? EQ_EQUIPSTORAGE_UNIQUE_ITEM_ERROR_TEXT : "You do not have enough bag space.";
-            return false;
-        }
-    }
-
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-    AppendCharacterRowLockAnchor(transaction, playerGUIDCounter);
-    transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {} AND item = {}", playerGUIDCounter, eqClassID, equipSlot, itemGUIDCounter);
-    item->SetState(ITEM_UNCHANGED);
-    player->MoveItemToInventory(dest, item, true);
-    player->SaveInventoryAndGoldToDB(transaction);
-
-    QueuePendingEquipmentStorageTransaction(player, eqClassID, transaction);
-    return true;
-}
-
-bool EverQuestMod::MoveItemWithinSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 fromEquipSlot, uint8 toEquipSlot, std::string& errorTextOut)
-{
-    if (IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == false)
-    {
-        errorTextOut = "That is not one of your inactive secondary EQ classes.";
-        return false;
-    }
-    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
-    {
-        errorTextOut = "Your previous equipment change is still processing, try again in a moment.";
-        return false;
-    }
-    if (IsStorageEquipSlot(fromEquipSlot) == false || IsStorageEquipSlot(toEquipSlot) == false || fromEquipSlot == toEquipSlot)
-    {
-        errorTextOut = "That is not a valid equipment slot.";
-        return false;
-    }
-
-    // Pull the stored items in both slots (from must exist, to may be empty)
-    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
-    uint32 fromItemGUIDCounter = 0;
-    uint32 toItemGUIDCounter = 0;
-    ItemTemplate const* fromItemTemplate = nullptr;
-    ItemTemplate const* toItemTemplate = nullptr;
-    QueryResult storedResult = CharacterDatabase.Query("SELECT CI.`slot`, CI.`item`, II.`itemEntry` FROM `mod_everquest_character_class_inventory` CI INNER JOIN `item_instance` II ON II.guid = CI.item WHERE CI.`guid` = {} AND CI.`eqclass` = {} AND CI.`bag` = 0 AND CI.`slot` IN ({}, {})", playerGUIDCounter, eqClassID, fromEquipSlot, toEquipSlot);
-    if (storedResult)
-    {
-        do
-        {
-            Field* fields = storedResult->Fetch();
-            uint8 slot = fields[0].Get<uint8>();
-            if (slot == fromEquipSlot)
-            {
-                fromItemGUIDCounter = fields[1].Get<uint32>();
-                fromItemTemplate = sObjectMgr->GetItemTemplate(fields[2].Get<uint32>());
-            }
-            else
-            {
-                toItemGUIDCounter = fields[1].Get<uint32>();
-                toItemTemplate = sObjectMgr->GetItemTemplate(fields[2].Get<uint32>());
-            }
-        } while (storedResult->NextRow());
-    }
-    if (fromItemGUIDCounter == 0 || fromItemTemplate == nullptr)
-    {
-        errorTextOut = "There is no stored item in that slot.";
-        return false;
-    }
-    if (CanItemGoIntoStorageSlot(fromItemTemplate, toEquipSlot) == false)
-    {
-        errorTextOut = "That item cannot go into that equipment slot.";
-        return false;
-    }
-    if (toItemGUIDCounter != 0 && (toItemTemplate == nullptr || CanItemGoIntoStorageSlot(toItemTemplate, fromEquipSlot) == false))
-    {
-        errorTextOut = "The stored items cannot swap slots.";
-        return false;
-    }
-
-    // Simulate the resulting main/off hand pair so a two-hander never ends up alongside an off hand item
-    if (fromEquipSlot == EQUIPMENT_SLOT_MAINHAND || fromEquipSlot == EQUIPMENT_SLOT_OFFHAND || toEquipSlot == EQUIPMENT_SLOT_MAINHAND || toEquipSlot == EQUIPMENT_SLOT_OFFHAND)
-    {
-        ItemTemplate const* resultingTemplates[2] = { nullptr, nullptr }; // 0 = main hand, 1 = off hand
-        QueryResult handsResult = CharacterDatabase.Query("SELECT CI.`slot`, II.`itemEntry` FROM `mod_everquest_character_class_inventory` CI INNER JOIN `item_instance` II ON II.guid = CI.item WHERE CI.`guid` = {} AND CI.`eqclass` = {} AND CI.`bag` = 0 AND CI.`slot` IN ({}, {})", playerGUIDCounter, eqClassID, EQUIPMENT_SLOT_MAINHAND, EQUIPMENT_SLOT_OFFHAND);
-        if (handsResult)
-        {
-            do
-            {
-                Field* fields = handsResult->Fetch();
-                resultingTemplates[fields[0].Get<uint8>() == EQUIPMENT_SLOT_MAINHAND ? 0 : 1] = sObjectMgr->GetItemTemplate(fields[1].Get<uint32>());
-            } while (handsResult->NextRow());
-        }
-        if (fromEquipSlot == EQUIPMENT_SLOT_MAINHAND)
-            resultingTemplates[0] = toItemTemplate; // The displaced item (or nothing) swaps back into the vacated slot
-        else if (fromEquipSlot == EQUIPMENT_SLOT_OFFHAND)
-            resultingTemplates[1] = toItemTemplate;
-        if (toEquipSlot == EQUIPMENT_SLOT_MAINHAND)
-            resultingTemplates[0] = fromItemTemplate;
-        else if (toEquipSlot == EQUIPMENT_SLOT_OFFHAND)
-            resultingTemplates[1] = fromItemTemplate;
-        if (resultingTemplates[0] != nullptr && resultingTemplates[0]->InventoryType == INVTYPE_2HWEAPON && resultingTemplates[1] != nullptr)
-        {
-            errorTextOut = "A stored two-handed weapon cannot be paired with an off hand item.";
-            return false;
-        }
-    }
-
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-    transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot IN ({}, {})", playerGUIDCounter, eqClassID, fromEquipSlot, toEquipSlot);
-    transaction->Append("INSERT INTO mod_everquest_character_class_inventory (guid, class, eqclass, bag, slot, item) VALUES ({}, {}, {}, 0, {}, {})", playerGUIDCounter, player->getClass(), eqClassID, toEquipSlot, fromItemGUIDCounter);
-    if (toItemGUIDCounter != 0)
-        transaction->Append("INSERT INTO mod_everquest_character_class_inventory (guid, class, eqclass, bag, slot, item) VALUES ({}, {}, {}, 0, {}, {})", playerGUIDCounter, player->getClass(), eqClassID, fromEquipSlot, toItemGUIDCounter);
-
-    CharacterDatabase.DirectCommitTransaction(transaction);
-    return true;
-}
-
-bool EverQuestMod::SwapSecondaryClassStorageItemWithLiveEquipment(Player* player, uint8 eqClassID, uint8 storageEquipSlot, uint8 liveEquipSlot, std::string& errorTextOut)
-{
-    if (IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == false)
-    {
-        errorTextOut = "That is not one of your inactive secondary EQ classes.";
-        return false;
-    }
-    if (IsEquipmentStorageCommitPendingForPlayer(player) == true)
-    {
-        errorTextOut = "Your previous equipment change is still processing, try again in a moment.";
-        return false;
-    }
-    if (IsStorageEquipSlot(storageEquipSlot) == false || IsStorageEquipSlot(liveEquipSlot) == false)
-    {
-        errorTextOut = "That is not a valid equipment slot.";
-        return false;
-    }
-
-    uint32 playerGUIDCounter = player->GetGUID().GetCounter();
-
-    uint32 storedItemGUIDCounter = 0;
-    QueryResult storedResult = CharacterDatabase.Query("SELECT item FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, storageEquipSlot);
-    if (storedResult)
-        storedItemGUIDCounter = storedResult->Fetch()[0].Get<uint32>();
-    Item* liveItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, liveEquipSlot);
-    if (storedItemGUIDCounter == 0 && liveItem == nullptr)
-    {
-        errorTextOut = "There is no item to move.";
-        return false;
-    }
-
-    Item* storedItem = nullptr;
-    if (storedItemGUIDCounter != 0)
-    {
-        storedItem = LoadDetachedItemForPlayer(storedItemGUIDCounter, player);
-        if (storedItem == nullptr)
-        {
-            errorTextOut = "The stored item could not be loaded.";
-            return false;
-        }
-    }
-    if (liveItem != nullptr)
-    {
-        ItemTemplate const* liveItemTemplate = liveItem->GetTemplate();
-        if (CanItemGoIntoStorageSlot(liveItemTemplate, storageEquipSlot) == false)
-        {
-            delete storedItem;
-            errorTextOut = "Your equipped item cannot be stored in that slot.";
-            return false;
-        }
-        if (storageEquipSlot != LIGHT_SOURCE_SLOT && IsItemEQClassAllowedForPlayerSecondaryClass(player, eqClassID, liveItem->GetEntry()) == false)
-        {
-            delete storedItem;
-            errorTextOut = "Your equipped item cannot be used by a " + GetEQClassStringFromID(eqClassID) + ".";
-            return false;
-        }
-        uint8 secondaryClassLevel = 0;
-        if (storageEquipSlot != LIGHT_SOURCE_SLOT && IsItemRequiredLevelMetByPlayerSecondaryClass(player, eqClassID, liveItemTemplate, secondaryClassLevel) == false)
-        {
-            delete storedItem;
-            errorTextOut = GetSecondaryClassRequiredLevelErrorText(eqClassID, secondaryClassLevel, liveItemTemplate->RequiredLevel, "Your equipped item");
-            return false;
-        }
-        // A two-hander entering storage main hand demands an empty stored off hand (the type check above already forces storageEquipSlot to be the main hand for a two-hander)
-        if (liveItemTemplate->InventoryType == INVTYPE_2HWEAPON)
-        {
-            QueryResult offHandResult = CharacterDatabase.Query("SELECT item FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, EQUIPMENT_SLOT_OFFHAND);
-            if (offHandResult)
-            {
-                delete storedItem;
-                errorTextOut = "Remove the stored off hand item before storing a two-handed weapon.";
-                return false;
-            }
-        }
-
-        // And an off hand item cannot enter an empty storage off hand slot alongside a stored two-handed main hand (when the slot was occupied, the storage invariant already rules a 2H main hand out)
-        if (storageEquipSlot == EQUIPMENT_SLOT_OFFHAND && storedItem == nullptr)
-        {
-            QueryResult mainHandResult = CharacterDatabase.Query("SELECT II.itemEntry FROM mod_everquest_character_class_inventory CI INNER JOIN item_instance II ON II.guid = CI.item WHERE CI.guid = {} AND CI.eqclass = {} AND CI.bag = 0 AND CI.slot = {}", playerGUIDCounter, eqClassID, EQUIPMENT_SLOT_MAINHAND);
-            if (mainHandResult)
-            {
-                ItemTemplate const* mainHandTemplate = sObjectMgr->GetItemTemplate(mainHandResult->Fetch()[0].Get<uint32>());
-                if (mainHandTemplate != nullptr && mainHandTemplate->InventoryType == INVTYPE_2HWEAPON)
-                {
-                    errorTextOut = "Remove the stored two-handed weapon before storing an off hand item.";
-                    return false;
-                }
-            }
-        }
-    }
-
-    uint16 equipDestination = 0;
-    ItemPosCountVec lightSlotDestination;
-    if (storedItem != nullptr)
-    {
-        // The light source slot is storage: its item is stored there, not equipped
-        InventoryResult equipResult = liveEquipSlot == LIGHT_SOURCE_SLOT
-            ? player->CanStoreItem(INVENTORY_SLOT_BAG_0, LIGHT_SOURCE_SLOT, lightSlotDestination, storedItem, liveItem != nullptr)
-            : player->CanEquipItem(liveEquipSlot, equipDestination, storedItem, liveItem != nullptr);
-        if (equipResult != EQUIP_ERR_OK)
-        {
-            player->SendEquipError(equipResult, storedItem, nullptr);
-            delete storedItem;
-            errorTextOut = "";
-            return false;
-        }
-    }
-
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-    AppendCharacterRowLockAnchor(transaction, playerGUIDCounter);
-
-    // Pull the displaced live item off the character and detach it into the storage rows
-    uint32 liveItemGUIDCounter = 0;
-    if (liveItem != nullptr)
-    {
-        liveItemGUIDCounter = liveItem->GetGUID().GetCounter();
-        player->MoveItemFromInventory(INVENTORY_SLOT_BAG_0, liveEquipSlot, true);
-        liveItem->FSetState(ITEM_NEW);
-        liveItem->SaveToDB(transaction);
-        Item::DeleteFromInventoryDB(transaction, liveItemGUIDCounter);
-    }
-
-    transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE guid = {} AND eqclass = {} AND bag = 0 AND slot = {}", playerGUIDCounter, eqClassID, storageEquipSlot);
-    if (liveItem != nullptr)
-    {
-        transaction->Append("DELETE FROM mod_everquest_character_class_inventory WHERE item = {}", liveItemGUIDCounter);
-        transaction->Append("INSERT INTO mod_everquest_character_class_inventory (guid, class, eqclass, bag, slot, item) VALUES ({}, {}, {}, 0, {}, {})", playerGUIDCounter, player->getClass(), eqClassID, storageEquipSlot, liveItemGUIDCounter);
-    }
-
-    if (storedItem != nullptr)
-    {
-        storedItem->SetState(ITEM_UNCHANGED);
-        if (liveEquipSlot == LIGHT_SOURCE_SLOT)
-            player->MoveItemToInventory(lightSlotDestination, storedItem, true);
-        else
-            player->EquipItem(equipDestination, storedItem, true);
-    }
-
-    player->SaveInventoryAndGoldToDB(transaction);
-
-    QueuePendingEquipmentStorageTransaction(player, eqClassID, transaction);
-
-    if (liveItem != nullptr)
-        delete liveItem;
-    return true;
-}
-
-// Sends the stored equipment of one of the player's non-active secondary classes to the client UI (the Secondary Class Equipment window) as a hidden addon message.
-// Payload (after the "EQCLASSEQUIP\t" prefix the 3.3.5 client strips): H|<classId>|<className> ~S|<slot>|<itemEntry>|<randomPropertyId>|<permEnchant>   (one per stored equipment slot)
-void EverQuestMod::SendClassEquipmentAddonMessageToPlayer(Player* player, uint8 eqClassID)
-{
-    if (player == nullptr)
-        return;
-
-    std::ostringstream payload;
-    payload << "H|" << uint32(eqClassID) << "|" << GetEQClassStringFromID(eqClassID);
-
-    QueryResult queryResult = CharacterDatabase.Query("SELECT CI.`slot`, II.`itemEntry`, II.`randomPropertyId`, II.`enchantments` FROM `mod_everquest_character_class_inventory` CI INNER JOIN `item_instance` II ON II.guid = CI.item WHERE CI.`guid` = {} AND CI.`eqclass` = {} AND CI.`bag` = 0 AND (CI.`slot` <= 18 OR CI.`slot` = {}) ORDER BY CI.`slot`", player->GetGUID().GetCounter(), eqClassID, LIGHT_SOURCE_SLOT);
-    if (queryResult)
-    {
-        do
-        {
-            Field* fields = queryResult->Fetch();
-            uint8 slot = fields[0].Get<uint8>();
-            uint32 itemEntry = fields[1].Get<uint32>();
-            int32 randomPropertyID = fields[2].Get<int32>();
-            string enchantString = fields[3].Get<string>();
-
-            // Only the permanent enchant matters for the tooltip link
-            std::vector<std::string_view> tokens = Acore::Tokenize(enchantString, ' ', false);
-            uint32 permEnchant = 0;
-            if (tokens.size() > PERM_ENCHANTMENT_SLOT * MAX_ENCHANTMENT_OFFSET)
-                permEnchant = Acore::StringTo<uint32>(tokens[PERM_ENCHANTMENT_SLOT * MAX_ENCHANTMENT_OFFSET]).value_or(0);
-
-            payload << "~S|" << uint32(slot) << "|" << itemEntry << "|" << randomPropertyID << "|" << permEnchant;
-        } while (queryResult->NextRow());
-    }
-
-    std::string addonMessage = "EQCLASSEQUIP\t" + payload.str();
-    WorldPacket data;
-    ChatHandler::BuildChatPacket(data, CHAT_MSG_SYSTEM, LANG_ADDON, nullptr, nullptr, addonMessage);
-    player->SendDirectMessage(&data);
 }
 
 static const char* GetTrackingCompassDirection(float angle)

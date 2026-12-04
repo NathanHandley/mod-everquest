@@ -141,6 +141,11 @@ public:
             return false;
         }
 
+        // MW-DEV stage 8 chunk 8.2 (research 12 section 4.1): an item worn in a class's slot (one whose world has a class handler and whose inventory
+        // type maps to a group) is judged by the core, by the class that owns the slot (Player::CanClassWearItem, which asks Norrath's ClassMayWearItem
+        // for an EverQuest class).  The module's own class test is left for what goes in no class's slot (a bag in a bag slot)
+        if (player->IsItemJudgedByClass(pItem->GetTemplate()) == true)
+            return true;
         if (EverQuest->IsItemEQClassAllowedForPlayer(player, pItem->GetEntry()) == true)
             return true;
 
@@ -1121,9 +1126,11 @@ public:
             // Give a hearthstone if configured to do so, since the EQ start items don't include one
             EverQuest->AddHearthstoneForNewCharacter(player);
 
-            // Give start items for both of the EQ classes the character begins with
-            EverQuest->GrantClassStartItemsForPlayer(player, EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase);
-            EverQuest->GrantClassStartItemsForPlayer(player, EverQuest->GetCurrentSecondEQClassForPlayer(player));
+            // Give start items for the EQ classes the character begins with.  MW-DEV stage 8 chunk 8.2: the class set's (a Norrath Primary, the Secondary
+            // SetInitialEQClassesForPlayer just put on the record, the Bonus the core derives with it), never the class byte's class map base: since D17
+            // a WoW class with no Secondary has no EverQuest class, and could use no class scroll (W4)
+            for (EverQuestMod::EverQuestPlayerEQClass const& eqClass : EverQuest->GetEQClassesForPlayer(player, false))
+                EverQuest->GrantClassStartItemsForPlayer(player, eqClass.EQClassID);
         }
 
         // Vah Shir Instincts go with the people, which a race change can move a character into or out of

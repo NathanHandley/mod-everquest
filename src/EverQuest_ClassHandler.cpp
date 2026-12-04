@@ -48,10 +48,17 @@ using namespace std;
 // (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
 // AddClassSwitchDerivedAuras (stage 6 chunk 6.5) names the class auras the module works out itself, which no class combination parks.
 // OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
+// GetEquipmentGroupMask and ClassMayWearItem (stage 8 chunk 8.2, MWDevNotes research 12 sections 4.1 and 4.2) are Norrath's equipment answers: an
+// EverQuest class has the stock groups 0 to 18 but the shirt (3) and the tabard (18) (the owner's Y10; Face and Arms, 19 and 20, come with chunk 8.5),
+// and may wear an item whose AllowedEQClassMask is 0 (or which has no module row) or names it, and whose proficiency line it can have
+// (MWClassMgr::CanClassHaveSkill, which asks ClassOwnsSkill below: a line no EverQuest class owns, such as Cloth, every class can have).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
 // only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the class aura spell ids, the
-// SkillLineAbility store).  The handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread.  The switch
+// SkillLineAbility store).  The handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread; nor do
+// GetEquipmentGroupMask and ClassMayWearItem (stage 8 chunk 8.2), which the core asks on players' map threads at any time: they read a constant, the
+// item class masks Build copies from mod_everquest_item_template (ItemTemplatesByEntryID, loaded once at startup before Build and never reloaded) and
+// the core's skill ownership (startup data).  The switch
 // calls touch only the player's own state (its controller cache entry, its class aura state) on the player's thread, and read the database
 class EverQuestNorrathClassHandler : public MWClassWorldHandler
 {
@@ -146,6 +153,44 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
+    }
+
+    // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and
+    // the tabard (18): an all-EverQuest character has neither (the owner's Y10, D147).  Face (19) and Arms (20) come with chunk 8.5.  A constant: any thread
+    uint32 GetEquipmentGroupMask(uint16 classId) const override
+    {
+        if (classId == EQ_EQCLASS_NONE || classId > EQ_EQCLASS_HIGHEST_ID)
+            return 0;
+        return EQ_NORRATH_EQUIP_GROUP_MASK;
+    }
+
+    // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): whether an EverQuest class may wear an item in its own slot.  The item's
+    // AllowedEQClassMask is 0, or the item has no mod_everquest_item_template row (110451 to 110453, the start outfit pieces), or the mask names the
+    // class; and when the item has a proficiency line (ItemTemplate::GetSkill), the class can have it (MWClassMgr::CanClassHaveSkill: the class owns the
+    // line by its mod_everquest_playerautolearnskills rows, or no EverQuest class owns it, as Cloth).  Whether the CHARACTER has the line, the required
+    // level, skill, spell and reputation stay the core's tests (Player::CanClassWearItem, Player::CanUseItem).  The core asks this on the player's map
+    // thread (and the world thread for a GM command or a login); it reads the startup copy of the class masks and startup skill data only
+    bool ClassMayWearItem(Player const* /*player*/, uint16 classId, ItemTemplate const* proto, std::string* reason) const override
+    {
+        if (proto == nullptr || classId == EQ_EQCLASS_NONE || classId > EQ_EQCLASS_HIGHEST_ID)
+            return false;
+        auto maskItr = ItemEQClassMask.find(proto->ItemId);
+        if (maskItr != ItemEQClassMask.end() && (maskItr->second & (1u << (classId - 1))) == 0)
+        {
+            if (reason != nullptr)
+                *reason = Acore::StringFormat("the item is for other EverQuest classes (class mask {})", maskItr->second);
+            return false;
+        }
+        if (uint32 skillID = proto->GetSkill())
+        {
+            if (sMWClassMgr->CanClassHaveSkill(MWClassId(MW_WORLD_NORRATH, classId), skillID) == false)
+            {
+                if (reason != nullptr)
+                    *reason = Acore::StringFormat("that class cannot have its proficiency (skill line {})", skillID);
+                return false;
+            }
+        }
+        return true;
     }
 
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy
@@ -315,6 +360,15 @@ public:
         LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants, {} class aura spells), {} skill lines "
             "(lines 39 and 633 for the Rogue, 163 for the Ranger, with their spells); {} class spell level registrations",
             SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, classAuraSpellCount, SkillClassMask.size(), levelRowCount);
+
+        // MW-DEV stage 8 chunk 8.2: the items limited to some EverQuest classes, for ClassMayWearItem (mod_everquest_item_template is loaded before this,
+        // at the same startup, and never reloaded)
+        ItemEQClassMask.clear();
+        for (auto const& itemPair : everQuest->ItemTemplatesByEntryID)
+            if (itemPair.second.AllowedEQClassMask != 0)
+                ItemEQClassMask[itemPair.first] = itemPair.second.AllowedEQClassMask;
+        LOG_INFO("module.EverQuest", "EverQuestMod Norrath equipment answers: groups 0x{:X} for every EverQuest class; {} items limited to some EverQuest classes",
+            uint32(EQ_NORRATH_EQUIP_GROUP_MASK), ItemEQClassMask.size());
     }
 
 private:
@@ -333,6 +387,10 @@ private:
     unordered_map<uint32, uint32> SpellClassMask;  // Spell -> EQ class mask (bit eqclass - 1)
     unordered_map<uint32, uint32> SkillClassMask;  // Skill line -> EQ class mask
     unordered_map<uint32, uint32> RulingTwoSkillClassMask;  // Skill line -> EQ class mask, for the lines of ruling 2 only
+    unordered_map<uint32, uint32> ItemEQClassMask;  // Item entry -> AllowedEQClassMask, for the items with one that is not 0 (stage 8 chunk 8.2)
+
+    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard
+    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = 0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD));
 };
 
 static EverQuestNorrathClassHandler NorrathClassHandler;
@@ -743,9 +801,10 @@ bool EverQuestMod::IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTe
         return true;
     uint32 allowedEQClassMask = itemTemplateItr->second.AllowedEQClassMask;
 
-    // MW-DEV stage 5b (chunk 5b.2): the character's EQ classes with a WoW Primary's class map base (GetEQClassesForPlayer, for a permission).  The best
-    // level of them decides; the order only names eqClassOut on a tie
-    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
+    // MW-DEV stage 8 chunk 8.2: the EverQuest classes of the class set (a Norrath Primary, the Secondary, the Bonus; GetEQClassesForPlayer without the
+    // permission clause), the same classes IsItemEQClassAllowedForPlayer asks, never a WoW Primary's class map base.  The best level of them decides; the
+    // order only names eqClassOut on a tie
+    for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, false))
     {
         uint8 eqClassID = eqClass.EQClassID;
         if ((allowedEQClassMask & (1u << (eqClassID - 1))) == 0)

@@ -175,6 +175,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_EQCLASS_ENCHANTER                        14
 #define EQ_EQCLASS_BEASTLORD                        15
 #define EQ_EQCLASS_HIGHEST_ID                       15 // used by eqadvrestore, needed because "None" is an actual slot
+#define EQ_EQCLASS_ALL_MASK                         ((1u << EQ_EQCLASS_HIGHEST_ID) - 1) // An AllowedEQClassMask naming every EverQuest class (32767)
 
 #define EQ_BASHKICKSTUN_BASE_CHANCE                 45
 #define EQ_BASHKICKSTUN_BASE_CHANCE_ABOVE_LEVEL_60  40
@@ -1940,6 +1941,10 @@ struct EverQuestPlayerControllerData
     // Primary for the visible gear patch, which runs while ANOTHER player's update is built: written by SyncControllerFromClassRecordForPlayer on this
     // player's own thread and read by TryGetGearSwapPlayerState, both under RuntimeStateMutex
     uint8 PrimaryNorrathEQClass = 0;
+    // MW-DEV stage 8 chunk 8.2: the same copy of the class set's Secondary and Bonus when they are Norrath classes (else EQ_EQCLASS_NONE), so the
+    // stand-ins take the wearer's EverQuest classes from its class set (CacheClassSetEQClassesForPlayer writes all three, under RuntimeStateMutex)
+    uint8 SecondaryNorrathEQClass = 0;
+    uint8 BonusNorrathEQClass = 0;
     uint8 DruidFormBear = EQ_DRUID_FORM_BEAR_FACTION_DEFAULT;
     uint8 DruidFormCat = EQ_DRUID_FORM_CAT_FACTION_DEFAULT;
     uint8 DruidFormTravel = EQ_DRUID_FORM_TRAVEL_AZEROTH_CHEETAH;
@@ -2508,8 +2513,10 @@ public:
     bool IsItemTemplateIDAnEQItemTemplateID(uint32 itemTemplateID);
     bool IsSpellIDAnEQSpellID(uint32 spellID); // In Norrath by ID (the core's world), whether or not the module has a row for it (IsSpellAnEQSpell)
     void LoadItemWoWToEQSwapData();
-    // primaryNorrathEQClassID (when given): PrimaryNorrathEQClass of the controller cache (MW-DEV stage 5b)
-    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID = nullptr);
+    // The wearer's EverQuest classes from the controller cache's copy of its class set (MW-DEV stage 8 chunk 8.2): secondEQClassID the Secondary's
+    // (SecondaryNorrathEQClass), primaryNorrathEQClassID (when given) the Primary's (PrimaryNorrathEQClass, stage 5b), bonusEQClassID (when given) the
+    // Bonus's (BonusNorrathEQClass); EQ_EQCLASS_NONE for a slot that is empty or holds a class of another world
+    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID = nullptr, uint8* bonusEQClassID = nullptr);
     uint32 GetGearSwapItemTemplateIDForWornItem(uint32 wearingPlayerGUIDCounter, uint8 rolledEQClassID, uint8 fallbackEQClassID, uint8 equipSlot, uint32 itemTemplateID);
     void PatchVisibleGearFieldsInValuesUpdate(Player* wearingPlayer, ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPointers& posPointers);
     void SetAuctionUsableFilterActiveForPlayer(ObjectGuid playerGUID, bool active);
@@ -2786,7 +2793,6 @@ public:
     bool IsCarriedLightSpell(uint32 spellID);
     void ValidateCarriedLightSpells();
     uint8 GetCarriedLightTypeForItemTemplateID(uint32 itemTemplateID);
-    bool CanItemGoIntoStorageSlot(ItemTemplate const* itemTemplate, uint8 equipSlot);
     uint8 GetCarriedLightLevelForLightType(uint8 lightType);
     uint8 CalculateCarriedLightTypeForPlayer(Player* player);
     uint8 CalculateCarriedLightTypeForItemTemplateIDs(const vector<uint32>& itemTemplateIDs);
@@ -3400,6 +3406,9 @@ public:
     // login's initial classes; SyncControllerFromClassRecordForPlayer puts the record's class in the controller cache and the mirror
     void SyncClassRecordSecondaryForPlayer(Player* player);
     void SyncControllerFromClassRecordForPlayer(Player* player, bool atLogin);
+    // MW-DEV stage 8 chunk 8.2: the class set's Norrath Primary, Secondary and Bonus into the controller cache for the visible gear stand-ins (on the
+    // player's own thread; written under RuntimeStateMutex).  Called by both functions above
+    void CacheClassSetEQClassesForPlayer(Player* player);
     void WriteSecondaryClassMirrorForPlayer(Player* player);
     // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler).
     // CanSwitchNorrathClassForPlayer is in EverQuest_ClassHandler.cpp (stage 4, step 0a: the slot and the whole request)
@@ -3439,25 +3448,16 @@ public:
     // At startup only, after the module's tables load
     void RegisterClassOwnershipData();
 
-    // The Secondary Class Equipment window (.class equipinfo/equipset/equipremove/equipmove/equipswap) is closed from stage 3a-2 until stage 8 (DESIGN.md B.0)
-    bool IsSecondaryClassEquipmentWindowOpen() const { return SecondaryClassEquipmentWindowOpen; }
-    bool SecondaryClassEquipmentWindowOpen = false;
-    bool IsEQClassValidEquipmentStorageTargetForPlayer(Player* player, uint8 eqClassID);
+    // The pending equipment storage commit (a transaction queued by the Adventurer restore, which chunk 8.7 rebuilds; CanSwitch waits for it).  The
+    // Secondary Class Equipment window that also used it was removed in MW-DEV stage 8 chunk 8.2 with its five .class commands and its storage
+    // functions: each class's equipment is the core's now (Player::CanClassWearItem; research 12)
     bool IsEquipmentStorageCommitPendingForPlayer(Player* player);
     void SetEquipmentStorageCommitPendingForPlayerGUID(ObjectGuid playerGUID, bool pending);
     void QueuePendingEquipmentStorageTransaction(Player* player, uint8 eqClassID, CharacterDatabaseTransaction& transaction);
     void ProcessPendingEquipmentStorageTransactions();
     void WaitForPendingEquipmentStorageCommitForPlayer(ObjectGuid playerGUID);
-    bool IsItemEQClassAllowedForPlayerSecondaryClass(Player* player, uint8 eqClassID, uint32 itemTemplateID);
-    uint8 GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqClassID);
-    bool IsItemRequiredLevelMetByPlayerSecondaryClass(Player* player, uint8 eqClassID, ItemTemplate const* itemTemplate, uint8& classLevelOut);
     void AppendCharacterRowLockAnchor(CharacterDatabaseTransaction& transaction, uint32 playerGUIDCounter);
     Item* LoadDetachedItemForPlayer(uint32 itemGUIDCounter, Player* player);
-    bool EquipItemIntoSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 clientBagID, uint8 clientSlotID, uint8 equipSlot, uint32 expectedItemTemplateID, std::string& errorTextOut);
-    bool RemoveItemFromSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 equipSlot, uint8 clientBagID, uint8 clientSlotID, bool useSpecificBagPosition, std::string& errorTextOut);
-    bool MoveItemWithinSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 fromEquipSlot, uint8 toEquipSlot, std::string& errorTextOut);
-    bool SwapSecondaryClassStorageItemWithLiveEquipment(Player* player, uint8 eqClassID, uint8 storageEquipSlot, uint8 liveEquipSlot, std::string& errorTextOut);
-    void SendClassEquipmentAddonMessageToPlayer(Player* player, uint8 eqClassID);
     void RefreshPlayerAfterSecondaryClassChange(Player* player);
     bool PerformPlayerDelete(ObjectGuid guid);
 };
