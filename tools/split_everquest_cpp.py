@@ -8,8 +8,11 @@
 #
 # It is deterministic and can be run again: a definition named in the map moves, anything else stays in EverQuest.cpp (so code another branch added
 # stays there until the map names it); a target file that exists gets the moved definitions appended, a new one starts with EverQuest.cpp's own
-# license text and include lines.  To merge a branch that still has the unsplit file with one that was split: bring this script and the map to the
-# unsplit branch, run it there, commit, then merge; both sides then hold the same files.
+# license text and include lines.  To take the split on a branch that still has the unsplit file (tried; see E:/MW/SHARED.md section 7):
+#   1. merge the commit that added this script (an ordinary merge, in the unsplit file);
+#   2. run this script and commit the result;
+#   3. git merge -s ours <the split commit>   (it records the split as merged and keeps your tree: that commit holds nothing but the split).
+# Do not split first and merge afterwards: files made separately on two branches have no common ancestor.
 #
 # It refuses (and writes nothing) when a file-private name (a static function or variable, a type defined in the .cpp) would end up in a different
 # file from one of its users: move the users together in the map, or declare the helper in EverQuest.h first.
