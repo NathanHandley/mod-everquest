@@ -247,6 +247,10 @@ uint32 EverQuestMod::GetDisciplineReuseInSecondsForPlayer(Player* player, uint32
         // The use levels are EQ's own, and on a Luclin server a player's level past EQ's cap of 60 there (WoW's go to 70) shortens nothing more, as TAKP's
         // Luclin characters stopped at 60
         uint32 level = GetEarnedLevelForPlayerEQClass(player, eqClassID);
+        // MW-DEV stage 3b-2: under the core's world level clamp every class plays at most at the Primary's play level (the Secondary and the Bonus
+        // follow it down), so the reuse is the one of the level played at.  The earned level itself stays: the class scrolls and autolearn read it
+        if (player->IsWorldLevelClamped() == true)
+            level = std::min<uint32>(level, player->GetClassEffectiveLevel(MW_CLASS_SLOT_PRIMARY));
         if ((discipline.ReuseInSeconds < EQ_DISCIPLINE_REUSE_LEVEL_CAP_BELOW_SECONDS || isLuclinServer == true) && level > EQ_DISCIPLINE_REUSE_LEVEL_CAP)
             level = EQ_DISCIPLINE_REUSE_LEVEL_CAP;
         reduction = std::max(reduction, int32(level > useLevel ? level - useLevel : 0) * EQ_DISCIPLINE_REUSE_SECONDS_PER_LEVEL);

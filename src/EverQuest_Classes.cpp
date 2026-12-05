@@ -797,8 +797,9 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
     map<uint8, uint8> levelByEQClassID;
     for (auto& playerClassInfoItem : playerClassInfoItems)
         levelByEQClassID[playerClassInfoItem.second.ClassID] = playerClassInfoItem.second.Level;
+    // MW-DEV stage 3b-2: the character's own level (GetUnclampedLevel: GetLevel() unless the core's world level clamp holds it lower)
     if (currentSecondClass == EQ_EQCLASS_NONE)
-        levelByEQClassID[currentSecondClass] = player->GetLevel();
+        levelByEQClassID[currentSecondClass] = player->GetUnclampedLevel();
 
     // Format (after the "EQCLASS\t" prefix the 3.3.5 client strips):
     //   H|<baseId>|<baseName>|<currentSecondId>|<nextSecondId>|<expPoolCurrent>|<expPoolMax>

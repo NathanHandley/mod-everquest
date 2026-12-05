@@ -1329,8 +1329,9 @@ public:
         map<uint8, uint8> levelByEQClassID;
         for (auto& playerClassInfoItem : playerClassInfoItems)
             levelByEQClassID[playerClassInfoItem.second.ClassID] = playerClassInfoItem.second.Level;
+        // MW-DEV stage 3b-2: the character's own level (GetUnclampedLevel: GetLevel() unless the core's world level clamp holds it lower)
         if (currentSecondClass == EQ_EQCLASS_NONE)
-            levelByEQClassID[currentSecondClass] = player->GetLevel();
+            levelByEQClassID[currentSecondClass] = player->GetUnclampedLevel();
 
         // Primary Class
         handler->PSendSysMessage("==== Primary and Secondary EQ Classes ====");
