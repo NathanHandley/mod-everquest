@@ -245,25 +245,24 @@ uint32 EverQuestMod::FindQuestStarterItemEntryForPlayer(Player* player, uint32 q
     if (player == nullptr || questID == 0)
         return 0;
 
-    for (uint8 slotIndex = EQUIPMENT_SLOT_START; slotIndex < INVENTORY_SLOT_ITEM_END; ++slotIndex)
+    for (uint8 slotIndex = EQUIPMENT_SLOT_START; slotIndex < EQUIPMENT_SLOT_END; ++slotIndex)
     {
         Item* heldItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slotIndex);
         if (heldItem != nullptr && heldItem->GetTemplate() != nullptr && heldItem->GetTemplate()->StartQuest == questID)
             return heldItem->GetEntry();
     }
-    for (uint8 bagSlotIndex = INVENTORY_SLOT_BAG_START; bagSlotIndex < INVENTORY_SLOT_BAG_END; ++bagSlotIndex)
+    // MW-DEV stage 9 chunk 9.7: the bags are the four carried inventories, every loaded one, walked by the core's iterator (each one's backpack, its bags
+    // and their contents; the selected one first is not needed: only the entry is wanted).  Not a count by entry: the item is told by its template's
+    // StartQuest.  The core's quest-source take (DestroyItemCount) reaches all four too, so the item noted here is the one it takes.  The player's thread
+    uint32 starterEntry = 0;
+    player->ForEachCarriedItem(uint8((1u << MW_CARRIED_INVENTORY_COUNT) - 1), [&](Item* heldItem, uint8 /*inventory*/)
     {
-        Bag* heldBag = player->GetBagByPos(bagSlotIndex);
-        if (heldBag == nullptr)
-            continue;
-        for (uint32 bagIndex = 0; bagIndex < heldBag->GetBagSize(); ++bagIndex)
-        {
-            Item* heldItem = player->GetItemByPos(bagSlotIndex, static_cast<uint8>(bagIndex));
-            if (heldItem != nullptr && heldItem->GetTemplate() != nullptr && heldItem->GetTemplate()->StartQuest == questID)
-                return heldItem->GetEntry();
-        }
-    }
-    return 0;
+        if (heldItem->GetTemplate() == nullptr || heldItem->GetTemplate()->StartQuest != questID)
+            return true;
+        starterEntry = heldItem->GetEntry();
+        return false;
+    });
+    return starterEntry;
 }
 
 void EverQuestMod::ReturnRefusedQuestStarterItemToPlayer(Player* player, uint32 itemEntry)

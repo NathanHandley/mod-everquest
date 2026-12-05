@@ -70,10 +70,14 @@ static std::string GetEquipmentSlotNameFromSlot(uint8 equipSlot)
 //   - the stock equipment slots (the active item of each group, its owner the class its choice names) and the class containers of the active classes
 //     (client containers 125 to 127: every other item of an active class; a Face or Arms item there may be IN EFFECT): taken here, by the Player's own
 //     calls (MoveItemFromInventory, Player::RemoveClassContainerItem), so the stats, the equip spells and the record of items in effect follow;
-//   - the backpack, the keyring and the equipped bags with their contents (contents before bags; a bag that is not EverQuest's but still holds EverQuest
-//     items has them moved elsewhere in the bags first, and stays with a note when they have nowhere to go): taken here, as before;
-//   - every class the character holds that is not active: its set is its character_world_item kind 1 rows, taken through the core
-//     (Player::PrepareClassEquipmentMail, its rules: CollectNonEverQuestItemsFromStoredClassSets);
+//   - the keyring: taken here, as before;
+//   - MW-DEV stage 9 chunk 9.7: the four carried inventories (EverQuest_AdventurerRestoreBags.cpp): every LOADED one (the selected one in the stock
+//     carried slots and each other one at its holder and held bag addresses), contents before bags; a bag that is not EverQuest's but still holds
+//     EverQuest items has them moved to empty places of the SAME inventory first (never the bag being emptied), and stays with a note when they have
+//     nowhere to go;
+//   - every class the character holds that is not active: its set is its character_world_item kind 1 rows, and (chunk 9.7) its stored carried
+//     inventory its mw_character_inventory rows, taken through the core (Player::PrepareClassEquipmentMail with withInventory, its rules and its bag
+//     rule: CollectNonEverQuestItemsFromStoredClassSets);
 //   - NOT taken: the bank (its slots and bags), the mailbox, the auction house, the light source slot (the character's own, never a class's), another
 //     world's worn equipment (Ragnarok's world containers), the currency and buyback slots, and an item left in a pre-rewrite profile
 //     (mod_everquest_character_class_inventory is read only): the answer names what of those it saw.
@@ -108,34 +112,14 @@ void EverQuestMod::CollectNonEverQuestItemsFromLiveInventory(Player* player, vec
         positionsToStrip.push_back(std::make_pair(std::make_pair(uint8(INVENTORY_SLOT_BAG_0), equipSlot), "worn, " + GetEquipmentSlotNameFromSlot(equipSlot) + ", by the " + owner));
     }
 
-    for (uint8 backpackSlot = INVENTORY_SLOT_ITEM_START; backpackSlot < INVENTORY_SLOT_ITEM_END; backpackSlot++)
-    {
-        Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, backpackSlot);
-        if (item == nullptr || IsItemTemplateIDAnEQItemTemplateID(item->GetEntry()) == true)
-            continue;
-        positionsToStrip.push_back(std::make_pair(std::make_pair(uint8(INVENTORY_SLOT_BAG_0), backpackSlot), "backpack"));
-    }
-
+    // MW-DEV stage 9 chunk 9.7: the backpack, the bags and their contents are the four carried inventories now, walked by the core's iterator
+    // (CollectNonEverQuestItemsFromCarriedContents, below); the keyring is the character's own, in no inventory, walked here as before
     for (uint8 keyringSlot = KEYRING_SLOT_START; keyringSlot < KEYRING_SLOT_END; keyringSlot++)
     {
         Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, keyringSlot);
         if (item == nullptr || IsItemTemplateIDAnEQItemTemplateID(item->GetEntry()) == true)
             continue;
         positionsToStrip.push_back(std::make_pair(std::make_pair(uint8(INVENTORY_SLOT_BAG_0), keyringSlot), "keyring"));
-    }
-
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; bagSlot++)
-    {
-        Bag* bag = player->GetBagByPos(bagSlot);
-        if (bag == nullptr)
-            continue;
-        for (uint32 bagIndex = 0; bagIndex < bag->GetBagSize(); bagIndex++)
-        {
-            Item* item = player->GetItemByPos(bagSlot, uint8(bagIndex));
-            if (item == nullptr || IsItemTemplateIDAnEQItemTemplateID(item->GetEntry()) == true)
-                continue;
-            positionsToStrip.push_back(std::make_pair(std::make_pair(bagSlot, uint8(bagIndex)), "bag in slot " + std::to_string(uint32(bagSlot - INVENTORY_SLOT_BAG_START + 1))));
-        }
     }
 
     for (auto const& positionToStrip : positionsToStrip)
@@ -150,6 +134,9 @@ void EverQuestMod::CollectNonEverQuestItemsFromLiveInventory(Player* player, vec
         strippedItem.StrippedItem = item;
         strippedItems.push_back(strippedItem);
     }
+
+    // MW-DEV stage 9 chunk 9.7: every loaded carried inventory's items that are not EverQuest's and are no bag at a bag place (the bags come last, below)
+    CollectNonEverQuestItemsFromCarriedContents(player, strippedItems, report, transaction);
 
     // The class containers of the active classes (groups 0 to 20): the core takes the item out (its effects off if it was in effect, which only an
     // EverQuest Face or Arms item can be) and deletes its row in this transaction
@@ -174,53 +161,21 @@ void EverQuestMod::CollectNonEverQuestItemsFromLiveInventory(Player* player, vec
         }
     }
 
-    // Equipped bags come last, now that everything non-EverQuest inside them is gone
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; bagSlot++)
-    {
-        Bag* bag = player->GetBagByPos(bagSlot);
-        if (bag == nullptr || IsItemTemplateIDAnEQItemTemplateID(bag->GetEntry()) == true)
-            continue;
-
-        // Whatever EverQuest gear is still inside needs somewhere else to live before the bag can go
-        bool everyRemainingItemRelocated = true;
-        for (uint32 bagIndex = 0; bagIndex < bag->GetBagSize(); bagIndex++)
-        {
-            Item* remainingItem = player->GetItemByPos(bagSlot, uint8(bagIndex));
-            if (remainingItem == nullptr)
-                continue;
-
-            ItemPosCountVec relocationDestination;
-            if (player->CanStoreItem(NULL_BAG, NULL_SLOT, relocationDestination, remainingItem, true) != EQUIP_ERR_OK)
-            {
-                everyRemainingItemRelocated = false;
-                break;
-            }
-            player->MoveItemFromInventory(bagSlot, uint8(bagIndex), true);
-            remainingItem->SetState(ITEM_UNCHANGED);
-            player->MoveItemToInventory(relocationDestination, remainingItem, true);
-        }
-
-        if (everyRemainingItemRelocated == false)
-        {
-            report.Notes.push_back("Left the container '" + bag->GetTemplate()->Name1 + "' in bag slot " + std::to_string(uint32(bagSlot - INVENTORY_SLOT_BAG_START + 1)) + " in place, as the EverQuest items inside it had nowhere else to go.");
-            continue;
-        }
-
-        EverQuestAdventurerStrippedItem strippedItem;
-        strippedItem.SourceDescription = "equipped container, bag slot " + std::to_string(uint32(bagSlot - INVENTORY_SLOT_BAG_START + 1));
-        strippedItem.WasLiveOnPlayer = true;
-        player->MoveItemFromInventory(INVENTORY_SLOT_BAG_0, bagSlot, true);
-        strippedItem.StrippedItem = bag;
-        strippedItems.push_back(strippedItem);
-    }
+    // MW-DEV stage 9 chunk 9.7: the bags of every loaded carried inventory come last, now that everything non-EverQuest inside them is gone (their
+    // EverQuest items moved to empty places of the same inventory, all or none, never into the bag being emptied: EverQuest_AdventurerRestoreBags.cpp)
+    CollectNonEverQuestBagsFromCarriedInventories(player, strippedItems, report, transaction);
 }
 
 // Every class the character holds that is not active, with kind 1 rows: the items that are not EverQuest's, read and checked by the core (a flush, every
 // row of the class checked whatever is taken, nothing of it loaded in memory) into plans for the restore's one transaction.  False with the refusal when
 // any class's set cannot be read whole: then nothing at all is taken (a set nobody could read would be left with Azeroth items while the buff returns)
+// MW-DEV stage 9 chunk 9.7: and its stored carried inventory (withInventory), by the core's bag rule for a filter (a bag goes only when everything in it
+// goes); each mail line names where the item was (the set's place, or the stored bags' backpack, bag place or a bag), and each bag the filter named that
+// stays as its row gets a note
 bool EverQuestMod::CollectNonEverQuestItemsFromStoredClassSets(Player* player, Player* gmPlayer, std::vector<std::pair<uint8, uint32>> const& storedClasses,
-    vector<MWClassEquipmentMailPlan>& plans, std::string& refusal)
+    vector<MWClassEquipmentMailPlan>& plans, EverQuestAdventurerRestoreReport& report, std::string& refusal)
 {
+    std::vector<std::string> keptBagNotes;
     std::string const targetName = player->GetName();
     for (std::pair<uint8, uint32> const& stored : storedClasses)
     {
@@ -236,7 +191,8 @@ bool EverQuestMod::CollectNonEverQuestItemsFromStoredClassSets(Player* player, P
         spec.expireDays = 90;
         spec.classLeaves = false;
         spec.logName = "Player::PrepareClassEquipmentMail (EverQuest Adventurer restore)";
-        spec.text = [targetName, className](uint32 /*mail*/, uint32 /*mails*/, std::vector<MWClassEquipmentMailItem> const& items, std::string& subject, std::string& body)
+        spec.withInventory = true;      // MW-DEV stage 9 chunk 9.7: the class's stored carried inventory too, with the filter (the core's bag rule)
+        spec.text = [this, targetName, className](uint32 /*mail*/, uint32 /*mails*/, std::vector<MWClassEquipmentMailItem> const& items, std::string& subject, std::string& body)
         {
             subject = "EverQuest Adventurer restore: " + targetName;
             std::ostringstream mailBody;
@@ -244,8 +200,12 @@ bool EverQuestMod::CollectNonEverQuestItemsFromStoredClassSets(Player* player, P
             for (MWClassEquipmentMailItem const& mailItem : items)
             {
                 ItemTemplate const* itemTemplate = sObjectMgr->GetItemTemplate(mailItem.entry);
-                mailBody << "\n" << (itemTemplate != nullptr ? itemTemplate->Name1 : std::string("?")) << " (entry " << mailItem.entry << ") - " << className
-                    << ", stored set, " << GetEquipmentSlotNameFromSlot(mailItem.group);
+                mailBody << "\n" << (itemTemplate != nullptr ? itemTemplate->Name1 : std::string("?")) << " (entry " << mailItem.entry << ") - " << className;
+                // Chunk 9.7: where it was, by its row (an inventory item's group is only its place's slot number, never a worn place)
+                if (mailItem.source.table == MW_CLASS_MAIL_FROM_INVENTORY)
+                    mailBody << ", stored bags, " << GetAdventurerRestoreStoredInventoryPlaceText(mailItem.source);
+                else
+                    mailBody << ", stored set, " << GetEquipmentSlotNameFromSlot(mailItem.group);
             }
             body = mailBody.str();
         };
@@ -254,13 +214,18 @@ bool EverQuestMod::CollectNonEverQuestItemsFromStoredClassSets(Player* player, P
         std::string classRefusal;
         if (player->PrepareClassEquipmentMail(cls, stored.second, spec, nullptr, plan, &classRefusal) == false)
         {
-            refusal = "the stored set of its " + className + " cannot be read whole (" + classRefusal + "), so nothing was taken and nothing changed.";
+            refusal = "the stored set or bags of its " + className + " cannot be read whole (" + classRefusal + "), so nothing was taken and nothing changed.";
             plans.clear();
             return false;
         }
+        // The bags the filter named that stay as rows (noted whether or not anything of the class is taken)
+        EverQuestAdventurerRestoreReport keptReport;
+        AddAdventurerRestoreKeptStoredBagNotes(plan, className, keptReport);
+        keptBagNotes.insert(keptBagNotes.end(), keptReport.Notes.begin(), keptReport.Notes.end());
         if (plan.items.empty() == false)
             plans.push_back(std::move(plan));
     }
+    report.Notes.insert(report.Notes.end(), keptBagNotes.begin(), keptBagNotes.end());
     return true;
 }
 
@@ -292,9 +257,11 @@ void EverQuestMod::AddAdventurerRestoreNotTakenNotes(Player* player, EverQuestAd
         notTaken += ", the light source slot (empty)";
     report.Notes.push_back(notTaken + ".");
 
-    // Rows of a pre-rewrite profile whose item is in no place of the class system (live, a class's rows, the inbox, a mail, an auction, a bank)
+    // Rows of a pre-rewrite profile whose item is in no place of the class system (live, a class's rows, a class's carried inventory (MW-DEV stage 9 chunk
+    // 9.7), the inbox, a mail, an auction, a bank)
     QueryResult queryResult = CharacterDatabase.Query("SELECT storage.`eqclass`, instance.`itemEntry`, "
         "(SELECT COUNT(*) FROM `character_inventory` live WHERE live.`item` = storage.`item`) + (SELECT COUNT(*) FROM `character_world_item` world WHERE world.`item` = storage.`item`) + "
+        "(SELECT COUNT(*) FROM `mw_character_inventory` carried WHERE carried.`item` = storage.`item`) + "
         "(SELECT COUNT(*) FROM `mw_character_combo_inventory` inbox WHERE inbox.`item` = storage.`item`) + (SELECT COUNT(*) FROM `mail_items` mailed WHERE mailed.`item_guid` = storage.`item`) + "
         "(SELECT COUNT(*) FROM `auctionhouse` auction WHERE auction.`itemguid` = storage.`item`) + (SELECT COUNT(*) FROM `account_bank_item` accountBank WHERE accountBank.`item` = storage.`item`) + "
         "(SELECT COUNT(*) FROM `guild_bank_item` guildBank WHERE guildBank.`item_guid` = storage.`item`) "
@@ -445,6 +412,14 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
         reportOut.FailureReason = "A trade window is open. Try again once it is closed. Nothing was changed.";
         return false;
     }
+    // MW-DEV stage 9 chunk 9.7: the bags' own refusals (a module's set in the stock carried slots, a class inventory's place whose row was left unloaded,
+    // a loot window, a spell cast from an item), still before anything changes
+    std::string carriedRefusal;
+    if (GetAdventurerRestoreCarriedRefusal(targetPlayer, carriedRefusal) == true)
+    {
+        reportOut.FailureReason = carriedRefusal;
+        return false;
+    }
     std::vector<std::pair<uint8, uint32>> storedClasses;
     uint32 inboxRows = 0;
     if (targetPlayer->QueryStoredClassEquipment(storedClasses, inboxRows) == false)
@@ -462,7 +437,7 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
     // The stored sets of the classes that are not active, read and checked before anything changes
     vector<MWClassEquipmentMailPlan> plans;
     std::string storedRefusal;
-    if (CollectNonEverQuestItemsFromStoredClassSets(targetPlayer, gmPlayer, storedClasses, plans, storedRefusal) == false)
+    if (CollectNonEverQuestItemsFromStoredClassSets(targetPlayer, gmPlayer, storedClasses, plans, reportOut, storedRefusal) == false)
     {
         reportOut.FailureReason = "A restore takes the items of every class or none: " + storedRefusal;
         return false;

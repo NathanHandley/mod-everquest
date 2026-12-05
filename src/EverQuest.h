@@ -2955,7 +2955,17 @@ public:
     void CollectNonEverQuestItemsFromLiveInventory(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
         CharacterDatabaseTransaction& transaction);
     bool CollectNonEverQuestItemsFromStoredClassSets(Player* player, Player* gmPlayer, std::vector<std::pair<uint8, uint32>> const& storedClasses,
-        vector<MWClassEquipmentMailPlan>& plans, std::string& refusal);
+        vector<MWClassEquipmentMailPlan>& plans, EverQuestAdventurerRestoreReport& report, std::string& refusal);
+    // MW-DEV stage 9 chunk 9.7 (EverQuest_AdventurerRestoreBags.cpp): the restore over the four carried inventories (every loaded one, contents before
+    // bags; a stored class inventory's lines and kept bags), and the refusals of the bags
+    void CollectNonEverQuestItemsFromCarriedContents(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    void CollectNonEverQuestBagsFromCarriedInventories(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    std::string GetAdventurerRestoreCarriedPlaceText(Player* player, Item* item, uint8 inventory);
+    std::string GetAdventurerRestoreStoredInventoryPlaceText(MWClassMailItemSource const& source);
+    void AddAdventurerRestoreKeptStoredBagNotes(MWClassEquipmentMailPlan const& plan, std::string const& className, EverQuestAdventurerRestoreReport& report);
+    bool GetAdventurerRestoreCarriedRefusal(Player* player, std::string& refusal);
     void AddAdventurerRestoreNotTakenNotes(Player* player, EverQuestAdventurerRestoreReport& report);
     EverQuestAdventurerLevelAction GetAdventurerRestoreLevelActionForPlayer(Player* player, uint8 eqClassID, uint8 snapshotLevel, uint8& currentLevelOut, std::string& reasonOut);
     void GrantAdventurerAchievementIfAccountEarned(Player* player);

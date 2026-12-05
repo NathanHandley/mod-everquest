@@ -456,29 +456,26 @@ bool EverQuestMod::IsItemTemplateAMasterTotem(Player* player, ItemTemplate const
 
 bool EverQuestMod::IsPlayerCarryingMasterTotem(Player* player)
 {
-    // Equipped items, equipped bag slots and the backpack (the bank is intentionally not searched)
-    for (uint8 slotIndex = EQUIPMENT_SLOT_START; slotIndex < INVENTORY_SLOT_ITEM_END; ++slotIndex)
+    // Equipped items (the bank is intentionally not searched)
+    for (uint8 slotIndex = EQUIPMENT_SLOT_START; slotIndex < EQUIPMENT_SLOT_END; ++slotIndex)
     {
         Item* curItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slotIndex);
         if (curItem != nullptr && IsItemTemplateAMasterTotem(player, curItem->GetTemplate()) == true)
             return true;
     }
 
-    // Contents of any equipped bags
-    for (uint8 bagSlotIndex = INVENTORY_SLOT_BAG_START; bagSlotIndex < INVENTORY_SLOT_BAG_END; ++bagSlotIndex)
+    // MW-DEV stage 9 chunk 9.7: the bags are the four carried inventories, every loaded one (the selected one in the stock slots and each other one at its
+    // holder and held bag addresses), walked by the core's iterator: each one's backpack, its bags and their contents.  Not a count by entry: a Master
+    // Totem is told by its template's totem categories, and no single entry names it.  The player's own thread (login, the end of a class switch)
+    bool carried = false;
+    player->ForEachCarriedItem(uint8((1u << MW_CARRIED_INVENTORY_COUNT) - 1), [&](Item* curItem, uint8 /*inventory*/)
     {
-        Bag* curBag = player->GetBagByPos(bagSlotIndex);
-        if (curBag == nullptr)
-            continue;
-        for (uint8 itemSlotIndex = 0; itemSlotIndex < curBag->GetBagSize(); ++itemSlotIndex)
-        {
-            Item* curItem = player->GetItemByPos(bagSlotIndex, itemSlotIndex);
-            if (curItem != nullptr && IsItemTemplateAMasterTotem(player, curItem->GetTemplate()) == true)
-                return true;
-        }
-    }
-
-    return false;
+        if (IsItemTemplateAMasterTotem(player, curItem->GetTemplate()) == false)
+            return true;
+        carried = true;
+        return false;
+    });
+    return carried;
 }
 
 void EverQuestMod::AddMasterTotemForShaman(Player* player)
