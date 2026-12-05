@@ -791,8 +791,9 @@ void EverQuestMod::ApplyExpLossForSpiritReleaseForPlayer(Player* player)
     if (ConfigExpLossOnDeathEnabled == false)
         return;
 
-    // No exp loss when in a temp level
-    if (IsPlayerMentorshipLevelAdjusted(player) == true)
+    // No exp loss when in a temp level (a mentorship, or the core's world level clamp: the level in force is not the real one, and a de-level from
+    // it would lose the real level)
+    if (IsPlayerMentorshipLevelAdjusted(player) == true || player->IsWorldLevelClamped() == true)
         return;
 
     // Do nothing if the level is below the minimum
@@ -907,8 +908,8 @@ void EverQuestMod::RestoreDeathExpLossOnResurrectForPlayer(Player* player)
         return;
     }
 
-    // Can't restore experience to someone in mentorship
-    if (IsPlayerMentorshipLevelAdjusted(player) == true)
+    // Can't restore experience to someone in mentorship, nor under the core's world level clamp (the debt is kept for a resurrection outside it)
+    if (IsPlayerMentorshipLevelAdjusted(player) == true || player->IsWorldLevelClamped() == true)
         return;
 
     uint32 owedExperience = controllerData.DeathExpLost;
