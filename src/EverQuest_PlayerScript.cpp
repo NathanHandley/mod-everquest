@@ -48,23 +48,9 @@ public:
         if (EverQuest->IsEnabled == false)
             return std::nullopt;
 
-        // Pet::IsPermanentPetFor only counts a summoned pet as permanent when its creature type matches the owner's class (warlock pairs with demon, death knight pairs with undead)
-        // and that permanence is what keeps the pet spellbook tab, the owner's pet auras and the saved pet number working.  EQ pet spells reach every wow class, and EQ pets are
-        // demons except for the undead skeleton line, so report whichever of those two classes matches the pet that is out.
-        if (context == CLASS_CONTEXT_PET)
-        {
-            uint32 activeEQPetCreatureType = EverQuest->GetActiveEQPetCreatureTypeForPlayer(const_cast<Player*>(player));
-            if (activeEQPetCreatureType == CREATURE_TYPE_UNDEAD)
-            {
-                // Claiming warlock here would make Pet::IsPermanentPetFor demand a demon and drop the pet to non-permanent
-                if (playerClass == CLASS_DEATH_KNIGHT)
-                    return true;
-                if (playerClass == CLASS_WARLOCK)
-                    return false;
-            }
-            else if (activeEQPetCreatureType != 0 && playerClass == CLASS_WARLOCK)
-                return true;
-        }
+        // MW-DEV chunk 24-P2a (T306): no answer for CLASS_CONTEXT_PET any more.  An EQ pet is permanent through the class that owns it (the core's
+        // Pet::ResolveMWClassOwner stamp: a seated class's spell, or the Norrath class handler's GetPetOwnerClass), not through a Warlock or Death Knight
+        // answer to every owner
 
         // Allows for non-rogues to pick pocket.  MW-DEV stage 5b (chunk 5b.2): by the class list and the active WoW classes, never the class byte (a Monk on
         // the Rogue's stand-in byte does not have the EverQuest Rogue).  IsClass is asked on the thread that runs the player: its own set, no lock

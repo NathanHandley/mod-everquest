@@ -104,6 +104,105 @@ void EverQuestMod::LoadPetData()
             PetDataByCreatureTemplateID[everQuestPet.CreatureTemplateID] = everQuestPet;
         } while (queryResult->NextRow());
     }
+
+    // MW-DEV chunk 24-P2a: the pets' owner classes, in the same startup pass (the class handler's Build runs later in it)
+    LoadPetOwnerClassData();
+}
+
+// MW-DEV chunk 24-P2a (T306, T312; scratch 24P2a-PLAN.md, B1-B3, B7): what the Norrath class handler's GetPetOwnerClass answers from, all keyed by pet
+// spell (mod_everquest_pet.CreatingSpellID) or pet creature, masks in AllowedEQClassMask bits (bit eqclass - 1):
+// - PetEQOwnerClassMaskBySpellID: mod_everquest_pet.EQOwnerClassMask, every EQ class that learns the spell (the converter writes it from the spell's class
+//   learn levels, whether or not a scroll was emitted: Rage of Zomm 93710 is the Magician's on a build that culls its scroll);
+// - PetItemEQClassMaskBySpellID: the OR of mod_everquest_item_template.AllowedEQClassMask over the items that cast the pet spell on use (spelltrigger 0: the
+//   Orb of Mastery's Manifest Elements 97383) or on hit (spelltrigger 2: the Scimitar of the Mistwalker's proc), in any of the five item spell slots, each
+//   slot by its own trigger (a scroll's learn spell, trigger 6, never counts).  A mask of 0 or one naming every EQ class means every class (as
+//   IsItemEQClassAllowedForPlayer reads it), which names no owner: such an item adds nothing;
+// - PetEQOwnerClassMaskByCreatureTemplateID: both masks ORed over every pet spell that summons the creature (Manifest Elements 93876 and 97383 share 45085),
+//   for a pet whose spell is not known (a saved row with spell 0) or whose spell's own masks name no seated class.
+// Startup only (this runs before the core loads its item templates, so item_template is read by SQL, as the scroll levels are).  Only read after, lock free.
+// The EQOwnerClassMask column comes with the converter of the same change: on a world database without it (an older conversion) a query naming it would stop
+// the server (ER_BAD_FIELD_ERROR), so it alone is looked for first and, missing, only the learners' part stays empty (PetEQOwnerClassMaskBySpellID, and the
+// learners' share of the creature map): the item map and its share of the creature map need only columns every conversion has, so clicked and proc pets
+// (Orb of Mastery 97383, the Mantles' 96490) keep their owner on an older world database
+void EverQuestMod::LoadPetOwnerClassData()
+{
+    PetEQOwnerClassMaskBySpellID.clear();
+    PetItemEQClassMaskBySpellID.clear();
+    PetEQOwnerClassMaskByCreatureTemplateID.clear();
+
+    // Every pet spell and its creature (columns every conversion has)
+    unordered_map<uint32, uint32> creatureTemplateIDBySpellID;
+    if (QueryResult petResult = WorldDatabase.Query("SELECT CreatingSpellID, CreatureTemplateID FROM mod_everquest_pet"))
+    {
+        do
+        {
+            Field* fields = petResult->Fetch();
+            uint32 spellID = fields[0].Get<uint32>();
+            if (spellID != 0)
+                creatureTemplateIDBySpellID[spellID] = fields[1].Get<uint32>();
+        } while (petResult->NextRow());
+    }
+
+    // The classes that learn each pet spell, only when the column is there
+    if (WorldDatabase.Query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'mod_everquest_pet' AND column_name = 'EQOwnerClassMask'") == nullptr)
+        LOG_WARN("module.EverQuest", "EverQuestMod pet owner classes: mod_everquest_pet has no EQOwnerClassMask column (converted content older than this module), so pets are owned by their items' classes only, not by the classes that learn them (Rage of Zomm 93710 and other pet spells with no scroll lose their owner); convert and deploy again to have them");
+    else if (QueryResult ownerResult = WorldDatabase.Query("SELECT CreatingSpellID, EQOwnerClassMask FROM mod_everquest_pet"))
+    {
+        do
+        {
+            Field* fields = ownerResult->Fetch();
+            uint32 spellID = fields[0].Get<uint32>();
+            uint32 ownerClassMask = fields[1].Get<uint32>() & EQ_EQCLASS_ALL_MASK;
+            if (spellID != 0 && ownerClassMask != 0)
+                PetEQOwnerClassMaskBySpellID[spellID] = ownerClassMask;
+        } while (ownerResult->NextRow());
+    }
+
+    // The items limited to some EQ classes that cast a pet spell on use or on hit
+    uint32 petItemCount = 0;
+    if (QueryResult itemResult = WorldDatabase.Query("SELECT m.AllowedEQClassMask, i.spellid_1, i.spelltrigger_1, i.spellid_2, i.spelltrigger_2, i.spellid_3, i.spelltrigger_3, "
+        "i.spellid_4, i.spelltrigger_4, i.spellid_5, i.spelltrigger_5 FROM mod_everquest_item_template m JOIN item_template i ON i.entry = m.ItemTemplateID WHERE m.AllowedEQClassMask <> 0"))
+    {
+        do
+        {
+            Field* fields = itemResult->Fetch();
+            uint32 itemClassMask = fields[0].Get<uint32>() & EQ_EQCLASS_ALL_MASK;
+            if (itemClassMask == 0 || itemClassMask == EQ_EQCLASS_ALL_MASK)
+                continue;
+            bool castsPet = false;
+            for (uint8 slot = 0; slot < 5; ++slot)
+            {
+                int32 spellID = fields[1 + slot * 2].Get<int32>();
+                uint8 spellTrigger = fields[2 + slot * 2].Get<uint8>();
+                if (spellID <= 0 || (spellTrigger != ITEM_SPELLTRIGGER_ON_USE && spellTrigger != ITEM_SPELLTRIGGER_CHANCE_ON_HIT))
+                    continue;
+                if (creatureTemplateIDBySpellID.find(uint32(spellID)) == creatureTemplateIDBySpellID.end())
+                    continue;
+                PetItemEQClassMaskBySpellID[uint32(spellID)] |= itemClassMask;
+                castsPet = true;
+            }
+            if (castsPet == true)
+                ++petItemCount;
+        } while (itemResult->NextRow());
+    }
+
+    // By creature: every spell's classes, the learners' (when read) and the items' both.  This merges every pet spell of the creature (review N2: harmless
+    // with today's data, where the spells sharing a creature share their classes)
+    for (auto const& spellCreaturePair : creatureTemplateIDBySpellID)
+    {
+        uint32 creatureClassMask = 0;
+        auto ownerItr = PetEQOwnerClassMaskBySpellID.find(spellCreaturePair.first);
+        if (ownerItr != PetEQOwnerClassMaskBySpellID.end())
+            creatureClassMask |= ownerItr->second;
+        auto itemItr = PetItemEQClassMaskBySpellID.find(spellCreaturePair.first);
+        if (itemItr != PetItemEQClassMaskBySpellID.end())
+            creatureClassMask |= itemItr->second;
+        if (spellCreaturePair.second != 0 && creatureClassMask != 0)
+            PetEQOwnerClassMaskByCreatureTemplateID[spellCreaturePair.second] |= creatureClassMask;
+    }
+
+    LOG_INFO("module.EverQuest", "EverQuestMod pet owner classes: {} of {} pet spells learned by some EQ class, {} cast by {} items limited to some EQ classes, {} pet creatures with an owner class",
+        PetEQOwnerClassMaskBySpellID.size(), creatureTemplateIDBySpellID.size(), PetItemEQClassMaskBySpellID.size(), petItemCount, PetEQOwnerClassMaskByCreatureTemplateID.size());
 }
 
 void EverQuestMod::LoadPetSilentDisplayData()
@@ -409,31 +508,6 @@ const EverQuestPet& EverQuestMod::GetPetDataForCreatureTemplateID(uint32 creatur
         static const EverQuestPet returnEmpty;
         return returnEmpty;
     }
-}
-
-bool EverQuestMod::DoesPlayerHaveActiveEQPet(Player* player)
-{
-    if (player == nullptr)
-        return false;
-    Pet* pet = player->GetPet();
-    if (pet == nullptr)
-        return false;
-    return HasPetDataForCreatureTemplateID(pet->GetEntry());
-}
-
-uint32 EverQuestMod::GetActiveEQPetCreatureTypeForPlayer(Player* player)
-{
-    if (player == nullptr)
-        return 0;
-    Pet* pet = player->GetPet();
-    if (pet == nullptr)
-        return 0;
-    if (HasPetDataForCreatureTemplateID(pet->GetEntry()) == false)
-        return 0;
-    CreatureTemplate const* creatureTemplate = pet->GetCreatureTemplate();
-    if (creatureTemplate == nullptr)
-        return 0;
-    return creatureTemplate->type;
 }
 
 void EverQuestMod::TryResummonTemporaryUnsummonedEQPet(Player* player)
