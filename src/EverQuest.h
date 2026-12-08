@@ -2373,6 +2373,12 @@ public:
     unordered_map<uint32, EverQuestQuestFactionRequirement> QuestFactionRequirementByQuestTemplateID;
     unordered_map<uint32, vector<EverQuestGossipReaction>> GossipReactionsByGossipCreatureTemplateID;
     unordered_map<uint32, EverQuestPet> PetDataByCreatureTemplateID;
+    // MW-DEV chunk 24-P2a (T306, T312): the EQ classes that own a pet, for the Norrath class handler's GetPetOwnerClass (bit eqclass - 1, as AllowedEQClassMask).
+    // Filled at startup by LoadPetData (before the class handler's Build) and only read after, lock free, by every thread.  With no mod_everquest_pet
+    // EQOwnerClassMask column (a world database from an older conversion) only the learners' masks are missing: the items' still load
+    unordered_map<uint32, uint32> PetEQOwnerClassMaskBySpellID;         // CreatingSpellID -> the classes that learn the spell (mod_everquest_pet.EQOwnerClassMask)
+    unordered_map<uint32, uint32> PetItemEQClassMaskBySpellID;          // CreatingSpellID -> OR of AllowedEQClassMask of the items that cast it on use or on hit
+    unordered_map<uint32, uint32> PetEQOwnerClassMaskByCreatureTemplateID; // CreatureTemplateID -> OR of both masks over every pet spell that summons it
     unordered_map<uint8, unordered_map<uint8, EverQuestPlayerCreateInfo>> PlayerCreateInfoByRaceIDThenClassID;
     unordered_map<uint32, EverQuestPlayerCreateInfo> PlayerCreateInfoStartOptionsByKey;
     unordered_map<uint32, EverQuestPlayerCreateInfo> EQRaceStartsByKey; // (EQ race, EQ class, start choice), filled at startup and only read after
@@ -2846,6 +2852,7 @@ public:
     bool HandleGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action);
     string FormatGossipTextForPlayer(Player* player, const string& text);
     void LoadPetData();
+    void LoadPetOwnerClassData();
     void LoadPetSilentDisplayData();
     void LoadWarderLookData();
     void LoadEQRaceStartData();
@@ -2861,8 +2868,6 @@ public:
     void UpdatePetFidgetSilence(Creature* creature);
     bool HasPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     const EverQuestPet& GetPetDataForCreatureTemplateID(uint32 creatureTemplateID);
-    bool DoesPlayerHaveActiveEQPet(Player* player);
-    uint32 GetActiveEQPetCreatureTypeForPlayer(Player* player);
     void TryResummonTemporaryUnsummonedEQPet(Player* player);
     void FixInvalidCharacterPetModelIDs();
     void RemoveStaleSavedPetSpells();

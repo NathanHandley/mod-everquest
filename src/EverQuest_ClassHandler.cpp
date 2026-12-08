@@ -195,6 +195,33 @@ public:
         return true;
     }
 
+    // MW-DEV chunk 24-P2a (T306, T312; core 24-P1b): the EQ class that owns a pet no seated class's ClassOwnsSpell claims (an item's pet, or a pet spell whose
+    // scroll this build culls).  In order, the first mask that names an EQ class seated now decides: the items that cast the spell on use or on hit, then the
+    // classes that learn the spell, then (the spell not known, or neither of its masks naming a seated class) the same two ORed over every pet spell of the
+    // creature.  spellId 0 (a saved row from before the stamp) asks by creature only; creatureEntry 0 by spell only (no caller passes 0 today: the load, the
+    // saves, .mwpet list and the class switch planner, PlayerClassSwitch.cpp:790, all pass the pet's or the row's entry).  Of a mask,
+    // the class in the earliest slot wins (Primary, Secondary, Bonus): a Shadowknight with no Necromancer seated owns an SK and Necromancer pet.  The core
+    // asks this in pet saves, at pet load and in the class switch planner, on the player's map thread: it only reads the startup maps
+    // (EverQuestMod::LoadPetOwnerClassData; on a world database without mod_everquest_pet.EQOwnerClassMask the learners' masks are empty and only the
+    // items' answer) and the player's slots.  The creature step merges the classes of every pet spell of that creature
+    MWClassId GetPetOwnerClass(Player const* player, uint32 spellId, uint32 creatureEntry) const override
+    {
+        if (player == nullptr || player->GetClassSet().loaded == false)
+            return MWClassId();
+        if (spellId != 0)
+        {
+            MWClassId cls = GetFirstSeatedClassOfMask(player, FindMask(EverQuest->PetItemEQClassMaskBySpellID, spellId));
+            if (cls.IsSet() == true)
+                return cls;
+            cls = GetFirstSeatedClassOfMask(player, FindMask(EverQuest->PetEQOwnerClassMaskBySpellID, spellId));
+            if (cls.IsSet() == true)
+                return cls;
+        }
+        if (creatureEntry != 0)
+            return GetFirstSeatedClassOfMask(player, FindMask(EverQuest->PetEQOwnerClassMaskByCreatureTemplateID, creatureEntry));
+        return MWClassId();
+    }
+
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy
     // profiles' spells and skills (mod_everquest_character_class_spell, _skills; eqclass 0 is the "None" profile, which parks under no EQ class).
     // Read only, synchronous, on the world thread that runs the command
@@ -374,6 +401,30 @@ public:
     }
 
 private:
+    // GetPetOwnerClass's lookups: find only (any thread, no insert)
+    static uint32 FindMask(unordered_map<uint32, uint32> const& masks, uint32 key)
+    {
+        auto itr = masks.find(key);
+        return itr != masks.end() ? itr->second : 0;
+    }
+
+    // The seated Norrath class, in slot order, whose bit (eqclass - 1) the mask has; none when the mask names no seated class
+    static MWClassId GetFirstSeatedClassOfMask(Player const* player, uint32 eqClassMask)
+    {
+        if (eqClassMask == 0)
+            return MWClassId();
+        MWClassSet const& classSet = player->GetClassSet();
+        for (uint8 slot = 0; slot < MAX_MW_CLASS_SLOTS; ++slot)
+        {
+            MWActiveClass const& active = classSet.slots[slot];
+            if (active.IsSet() == false || active.cls.world != MW_WORLD_NORRATH || active.cls.id == EQ_EQCLASS_NONE || active.cls.id > EQ_EQCLASS_HIGHEST_ID)
+                continue;
+            if ((eqClassMask & (1u << (active.cls.id - 1))) != 0)
+                return MWClassId(MW_WORLD_NORRATH, active.cls.id);
+        }
+        return MWClassId();
+    }
+
     bool AddSpell(uint32 spellID, uint8 eqClassID)
     {
         if (spellID == 0 || eqClassID == EQ_EQCLASS_NONE || eqClassID > 32)
