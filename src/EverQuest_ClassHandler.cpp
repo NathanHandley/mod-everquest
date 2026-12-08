@@ -655,6 +655,12 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
         return 0;
     }
 
+    // MW-DEV chunk 10.12's fix batch (review N2): the core gives no class experience while the set does not fit the place stood on; the pool keeps it
+    if (player->DoesClassSetFitHere() == false)
+    {
+        refusalOut = Acore::StringFormat("Your {} cannot take experience until your classes fit this place, so your secondary bonus experience pool keeps it for later.", className);
+        return 0;
+    }
     uint32 spent = player->GiveClassXP(MW_CLASS_SLOT_SECONDARY, controllerData.SecondaryExpPool);
     if (spent == 0)
     {

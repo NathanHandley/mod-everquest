@@ -445,6 +445,11 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // MW-DEV chunk 10.12's fix batch (review S4): no experience while the class set does not fit the place stood on (an arrival the core's repair has
+        // not seated a set for yet: Player::GiveXP and GiveClassXP give none either), so neither the pool nor a capped anchor's bank takes any
+        if (player->DoesClassSetFitHere() == false)
+            return;
+
         // At cap, no bar to move.  A capped anchor still reaches here with a real amount (they are exempt from the level cap sentinel while tethered), which the apprentice banks
         bool experienceBarCapped = EverQuest->IsPlayerExperienceBarCapped(player);
         if (experienceBarCapped == true)
