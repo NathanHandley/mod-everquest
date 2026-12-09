@@ -479,12 +479,13 @@ EverQuest.Spells.BardFearDiminishingReturnsResetTimeInMS = 15000
 #	Default: True
 #
 # 	EverQuest.Spells.PvPSilenceCancelsBardSongsEnabled
-#		If true, a silence landed by a player (or by their pet or a creature they have charmed) on
-#		another player cancels the oldest bard song that player has running (the next one song
+#		If true, a silence landed on a player by anyone else (another player, their pet, or a
+#		creature) cancels the oldest bard song that player has running (the next one song
 #		cycling would drop).  A bard song is an aura that keeps pulsing on its own, so without this
 #		a silence only stops a song from being started or restarted and every song already up keeps
-#		playing right through it.  Songs on creatures are not affected
-#	Default: True (a pvp silence stops the oldest song playing)
+#		playing right through it.  Stun, damage and pushback never end a running song.  The name
+#		keeps "PvP" from when only player silences counted.  Songs on creatures are not affected
+#	Default: True (a silence stops the oldest song playing)
 #
 # 	EverQuest.Spells.PvPEQCharmImmunityEnabled
 #		If true, players (and their pets) are fully immune to the charm from any EverQuest spell or

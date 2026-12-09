@@ -367,7 +367,7 @@ public:
         // A Shadow Knight turning Spellsword's Focus on gives up a readied edge
         EverQuest->HandleClassAuraShadowKnightFocusApply(player, aura);
 
-        // A silence landed by another player, or their pet, stops the songs this player already has running
+        // A silence landed by anyone else (a player, their pet or a creature) stops this player's oldest running song
         EverQuest->CancelBardSongsOnPvPSilenceAuraApply(player, aura);
 
         if (EverQuest->IsSpellAnEQBardSong(spellID) == true && EverQuest->ConfigBardMaxConcurrentSongs != 0)
