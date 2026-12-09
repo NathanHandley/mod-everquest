@@ -73,6 +73,7 @@ public:
         EverQuest->LoadItemFocusDataFromDB();
         EverQuest->LoadItemWoWToEQSwapData();
         EverQuest->LoadSpellData();
+        EverQuest->LoadSkillCapData();
         EverQuest->LoadSpellMovementCastSnareData();
         EverQuest->LoadIllusionObjectData();
         EverQuest->LoadIllusionCharacterData();
@@ -167,6 +168,10 @@ public:
 
         // Which spells keep a damage over time copy per caster depends on the spells they chain and on every one's finished spell attributes
         EverQuest->BuildPerCasterDoTSpells();
+
+        // Research 38-B, O-278: how many EQ melee and ranged abilities (Bash, Slam, Piercing Backstab...) the item focus switch covers
+        LOG_INFO("module.EverQuest", ">> EverQuest item focus: {} EQ melee or ranged abilities (Bash, Slam, Piercing Backstab...; not the research 38 skills), which {} take an item focus (EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities)",
+            EverQuest->ItemFocusMeleeAbilityCount, EverQuest->ConfigCombatSkillsItemFocusExcludesMeleeAbilities == true ? "don't" : "still");
 
         // Gate spells are found by their spell effects, so the spell store has to be loaded first
         EverQuest->LoadGateSpellIDs();

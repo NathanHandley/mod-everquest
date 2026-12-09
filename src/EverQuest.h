@@ -31,6 +31,7 @@
 #include "MoveSplineInitArgs.h"
 #include "MWWorlds.h"
 
+#include <array>
 #include <string>
 #include <list>
 #include <map>
@@ -109,6 +110,7 @@ struct BuildValuesCachePosPointers;
 
 // The converter writes no expansion setting, so a Shadows of Luclin server is told apart by its zones: the converter leaves out every zone past its expansion
 #define EQ_EXPANSION_ID_SHADOWS_OF_LUCLIN           3
+#define EQ_EXPANSION_ID_PLANES_OF_POWER             4   // The converter's GENERATE_EQ_EXPANSION_ID numbering (0 Classic ... 4 Planes of Power)
 
 #define EQ_MOVEMENT_CAST_SNARE_DURATION_BUFFER_IN_MS 2000 // How much longer than the remaining cast time the casting slow is given, so a pushed-back cast keeps it
 
@@ -181,6 +183,28 @@ struct BuildValuesCachePosPointers;
 #define EQ_BASHKICKSTUN_BASE_CHANCE_ABOVE_LEVEL_60  40
 #define EQ_BASHKICKSTUN_MIN_CHANCE                  2
 #define EQ_BASHKICKSTUN_NPC_IMMUNE_ABOVE_LEVEL      55
+
+// EverQuest combat skills (research 38).  The skill IDs are TAKP's (common/skills.h), as the converter writes them to mod_everquest_spell.EQSkill and
+// mod_everquest_skillcap.skill
+#define EQ_SKILL_ID_DISARM                          16
+#define EQ_SKILL_ID_DRAGON_PUNCH                    21
+#define EQ_SKILL_ID_EAGLE_STRIKE                    23
+#define EQ_SKILL_ID_FLYING_KICK                     26
+#define EQ_SKILL_ID_KICK                            30
+#define EQ_SKILL_ID_ROUND_KICK                      38
+#define EQ_SKILL_ID_TIGER_CLAW                      52
+#define EQ_SKILL_CAP_MAX_LEVEL                      65  // TAKP's skill cap table stops at 65
+#define EQ_SKILL_CAP_LUCLIN_MAX_LEVEL               60  // TAKP's Luclin characters stopped at 60, so a Luclin server holds the caps there (D3806a)
+// TAKP's Disarm chance: skill / (max(target offense, 5) x 3) (zone/client_packet.cpp Handle_OP_Disarm)
+#define EQ_DISARM_MIN_TARGET_OFFENSE                5
+#define EQ_DISARM_TARGET_OFFENSE_MULTIPLIER         3
+// TAKP's Flying Kick floor min_dmg = level * 4 / 5 (zone/special_attacks.cpp DoMonkSpecialAttack), in EQ base damage units.  Only used while systemconfigs
+// CombatSkillFlyingKickLevelFloorEnabled is on.  The divisor is Flying Kick's EQ base at full skill (25, +4 at skill 175, common/skills.cpp).
+// DEBT (research 38-B review S2): EQ_FLYINGKICK_FLOOR_EQ_BASE_DAMAGE copies converter config (COMBATSKILL_FLYINGKICK_EQ_BASE_DAMAGE 25 + COMBATSKILL_MONKATTACK_EQ_CAP_BONUS
+// 4).  It must move to a systemconfigs value (a later converter row, mod version 153) before anyone turns the floor on; until then the floor stays off
+#define EQ_FLYINGKICK_FLOOR_LEVEL_NUMERATOR         4
+#define EQ_FLYINGKICK_FLOOR_LEVEL_DENOMINATOR       5
+#define EQ_FLYINGKICK_FLOOR_EQ_BASE_DAMAGE          29
 
 #define EQ_STUN_NPC_IMMUNE_ABOVE_LEVEL              55 // TODO: Consider changing this for 61+ content
 
@@ -648,6 +672,7 @@ public:
     uint8 EQResistType = 0; // EQ resist type (1 Magic, 2 Fire, 3 Cold, 4 Poison, 5 Disease) whose resist the target rolls against, 0 = no EQ resist roll
     uint32 LearnLevel = 0; // The level a player learns it at, which BaseLevel doesn't hold for a spell whose growth is anchored at level 60
     uint32 EQSpellID = 0;
+    uint16 EQSkill = 0; // Research 38: the TAKP skill ID of an EverQuest combat skill spell (the buttons and the passives), 0 = none
     uint32 FocusTraits = 0; // What item focus limits ask about the EQ spell, set by the converter's SpellFocusTraits
     uint32 IdentityTraitSpellID = 0; // On a racial guise's form spell: the hidden aura with the vision and regeneration that race's illusion has, for the identity look
     bool IsCreatureDamageBaked = false; // A creature's copy with its spell damage multiplier already in the amounts, so only the world boss multiplier is added
@@ -2239,6 +2264,7 @@ public:
     bool ConfigSpellClassAurasEnabled = true;
     bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
+    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = false; // O-278: no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
     bool ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast;
     bool ConfigCombatSkillsRangedAttackEnabled;
     float ConfigCombatSkillsRangedAttackDefaultMinRange;
@@ -2366,6 +2392,10 @@ public:
     unordered_map<uint32, SpellInfo*> LoadedEQSpellInfosBySpellID;
     unordered_set<uint32> PerCasterDoTSpellIDs; // Every converted spell that keeps one copy per caster so each caster's damage over time lands, built once at startup, read-only after
     unordered_map<uint32, EverQuestSpell> SpellDataBySpellID;
+    // Research 38 (38-B): filled at startup, read-only after
+    unordered_map<uint16, uint32> CombatSkillButtonSpellIDsByEQSkill;      // The pressed combat skills (not passives) by their TAKP skill ID
+    unordered_map<uint32, std::array<uint16, EQ_SKILL_CAP_MAX_LEVEL + 1>> SkillCapsBySkillAndEQClass; // (skill << 8 | EQ class), cap by level 1-65, 0 = none
+    uint32 ItemFocusMeleeAbilityCount = 0;                                  // EQ melee/ranged abilities the O-278 switch covers, counted at spell load for the log
     unordered_set<uint32> BardSongTickSpellIDs;
     unordered_set<uint32> BardSongEffectSpellIDs;
     vector<uint32> GateSpellIDs; // Every converted spell that gates to the EQ bind point, built once at startup, read-only after
@@ -3017,6 +3047,7 @@ public:
     void DoCreatureRampage(Creature* creature, Unit* victim, float range, uint32 damagePct);
     void DoCreatureWildRampage(Creature* creature, Unit* victim, uint32 maxTargets, uint32 damagePct);
     bool IsCreatureAreaSwingRoundInProgress();
+    bool IsCreatureOffHandRoundInProgress();
     bool IsCreatureEnragedForRiposte(Unit const* unit, Unit const* attacker);
     void TryDoCreatureEnrageRiposteCounter(Unit* victim, Unit* attacker);
     bool IsSpellRipostedByCreatureEnrage(Spell* spell, Unit* target, SpellMissInfo missCondition);
@@ -3072,6 +3103,25 @@ public:
     void UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS);
     bool IsDisciplineSpell(uint32 spellID);
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+    // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
+    void LoadSkillCapData();
+    uint16 GetEQSkillForSpell(uint32 spellID);
+    bool IsEQCombatSkillButton(uint32 spellID);
+    bool IsEQMonkAttackSkill(uint16 eqSkill);
+    uint16 GetEQSkillCap(uint16 eqSkill, uint8 eqClassID, uint8 level);
+    uint8 GetEQSkillLevelForEQClass(Player* player, uint8 eqClassID);
+    uint16 GetEQSkillValue(Player* player, uint16 eqSkill);
+    bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);
+    bool IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill);
+    bool IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster);
+    uint32 GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster);
+    void PrepareEQCombatSkillSpellInfoOnLoad(SpellInfo* spellInfo);
+    uint32 GetEQNPCOffenseForDisarm(Unit* creature, uint8 eqLevel);
+    void HandleCombatSkillDisarmOnDummyEffect(WorldObject* caster, uint32 spellID, Creature* target);
+    void ApplyCombatSkillDisarmMeleeDamageCut(Unit* attacker, WeaponAttackType attackType, uint32& damage);
+    void ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+    void OnEQMonkAttackLanded(Player* player, Unit* target, uint16 eqSkill);
+    bool IsSpellExcludedFromItemFocus(SpellInfo const* spellInfo, EverQuestSpell const& spellData);
     void HandleDisciplineCast(Player* player, SpellInfo const* spellInfo);
     uint32 GetDisciplineReuseInSecondsForPlayer(Player* player, uint32 spellID);
     void SendDisciplineReusesToPlayer(Player* player);

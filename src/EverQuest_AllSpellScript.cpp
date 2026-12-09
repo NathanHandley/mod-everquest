@@ -151,6 +151,10 @@ public:
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleDisciplineOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
+        // EverQuest combat skills (research 38-B): the skill has to be usable, and Disarm needs an armed EQ creature
+        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCombatSkillOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
+            return;
+
         // EQ's destroy spells only work on creatures.  The level limit is applied as the spell hits, as TAKP's is
         if (EverQuest->IsDestroySpellBlockedByTarget(spell->GetSpellInfo(), target) == true)
         {
@@ -280,6 +284,12 @@ public:
                 immuneReportCaster->SendSpellMiss(target, spellInfo->Id, SPELL_MISS_IMMUNE);
             targetInfo.effectMask = targetInfo.effectMask & ~pvpCharmImmuneEffectMask;
         }
+
+        // An EverQuest combat skill's stun that may not land (Dragon Punch without Silentfist, research 38-B) never lands, so it neither stuns nor casts Forbearance.
+        // Before the Bash/Kick strip below, which returns early for most targets
+        uint32 combatSkillStunEffectMask = EverQuest->GetEQCombatSkillStunEffectMaskToStrip(spellInfo, spell->GetCaster()->ToUnit());
+        if (combatSkillStunEffectMask != 0)
+            targetInfo.effectMask = targetInfo.effectMask & ~combatSkillStunEffectMask;
 
         if (EverQuest->ShouldStripBashKickStunBeforeItLands(spellInfo->Id, target) == false)
             return;
@@ -470,6 +480,16 @@ public:
             maxDuration = (int32)(curSpell.AuraDurationBaseInMS + (curSpell.AuraDurationAddPerLevelInMS * levelDiff));
             return;
         }
+    }
+
+    using AllSpellScript::OnDummyEffect;
+    void OnDummyEffect(WorldObject* caster, uint32 spellID, SpellEffIndex /*effIndex*/, Creature* creatureTarget) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        // EverQuest Disarm (research 38-B): TAKP's chance roll as it lands on a creature
+        EverQuest->HandleCombatSkillDisarmOnDummyEffect(caster, spellID, creatureTarget);
     }
 
     void OnAfterSpellHitResult(Spell* spell, Unit* target, TargetInfo& targetInfo) override
