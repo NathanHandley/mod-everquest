@@ -3491,6 +3491,7 @@ public:
     Item* LoadDetachedItemForPlayer(uint32 itemGUIDCounter, Player* player);
     void RefreshPlayerAfterSecondaryClassChange(Player* player);
     bool PerformPlayerDelete(ObjectGuid guid);
+    void AppendPlayerDeleteStatements(CharacterDatabaseTransaction transaction, uint32 playerGUID);
 };
 
 std::string GetEQClassStringFromID(uint8 classID);

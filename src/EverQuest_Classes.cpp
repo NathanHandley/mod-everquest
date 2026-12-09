@@ -695,12 +695,12 @@ void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
         player->ForceValuesUpdateAtIndex(PLAYER_VISIBLE_ITEM_1_ENTRYID + (equipSlot * 2));
 }
 
-bool EverQuestMod::PerformPlayerDelete(ObjectGuid guid)
+// Every mod table record with this player guid, appended to the core's own delete transaction (OnPlayerDeleteFromDB): it runs on every
+// final delete (the client's, .character erase, .character deleted delete, the startup purge of old deleted characters, an account
+// delete), and not when CharDelete.Method 1 only unlinks a character, so a restore keeps its EverQuest data.  DB statements only: the
+// startup purge runs before the module's data is loaded (H1, EQ-H1)
+void EverQuestMod::AppendPlayerDeleteStatements(CharacterDatabaseTransaction transaction, uint32 playerGUID)
 {
-    // Delete every mod table record with this player guid
-    uint32 playerGUID = guid.GetCounter();
-
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
     transaction->Append("DELETE FROM mod_everquest_characters WHERE guid = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_character_class_talent WHERE guid = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_character_class_aura WHERE guid = {}", playerGUID);
@@ -717,7 +717,12 @@ bool EverQuestMod::PerformPlayerDelete(ObjectGuid guid)
     transaction->Append("DELETE FROM character_pet WHERE owner = 0 AND eq_owner = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_character_death_talent_level WHERE guid = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_pet_death_talent_level WHERE owner = {}", playerGUID);
-    CharacterDatabase.CommitTransaction(transaction);
+    transaction->Append("DELETE FROM mod_everquest_character_adventurer_loss WHERE guid = {}", playerGUID);
+}
+
+// The runtime state kept for a character, dropped when it is deleted (memory only; safe before anything is loaded and safe twice)
+bool EverQuestMod::PerformPlayerDelete(ObjectGuid guid)
+{
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
         ActivePlayerClassControllerDataByGUID.erase(guid);
