@@ -804,23 +804,9 @@ class EverQuest_ClassAuraMagicianDetonateSummonedSpellScript : public SpellScrip
 
 void AddEverQuestClassAuraScripts()
 {
-    RegisterSpellScript(EverQuest_ClassAuraRogueAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraRangerCompoundInjuryMovingAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraPaladinAuraScript);
+    // MW-DEV research 36 (36-X1) retired the EQ class auras: their 16 spell scripts are no longer registered, as no spell is bound to them.  The classes
+    // stay until 36-X2 removes them with the rest of the class aura code
     RegisterSpellScript(EverQuest_DisciplineNextStrikeAuraScript);
     RegisterSpellScript(EverQuest_DisciplineLeechAuraScript);
     RegisterSpellScript(EverQuest_DisciplineCripplingBlowAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraWarriorAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraShadowKnightAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraShadowKnightFocusAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraShadowKnightBloodDebtSpellScript);
-    RegisterSpellScript(EverQuest_ClassAuraShadowKnightBloodDebtVitalityAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraNecromancerShadowExchangeSpellScript);
-    RegisterSpellScript(EverQuest_ClassAuraMagicianDetonateSummonedSpellScript);
-    RegisterSpellScript(EverQuest_ClassAuraMonkLightArmorAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraMonkHeavyArmorAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraMagicianAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraMagicianPetAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraDruidAuraScript);
-    RegisterSpellScript(EverQuest_ClassAuraShamanAuraScript);
 }

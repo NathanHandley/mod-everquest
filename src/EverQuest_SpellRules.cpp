@@ -1397,8 +1397,10 @@ void EverQuestMod::CancelBardSongsOnPvPSilenceAuraApply(Unit* target, Aura* aura
     Player* targetPlayer = target->ToPlayer();
     if (targetPlayer == nullptr)
         return;
+    // Any other caster counts, a creature as well as a player or their pet (Nathan O-267, 2026-12-09: "mirror PvP");
+    // the config key keeps its old PvP name so existing confs still read it
     Unit* caster = aura->GetCaster();
-    if (caster == nullptr || caster == target || caster->IsCharmedOwnedByPlayerOrPlayer() == false)
+    if (caster == nullptr || caster == target)
         return;
 
     // Only the effects that actually landed on this target count, since silence can be stripped before it applies
