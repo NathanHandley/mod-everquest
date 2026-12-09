@@ -412,6 +412,13 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
         reportOut.FailureReason = "A trade window is open. Try again once it is closed. Nothing was changed.";
         return false;
     }
+    // Ending a mentorship saves the character (SaveCharacterAfterMentorshipForPlayer), even on the no-save logout a failed commit needs, so a
+    // character in one is refused before anything changes
+    if (GetMentorshipRoleForPlayerGUID(targetPlayer->GetGUID()) != EQ_MENTORSHIP_ROLE_NONE)
+    {
+        reportOut.FailureReason = "That character is in a mentorship. Try again once it has ended. Nothing was changed.";
+        return false;
+    }
     // MW-DEV stage 9 chunk 9.7: the bags' own refusals (a module's set in the stock carried slots, a class inventory's place whose row was left unloaded,
     // a loot window, a spell cast from an item), still before anything changes
     std::string carriedRefusal;
@@ -532,13 +539,15 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
     if (CharacterDatabase.AsyncCommitTransaction(transaction).m_future.get() == false)
     {
         // Nothing changed in the database.  The live items are off the character in memory (and its save queue thinks it saved them), so the character
-        // is kicked at once to load what the database still holds: every item where it was.  The stored sets' plans are destroyed with their items
+        // must load again what the database still holds: every item where it was.  A kick alone is not enough: the kicked session's logout SAVES,
+        // writing the stripped state (the characters row, the save hooks) over the database.  So the caller (the GM command, on the world thread
+        // while no map updates) logs the character out without a save (NeedsLogoutWithoutSave).  The stored sets' plans are destroyed with their items
         for (EverQuestAdventurerStrippedItem const& strippedItem : strippedItems)
             delete strippedItem.StrippedItem;
         LOG_ERROR("module.EverQuest", "EverQuestMod's EverQuest Adventurer restore of player {} (guid {}) for game master {} (guid {}) did not commit; nothing changed in the database, "
             "and the character is logged out to load it again", targetPlayer->GetName(), targetGUIDCounter, gmPlayer->GetName(), gmGUIDCounter);
         reportOut.FailureReason = "The database did not take the change, so nothing changed; the character was logged out so that it loads its items from the database again.";
-        targetPlayer->GetSession()->KickPlayer("EverQuest Adventurer restore did not commit");
+        reportOut.NeedsLogoutWithoutSave = true;
         return false;
     }
 

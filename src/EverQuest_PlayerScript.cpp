@@ -931,8 +931,18 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->DeletePlayerBindHome(guid);
+        // The rows go at the final delete (OnPlayerDeleteFromDB), so a CharDelete.Method 1 unlink keeps them for a restore; here only the
+        // runtime state is dropped
         EverQuest->PerformPlayerDelete(guid);
+    }
+
+    void OnPlayerDeleteFromDB(CharacterDatabaseTransaction trans, uint32 guid) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendPlayerDeleteStatements(trans, guid);
+        EverQuest->PerformPlayerDelete(ObjectGuid::Create<HighGuid::Player>(guid));
     }
 
     void OnPlayerCreate(Player* player) override

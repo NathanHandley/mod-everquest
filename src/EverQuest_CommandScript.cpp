@@ -238,6 +238,17 @@ public:
         if (EverQuest->RestoreAdventurerForPlayer(targetPlayer, gmPlayer, report) == false)
         {
             handler->PSendSysMessage("EverQuest Adventurer restore failed for {}: {}", targetPlayer->GetName(), report.FailureReason);
+            if (report.NeedsLogoutWithoutSave == true)
+            {
+                WorldSession* targetSession = targetPlayer->GetSession();
+                targetSession->KickPlayer("EverQuest Adventurer restore did not commit");
+                // A chat command runs on the world thread while no map updates its sessions, so the logout can run here, inline, as
+                // AccountMgr::DeleteAccount does; LogoutPlayer(false) skips the save, so the database keeps every item where it was.
+                // Not for the game master's own character: the command's logging reads the invoker's player after this handler, so it
+                // keeps the kick alone (whose logout saves) until the core can mark a deferred logout as save-free
+                if (targetPlayer != gmPlayer)
+                    targetSession->LogoutPlayer(false);
+            }
             return true;
         }
 
