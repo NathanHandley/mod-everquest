@@ -1762,6 +1762,9 @@ class EverQuestAdventurerRestoreReport
 public:
     bool Succeeded = false;
     std::string FailureReason;
+    // Set when the restore's commit failed after the live items were taken off: the caller logs the character out WITHOUT a save, so the
+    // in-memory state (items gone) is never written over what the database still holds
+    bool NeedsLogoutWithoutSave = false;
     bool HadLevelSnapshot = false;
     uint32 ItemsMailed = 0;
     uint32 MailsSent = 0;
