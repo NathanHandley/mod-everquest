@@ -56,7 +56,7 @@ class EQZoneMap;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              151
+#define EQ_MOD_VERSION                              152
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8), the core's world numbering (MWWorlds.h).  Its bank and
 // carried set are world 0's (MWWorlds::GetBankWorld)
@@ -2164,6 +2164,17 @@ public:
     uint32 ConfigSystemRaidMiniBossRespawnVarianceInSec = 0;
     uint32 ConfigSystemIntenseHealingExhaustionSpellID = 0;
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
+    // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
+    uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    // The converter always writes these from its configuration (research 38-T); the defaults here match its accepted defaults (T444)
+    uint32 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = 50; // Scales TAKP's 0-499 double attack roll value
+    uint32 ConfigSystemCombatSkillRiposteChanceScalePercent = 100;
+    uint32 ConfigSystemCombatSkillBlockBodyChanceScalePercent = 100;
+    uint32 ConfigSystemCombatSkillDisarmMinChancePercent = 15;
+    uint32 ConfigSystemCombatSkillDisarmMaxChancePercent = 95;
+    uint32 ConfigSystemCombatSkillDisarmCreatureDamagePercent = 50;
+    float ConfigSystemCombatSkillSafeFallYardsPerPoint = 0.2f;
+    bool ConfigSystemCombatSkillFlyingKickLevelFloorEnabled = false;
     uint32 ConfigSystemIntenseHealingExhaustionManaCostPercentPerStack = 0;
     float ConfigSystemIllusionObjectMaxDistance = 0;
     float ConfigSystemIllusionObjectTreeMaxDistance = 0;

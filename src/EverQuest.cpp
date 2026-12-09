@@ -381,6 +381,24 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemIntenseHealingExhaustionSpellID = (uint32)atoi(value.c_str());
             else if (key == "MovementCastSnareSpellID")
                 ConfigSystemMovementCastSnareSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillDisarmDebuffSpellID")
+                ConfigSystemCombatSkillDisarmDebuffSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillDoubleAttackChanceScalePercent")
+                ConfigSystemCombatSkillDoubleAttackChanceScalePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillRiposteChanceScalePercent")
+                ConfigSystemCombatSkillRiposteChanceScalePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillBlockBodyChanceScalePercent")
+                ConfigSystemCombatSkillBlockBodyChanceScalePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillDisarmMinChancePercent")
+                ConfigSystemCombatSkillDisarmMinChancePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillDisarmMaxChancePercent")
+                ConfigSystemCombatSkillDisarmMaxChancePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillDisarmCreatureDamagePercent")
+                ConfigSystemCombatSkillDisarmCreatureDamagePercent = (uint32)std::max(0, atoi(value.c_str()));
+            else if (key == "CombatSkillSafeFallYardsPerPoint")
+                ConfigSystemCombatSkillSafeFallYardsPerPoint = std::max(0.0f, (float)atof(value.c_str()));
+            else if (key == "CombatSkillFlyingKickLevelFloorEnabled")
+                ConfigSystemCombatSkillFlyingKickLevelFloorEnabled = value == "1" ? true : false;
             else if (key == "IntenseHealingExhaustionManaCostPercentPerStack")
                 ConfigSystemIntenseHealingExhaustionManaCostPercentPerStack = (uint32)atoi(value.c_str());
             else if (key == "IllusionObjectMaxDistance")
@@ -428,6 +446,14 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 LOG_ERROR("module.EverQuest", "EverQuestMod::LoadConfigurationSystemDataFromDB error, unhandled key of {} with value {}", key, value);
             }
         } while (configValuesQueryResult->NextRow());
+    }
+    if (ConfigSystemCombatSkillDisarmMaxChancePercent > 100)
+        ConfigSystemCombatSkillDisarmMaxChancePercent = 100;
+    if (ConfigSystemCombatSkillDisarmMinChancePercent > ConfigSystemCombatSkillDisarmMaxChancePercent)
+    {
+        LOG_ERROR("module.EverQuest", "EverQuestMod::LoadConfigurationSystemDataFromDB CombatSkillDisarmMinChancePercent {} is above CombatSkillDisarmMaxChancePercent {}, so the maximum is used for both",
+            ConfigSystemCombatSkillDisarmMinChancePercent, ConfigSystemCombatSkillDisarmMaxChancePercent);
+        ConfigSystemCombatSkillDisarmMinChancePercent = ConfigSystemCombatSkillDisarmMaxChancePercent;
     }
     int expectedVersion = EQ_MOD_VERSION;
     if (configModVersion < expectedVersion)
