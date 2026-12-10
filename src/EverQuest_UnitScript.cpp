@@ -737,6 +737,9 @@ public:
     {
         if (EverQuest->ShouldSuppressBashKickStunOnDefender(spellInfo->Id, defender) == false)
             return;
+        // A combat skill whose stun never lands (Dragon Punch without Silentfist, research 38-B) gives no Forbearance either
+        if (EverQuest->IsEQCombatSkillStunStripped(spellInfo, attacker) == true)
+            return;
         uint32 forbearanceSpellID = EverQuest->GetSpellDataForSpellID(spellInfo->Id).SpellIDCastOnTargetWhenStunLands;
         if (forbearanceSpellID == 0)
             return;
@@ -752,6 +755,9 @@ public:
             return;
 
         TryApplyBashKickStunForbearanceOnSuppressedStun(target, attacker, spellInfo);
+
+        // EverQuest combat skills (research 38-B): the optional Flying Kick floor and the "Monk attack landed" call.  Before the fixed damage return below
+        EverQuest->ApplyCombatSkillSpellDamageRules(target, attacker, damage, spellInfo);
 
         // Per creature hand tuned spell damage (bosses mostly)
         if (damage > 0)
@@ -824,6 +830,10 @@ public:
         if (attacker == nullptr)
             return;
 
+        // This swing's hand, and whether it is a creature's off-hand round (swung as BASE_ATTACK), read before the extra attacks below run their own swings on this thread
+        WeaponAttackType swingAttackType = BanePendingAttackType;
+        bool isOffHandRoundSwing = EverQuest->IsCreatureOffHandRoundInProgress();
+
         // Some creatures double/triple attack and off-hand attack
         EverQuest->TryDoCreatureEQMeleeExtraAttacks(attacker, target);
 
@@ -835,6 +845,10 @@ public:
 
         // Open world raid bosses hit harder than their instanced copies
         EverQuest->ApplyWorldBossMeleeDamageMultiplier(attacker, damage);
+
+        // An EverQuest Disarm (research 38-B) cuts a creature's main-hand swings while its debuff holds
+        if (isOffHandRoundSwing == false)
+            EverQuest->ApplyCombatSkillDisarmMeleeDamageCut(attacker, swingAttackType, damage);
 
         // A weapon's bane damage against its creature type, which is part of the weapon's damage so the class auras below count it too
         if (IsBanePending == true && damage > 0)

@@ -419,6 +419,14 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
         reportOut.FailureReason = "That character is in a mentorship. Try again once it has ended. Nothing was changed.";
         return false;
     }
+    // T391b: the no-save logout a failed commit needs would still make a dead character's corpse and charge its spirit release's experience
+    // (BuildPlayerRepop -> OnPlayerReleasedGhost -> SaveDeathExpLossForPlayer, written at once) while its character row stays unsaved, so a dead
+    // character (or one in Spirit of Redemption, which the logout kills) is refused before anything changes
+    if (targetPlayer->IsAlive() == false || targetPlayer->HasSpiritOfRedemptionAura() == true)
+    {
+        reportOut.FailureReason = "That character is dead or a spirit (a ghost, or in Spirit of Redemption). Try again once it is alive. Nothing was changed.";
+        return false;
+    }
     // MW-DEV stage 9 chunk 9.7: the bags' own refusals (a module's set in the stock carried slots, a class inventory's place whose row was left unloaded,
     // a loot window, a spell cast from an item), still before anything changes
     std::string carriedRefusal;
@@ -541,12 +549,14 @@ bool EverQuestMod::RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPl
         // Nothing changed in the database.  The live items are off the character in memory (and its save queue thinks it saved them), so the character
         // must load again what the database still holds: every item where it was.  A kick alone is not enough: the kicked session's logout SAVES,
         // writing the stripped state (the characters row, the save hooks) over the database.  So the caller (the GM command, on the world thread
-        // while no map updates) logs the character out without a save (NeedsLogoutWithoutSave).  The stored sets' plans are destroyed with their items
+        // while no map updates) marks the session to log out without a save (core 8c1, WorldSession::SetLogoutWithoutSave), kicks it and logs the
+        // character out at once, inline, the game master's own included (NeedsLogoutWithoutSave).  The stored sets' plans are destroyed with their items
         for (EverQuestAdventurerStrippedItem const& strippedItem : strippedItems)
             delete strippedItem.StrippedItem;
         LOG_ERROR("module.EverQuest", "EverQuestMod's EverQuest Adventurer restore of player {} (guid {}) for game master {} (guid {}) did not commit; nothing changed in the database, "
-            "and the character is logged out to load it again", targetPlayer->GetName(), targetGUIDCounter, gmPlayer->GetName(), gmGUIDCounter);
-        reportOut.FailureReason = "The database did not take the change, so nothing changed; the character was logged out so that it loads its items from the database again.";
+            "and the character is logged out without a save (anything since its last save is lost) to load it again", targetPlayer->GetName(), targetGUIDCounter, gmPlayer->GetName(), gmGUIDCounter);
+        reportOut.FailureReason = "The database did not take the change, so nothing changed; the character was logged out without a save so that it loads its items "
+            "from the database again (anything since its last save, such as position, experience or loot, is lost too).";
         reportOut.NeedsLogoutWithoutSave = true;
         return false;
     }

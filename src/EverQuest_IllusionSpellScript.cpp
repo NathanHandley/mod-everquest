@@ -53,7 +53,9 @@ class EverQuest_IllusionSpellScript: public SpellScript
                 else
                     ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("Your target cannot take the form of an object while levitating.");
             }
-            return SPELL_FAILED_DONT_REPORT;
+            // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+            // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+            return SPELL_FAILED_CUSTOM_ERROR;
         }
 
         if (EverQuest->HasIllusionObjectInRangeForCaster(caster, spellID) == true)
@@ -66,7 +68,7 @@ class EverQuest_IllusionSpellScript: public SpellScript
             else
                 ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("There is nothing near you to take the form of.");
         }
-        return SPELL_FAILED_DONT_REPORT;
+        return SPELL_FAILED_CUSTOM_ERROR; // Custom id 0, as above
     }
 
     void HandleOnHit(SpellEffIndex /*effIndex*/)

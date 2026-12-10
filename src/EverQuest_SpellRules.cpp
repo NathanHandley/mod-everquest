@@ -1268,7 +1268,9 @@ SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster)
     {
         if (Player* player = caster->ToPlayer())
             ChatHandler(player->GetSession()).SendSysMessage("Your pet is the focus of something's attention.");
-        return SPELL_FAILED_DONT_REPORT;
+        // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+        // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+        return SPELL_FAILED_CUSTOM_ERROR;
     }
     return SPELL_CAST_OK;
 }
@@ -1561,7 +1563,10 @@ bool EverQuestMod::HandleBardSongRangedSlotInstrumentOnCheckCast(Player* player,
         return false;
 
     ChatHandler(player->GetSession()).PSendSysMessage("The instrument in your ranged slot only lets you play songs of its own instrument type, of an instrument in your hands, and sung ones.");
-    result = SPELL_FAILED_DONT_REPORT;
+    // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no client text
+    // (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message.  A song's triggered pulses still go back quiet (the core
+    // turns a TRIGGERED_DONT_REPORT_CAST_ERROR cast's result into DONT_REPORT)
+    result = SPELL_FAILED_CUSTOM_ERROR;
     return true;
 }
 

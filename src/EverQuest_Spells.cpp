@@ -123,7 +123,8 @@ void EverQuestMod::LoadSpellData()
     SpellDataBySpellID.clear();
     BardSongTickSpellIDs.clear();
     IdentityTraitSpellIDs.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID, IsCreatureDamageBaked FROM mod_everquest_spell ORDER BY SpellID;");
+    CombatSkillButtonSpellIDsByEQSkill.clear();
+    QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID, IsCreatureDamageBaked, EQSkill FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
         do
@@ -172,6 +173,22 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.BlockedOnRaidBossTargets = fields[36 + MAX_SPELL_EFFECTS].Get<bool>();
             everQuestSpell.IdentityTraitSpellID = fields[37 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.IsCreatureDamageBaked = fields[38 + MAX_SPELL_EFFECTS].Get<uint8>() != 0;
+            everQuestSpell.EQSkill = fields[39 + MAX_SPELL_EFFECTS].Get<uint16>();
+            // Research 38-B: the pressed combat skills by their TAKP skill (the passives carry an EQSkill too, but are never cast)
+            switch (everQuestSpell.EQSkill)
+            {
+                case EQ_SKILL_ID_DISARM:
+                case EQ_SKILL_ID_DRAGON_PUNCH:
+                case EQ_SKILL_ID_EAGLE_STRIKE:
+                case EQ_SKILL_ID_FLYING_KICK:
+                case EQ_SKILL_ID_KICK:
+                case EQ_SKILL_ID_ROUND_KICK:
+                case EQ_SKILL_ID_TIGER_CLAW:
+                    CombatSkillButtonSpellIDsByEQSkill[everQuestSpell.EQSkill] = everQuestSpell.SpellID;
+                    break;
+                default:
+                    break;
+            }
             if (everQuestSpell.IdentityTraitSpellID != 0)
                 IdentityTraitSpellIDs.insert(everQuestSpell.IdentityTraitSpellID);
             SpellDataBySpellID[everQuestSpell.SpellID] = everQuestSpell;

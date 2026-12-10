@@ -143,12 +143,18 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage(requiredKeyDeniedMessage);
-            res = SPELL_FAILED_DONT_REPORT;
+            // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+            // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+            res = SPELL_FAILED_CUSTOM_ERROR;
             return;
         }
 
         // Disciplines have their own rules for when they can start
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleDisciplineOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
+        // EverQuest combat skills (research 38-B): the skill has to be usable, and Disarm needs an armed EQ creature
+        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCombatSkillOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
             return;
 
         // EQ's destroy spells only work on creatures.  The level limit is applied as the spell hits, as TAKP's is
@@ -164,7 +170,7 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 
@@ -178,7 +184,7 @@ public:
                 else
                     ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("Your target cannot levitate while in the form of an object.");
             }
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 
@@ -280,6 +286,12 @@ public:
                 immuneReportCaster->SendSpellMiss(target, spellInfo->Id, SPELL_MISS_IMMUNE);
             targetInfo.effectMask = targetInfo.effectMask & ~pvpCharmImmuneEffectMask;
         }
+
+        // An EverQuest combat skill's stun that may not land (Dragon Punch without Silentfist, research 38-B) never lands, so it neither stuns nor casts Forbearance.
+        // Before the Bash/Kick strip below, which returns early for most targets
+        uint32 combatSkillStunEffectMask = EverQuest->GetEQCombatSkillStunEffectMaskToStrip(spellInfo, spell->GetCaster()->ToUnit());
+        if (combatSkillStunEffectMask != 0)
+            targetInfo.effectMask = targetInfo.effectMask & ~combatSkillStunEffectMask;
 
         if (EverQuest->ShouldStripBashKickStunBeforeItLands(spellInfo->Id, target) == false)
             return;
@@ -470,6 +482,16 @@ public:
             maxDuration = (int32)(curSpell.AuraDurationBaseInMS + (curSpell.AuraDurationAddPerLevelInMS * levelDiff));
             return;
         }
+    }
+
+    using AllSpellScript::OnDummyEffect;
+    void OnDummyEffect(WorldObject* caster, uint32 spellID, SpellEffIndex /*effIndex*/, Creature* creatureTarget) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        // EverQuest Disarm (research 38-B): TAKP's chance roll as it lands on a creature
+        EverQuest->HandleCombatSkillDisarmOnDummyEffect(caster, spellID, creatureTarget);
     }
 
     void OnAfterSpellHitResult(Spell* spell, Unit* target, TargetInfo& targetInfo) override

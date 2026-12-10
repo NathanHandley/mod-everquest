@@ -106,6 +106,24 @@ uint32 EverQuestMod::GetEQNPCMeleeWeaponSkillForLevel(uint32 level)
     return std::min<uint32>(level * 5, 210);
 }
 
+// Set while a creature swings its off-hand round (which the core swings as BASE_ATTACK), so hooks reached from those swings can tell them from main-hand ones.  An
+// EverQuest Disarm takes only the primary (research 38-B)
+static thread_local bool IsDoingCreatureOffHandRound = false;
+
+class EverQuestCreatureOffHandRoundGuard
+{
+public:
+    EverQuestCreatureOffHandRoundGuard() : PreviousValue(IsDoingCreatureOffHandRound) { IsDoingCreatureOffHandRound = true; }
+    ~EverQuestCreatureOffHandRoundGuard() { IsDoingCreatureOffHandRound = PreviousValue; }
+private:
+    bool PreviousValue;
+};
+
+bool EverQuestMod::IsCreatureOffHandRoundInProgress()
+{
+    return IsDoingCreatureOffHandRound;
+}
+
 // Formula based from formulas in TAKP (EQMacEmu/Server). Driven from landed main-hand auto attack.
 void EverQuestMod::TryDoCreatureEQMeleeExtraAttacks(Unit* attacker, Unit* victim)
 {
@@ -163,6 +181,7 @@ void EverQuestMod::TryDoCreatureEQMeleeExtraAttacks(Unit* attacker, Unit* victim
     {
         if (effectiveSkill > urand(0, 374))
         {
+            EverQuestCreatureOffHandRoundGuard offHandRoundGuard;
             if (victim->IsAlive() == true)
                 creature->AttackerStateUpdate(victim, BASE_ATTACK, true);
 

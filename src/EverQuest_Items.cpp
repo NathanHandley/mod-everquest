@@ -245,6 +245,9 @@ uint32 EverQuestMod::GetItemFocusPercentForPlayer(Player* player, uint32 focusTy
     // a reagent focus would keep the combine's components and a cast time focus would shorten the combine
     if (spellData.EQSpellID == 0)
         return 0;
+    // TAKP focuses no special attack and no Disarm: never the research 38 spells, and Bash and the other EQ melee abilities when the O-278 switch is on
+    if (IsSpellExcludedFromItemFocus(spellInfo, spellData) == true)
+        return 0;
     uint32 bestPercent = 0;
     bool hasSpellLimitValues = false;
     uint32 spellLevel = 0;
