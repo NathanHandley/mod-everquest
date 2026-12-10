@@ -241,13 +241,28 @@ public:
             if (report.NeedsLogoutWithoutSave == true)
             {
                 WorldSession* targetSession = targetPlayer->GetSession();
-                targetSession->KickPlayer("EverQuest Adventurer restore did not commit");
-                // A chat command runs on the world thread while no map updates its sessions, so the logout can run here, inline, as
-                // AccountMgr::DeleteAccount does; LogoutPlayer(false) skips the save, so the database keeps every item where it was.
-                // Not for the game master's own character: the command's logging reads the invoker's player after this handler, so it
-                // keeps the kick alone (whose logout saves) until the core can mark a deferred logout as save-free
-                if (targetPlayer != gmPlayer)
-                    targetSession->LogoutPlayer(false);
+                bool const isSelfTarget = (targetPlayer == gmPlayer);
+                // Core 8c1: the logout below does not save, so the database keeps every item where it was (the mark also covers any other
+                // LogoutPlayer of this session that might come first)
+                targetSession->SetLogoutWithoutSave();
+                targetSession->KickPlayer(std::string("EverQuest Adventurer restore did not commit"));
+                // The command's own usage log (LogCommandUsage, after this handler returns true) reads the invoker's player, which the logout
+                // below frees when the game master restored itself, so for that case the audit line is written here, and the handler returns
+                // false with the error flagged (no usage log, no help text)
+                if (isSelfTarget == true)
+                    LOG_GM(handler->GetSession()->GetAccountId(), "Command: eqadventurer restore [Player: {} ({}) (Account: {}) X: {} Y: {} Z: {} Map: {}] did not "
+                        "commit; logged out without a save", gmPlayer->GetName(), gmPlayer->GetGUID().ToString(), handler->GetSession()->GetAccountId(),
+                        gmPlayer->GetPositionX(), gmPlayer->GetPositionY(), gmPlayer->GetPositionZ(), gmPlayer->GetMapId());
+                // Every target logs out here, inline: a chat command runs on the world thread while no map updates its sessions (as
+                // AccountMgr::DeleteAccount and the logout opcode do), so no later packet of the session in this tick (a second restore, a mail, a
+                // mentorship accepted), session update hook, map update or autosave ever runs on the stripped memory.  The kicked session ends at its
+                // next update, and a reconnect is refused while it is kicked.  Neither player is read after this
+                targetSession->LogoutPlayer(false);
+                if (isSelfTarget == true)
+                {
+                    handler->SetSentErrorMessage(true);
+                    return false;
+                }
             }
             return true;
         }
