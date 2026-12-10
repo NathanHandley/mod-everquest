@@ -1053,6 +1053,11 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // 29-E2c: the Ability Link apparition's EverQuest look reads the origin state and the face from their caches only (memory only on the map
+        // thread), so both are loaded now, while the player is in the world and the cache keeps them
+        EverQuest->GetPlayerOriginState(player);
+        EverQuest->GetIllusionFaceIDForPlayer(player);
+
         // Faction.dbc starts a character by its WoW race, so an EQ race's alignment goes on now, and again after a race or faction change
         EverQuest->ApplyEQOriginFactionStandingForPlayer(player);
 

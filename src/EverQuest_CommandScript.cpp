@@ -143,6 +143,7 @@ public:
             { "eqmentorship", HandleEQMentorshipCommand,        SEC_PLAYER, Console::No },
             { "eqtether", HandleEQTetherCommand,                SEC_PLAYER, Console::No },
             { "eqdiscipline", HandleEQDisciplineCommand,        SEC_PLAYER, Console::No },
+            { "eqidentitylook", HandleEQIdentityLookCommand,    SEC_GAMEMASTER, Console::No },
             { "class",  classCommandTable                                               },
             { "track",  trackCommandTable                                               },
             { "eqadventurer", adventurerCommandTable                                    },
@@ -166,6 +167,28 @@ public:
             return nullptr;
         }
         return target->GetConnectedPlayer();
+    }
+
+    // 29-E2c (Lane Two's rig case P-I5): .eqidentitylook [name] prints the EverQuest identity the Ability Link apparition of an EverQuest partner spell
+    // would wear, from the very resolve the Norrath handler's ApparitionDisplay and BuildApparitionMirrorData use (TryResolveEQIdentityForApparition,
+    // slot 0xFF: a class slot only adds the test that it holds an EverQuest class), so it cannot disagree with them.  Memory only
+    static bool HandleEQIdentityLookCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        EverQuestApparitionIdentity identity;
+        std::string reason;
+        if (EverQuest->TryResolveEQIdentityForApparition(targetPlayer, 0xFF, identity, &reason) == false)
+        {
+            handler->PSendSysMessage("{}: none: {}", targetPlayer->GetName(), reason);
+            return true;
+        }
+        std::string source = identity.FromGuise == false ? std::string("eqRace") :
+            "guise (item " + std::to_string(identity.GuiseItemID) + ", form spell " + std::to_string(identity.GuiseFormSpellID) + ")";
+        handler->PSendSysMessage("{}: race {}, native gender {}, display {}, scale {:.3f}, source {}", targetPlayer->GetName(), identity.EQRaceID,
+            uint32(identity.NativeGender), identity.Character->DisplayID, identity.Character->Scale, source);
+        return true;
     }
 
     static bool HandleAdventurerInfo(ChatHandler* handler, Optional<PlayerIdentifier> target)

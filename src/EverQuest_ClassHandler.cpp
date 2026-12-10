@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "Chat.h"
+#include "Creature.h"
 #include "DatabaseEnv.h"
 #include "ItemTemplate.h"
 #include "Log.h"
@@ -24,6 +25,7 @@
 #include "QueryResult.h"
 #include "SpellMgr.h"
 #include "StringFormat.h"
+#include "WorldPacket.h"
 
 #include "EverQuest.h"
 
@@ -220,6 +222,34 @@ public:
         if (creatureEntry != 0)
             return GetFirstSeatedClassOfMask(player, FindMask(EverQuest->PetEQOwnerClassMaskByCreatureTemplateID, creatureEntry));
         return MWClassId();
+    }
+
+    // 29-E2c (research 29 spec D1226): the Ability Link apparition of an EverQuest partner spell wears the character's own EverQuest identity (its
+    // EQ race's character model at the native gender, its creation-page look and its EQ class's items), whatever the player shows now.  Both answers
+    // come from one resolve (EverQuestMod::TryResolveEQIdentityForApparition), so whenever ApparitionDisplay says true for a player and slot,
+    // BuildApparitionMirrorData does too (the core falls back to the whole WoW look otherwise).  Memory only and stateless.  The core asks
+    // ApparitionDisplay on the owner's map thread at the dress, and BuildApparitionMirrorData again for every push and every mirror request (also on
+    // the world thread while the maps are idle); it keeps no packet.  The answers stay consistent because the origin state and face caches are never
+    // erased while the player is in the world, and a class switch removes the apparition
+    bool ApparitionDisplay(Player* player, uint8 classSlot, uint32& displayIdOut, float& scaleOut) const override
+    {
+        EverQuestApparitionIdentity identity;
+        if (EverQuest->TryResolveEQIdentityForApparition(player, classSlot, identity) == false)
+            return false;
+        displayIdOut = identity.Character->DisplayID;
+        scaleOut = identity.Character->Scale;
+        return true;
+    }
+
+    bool BuildApparitionMirrorData(Player* player, Creature const* apparition, uint8 classSlot, WorldPacket& data) const override
+    {
+        if (apparition == nullptr)
+            return false;
+        EverQuestApparitionIdentity identity;
+        if (EverQuest->TryResolveEQIdentityForApparition(player, classSlot, identity) == false)
+            return false;
+        EverQuest->BuildApparitionMirrorDataPacket(player, apparition->GetGUID(), classSlot, identity, data);
+        return true;
     }
 
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy
