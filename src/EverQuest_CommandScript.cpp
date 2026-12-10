@@ -613,7 +613,7 @@ public:
             { "blue",   0x4080FF },
             { "purple", 0xC080FF },
             { "pink",   0xFF80C0 },
-            { "grey",   0xA0A0A0 },
+            { "gray",   0xA0A0A0 },
         };
         colorCount = sizeof(namedColors) / sizeof(namedColors[0]);
         return namedColors;
@@ -624,6 +624,8 @@ public:
     {
         std::string workingString = colorString;
         boost::algorithm::to_lower(workingString);
+        if (workingString == "grey")
+            workingString = "gray"; // Still accepted, though the list shows the US spelling
 
         size_t colorCount = 0;
         const EverQuestNamedChatColor* namedColors = GetNamedChatColors(colorCount);

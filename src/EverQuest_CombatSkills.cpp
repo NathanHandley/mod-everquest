@@ -161,14 +161,20 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
         return false;
     uint16 eqSkill = GetEQSkillForSpell(spellInfo->Id);
 
-    // A refusal goes back as a stock reason, never SPELL_FAILED_DONT_REPORT: the client clears the start recovery lockout it began when it sent the cast on every
-    // SMSG_CAST_FAILED except DONT_REPORT (MergedWorldClient Spell_C.cpp Spell_C_SpellFailed returns before RemoveStartCooldown for reason 27), so a DONT_REPORT
-    // refusal left a 1.5 s dead time on every other combat skill (s23d rig B2).  The client shows the stock reason's red text, and the chat line says why
+    // A refusal never goes back as SPELL_FAILED_DONT_REPORT: the client clears the start recovery lockout it began when it sent the cast on every SMSG_CAST_FAILED
+    // except DONT_REPORT (MergedWorldClient Spell_C.cpp Spell_C_SpellFailed returns before RemoveStartCooldown for reason 27), so a DONT_REPORT refusal left a 1.5 s
+    // dead time on every other combat skill (s23d rig B2).  The strict check sends the chat line and SPELL_FAILED_CUSTOM_ERROR with custom id 0, which has no client
+    // text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line is the only message (EQ-GCD-refusal).  The non-strict check sends no chat
+    // line, so it keeps the stock reason and its red text rather than refuse in silence
     auto refuse = [&](SpellCastResult reason, char const* text)
     {
         if (strict == true)
+        {
             ChatHandler(player->GetSession()).SendSysMessage(text);
-        res = reason;
+            res = SPELL_FAILED_CUSTOM_ERROR;
+        }
+        else
+            res = reason;
         return true;
     };
 

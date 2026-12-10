@@ -143,7 +143,9 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage(requiredKeyDeniedMessage);
-            res = SPELL_FAILED_DONT_REPORT;
+            // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+            // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+            res = SPELL_FAILED_CUSTOM_ERROR;
             return;
         }
 
@@ -168,7 +170,7 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 
@@ -182,7 +184,7 @@ public:
                 else
                     ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("Your target cannot levitate while in the form of an object.");
             }
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 

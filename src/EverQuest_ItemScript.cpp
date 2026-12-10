@@ -67,13 +67,15 @@ class EverQuest_SlotshiftTransformSpellScript : public SpellScript
 
     SpellCastResult CheckCast()
     {
+        // A refusal of the player's own cast never goes back as DONT_REPORT: the client clears its start recovery lockout for every reason but that one
         if (EverQuest->IsEnabled == false)
-            return SPELL_FAILED_DONT_REPORT;
+            return SPELL_FAILED_SPELL_UNAVAILABLE;
         Player* player = GetCaster() != nullptr ? GetCaster()->ToPlayer() : nullptr;
         if (player == nullptr)
             return SPELL_FAILED_DONT_REPORT;
+        // CUSTOM_ERROR with custom id 0 has no client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line it sent stays the only message
         if (EverQuest->CanPlayerSlotshiftItem(player, GetExplTargetItem(), true) == false)
-            return SPELL_FAILED_DONT_REPORT;
+            return SPELL_FAILED_CUSTOM_ERROR;
         return SPELL_CAST_OK;
     }
 
