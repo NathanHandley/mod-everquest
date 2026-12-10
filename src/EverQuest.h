@@ -2849,7 +2849,10 @@ public:
     bool HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCastResult& result);
     void HandleCrouchAuraApply(Unit* unit, Aura* aura);
     void HandleCrouchAuraRemove(Unit* unit, Aura* aura);
+    bool IsCrouchHoldingUnitFlags(Unit const* unit);
+    bool SyncCrouchFlags(Player* player);
     void RemoveCrouchAtLogin(Player* player);
+    void RemoveCrouchOnDeathOrResurrect(Player* player);
     bool HandleCrouchCancelAuraPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool HandleCrouchAttackSwingPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool IsCarriedLightSpell(uint32 spellID);
@@ -3568,6 +3571,12 @@ std::set<uint32> GetSetFromConfigString(string configStringName);
 void ReplaceAllInString(string& subject, const string& token, const string& replacement);
 string GetRaceNameForPlayerRaceID(uint8 raceID);
 uint32 GetStretchedLevelForEQLevel(uint32 eqLevel);
+
+// For other modules (mod-rowow calls it behind its __has_include("EverQuest.h") guard): whether mod-everquest holds this unit flag on the unit, so another
+// module's clear must leave it.  True when flag includes UNIT_FLAG_PACIFIED or UNIT_FLAG_SILENCED and the unit is a living player with the Crouch aura
+// applied.  mod-rowow's reciprocal is ROWOWHoldsUnitFlag, which SyncCrouchFlags asks before clearing either flag
+bool EverQuestHoldsUnitFlag(Unit const* unit, uint32 flag);
+#define EVERQUEST_HAS_HOLDS_UNIT_FLAG 1
 
 #define EverQuest EverQuestMod::instance()
 

@@ -1299,6 +1299,9 @@ public:
 
         EverQuest->RestoreNativeDisplayAfterCorpseIllusion(player);
 
+        // A character always revives standing
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
+
         // Put the light source aura back if death took it
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
 
@@ -1478,6 +1481,10 @@ public:
 
         // Alliance-line faction bonuses do not survive the caster's death, mirroring EQ death
         EverQuest->ClearTempFactionBonusForPlayer(player);
+
+        // The core has already removed every Crouch aura, applied or not, before this hook (RemoveAllAurasOnDeath from setDeathState, Unit.cpp:5425-5431),
+        // so this is the flag sync and a backstop: it also clears PACIFIED and SILENCED left stuck on a character by the older build
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
 
         // If a cosmetic illusion is active, swap the native display so the corpse created on release shows the illusion
         EverQuest->ApplyCorpseIllusionNativeDisplayOnDeath(player);
