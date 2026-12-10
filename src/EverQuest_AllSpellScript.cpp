@@ -287,9 +287,10 @@ public:
             targetInfo.effectMask = targetInfo.effectMask & ~pvpCharmImmuneEffectMask;
         }
 
-        // An EverQuest combat skill's stun that may not land (Dragon Punch without Silentfist, research 38-B) never lands, so it neither stuns nor casts Forbearance.
-        // Before the Bash/Kick strip below, which returns early for most targets
-        uint32 combatSkillStunEffectMask = EverQuest->GetEQCombatSkillStunEffectMaskToStrip(spellInfo, spell->GetCaster()->ToUnit());
+        // An EverQuest combat skill's stun that may not land (Dragon Punch without Silentfist, research 38-B; Hard Kick from anyone but a Warrior of 55 or more, or on a
+        // target already holding its Forbearance, 38-K) never lands, so it neither stuns nor casts Forbearance.  Before the Bash/Kick strip below, which returns
+        // early for most targets
+        uint32 combatSkillStunEffectMask = EverQuest->GetEQCombatSkillStunEffectMaskToStrip(spellInfo, spell->GetCaster()->ToUnit(), target);
         if (combatSkillStunEffectMask != 0)
             targetInfo.effectMask = targetInfo.effectMask & ~combatSkillStunEffectMask;
 

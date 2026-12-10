@@ -183,6 +183,8 @@ struct BuildValuesCachePosPointers;
 #define EQ_BASHKICKSTUN_BASE_CHANCE_ABOVE_LEVEL_60  40
 #define EQ_BASHKICKSTUN_MIN_CHANCE                  2
 #define EQ_BASHKICKSTUN_NPC_IMMUNE_ABOVE_LEVEL      55
+// TAKP Mob::TryBashKickStun (zone/special_attacks.cpp): a Kick stuns only when the kicker is a Warrior of this level or more (research 38-K, Hard Kick)
+#define EQ_KICKSTUN_WARRIOR_MIN_LEVEL               55
 
 // EverQuest combat skills (research 38).  The skill IDs are TAKP's (common/skills.h), as the converter writes them to mod_everquest_spell.EQSkill and
 // mod_everquest_skillcap.skill
@@ -3114,7 +3116,8 @@ public:
     bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);
     bool IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill);
     bool IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster);
-    uint32 GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster);
+    bool IsEQCombatSkillStunBlockedOnTarget(SpellInfo const* spellInfo, Unit* target);
+    uint32 GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster, Unit* target);
     void PrepareEQCombatSkillSpellInfoOnLoad(SpellInfo* spellInfo);
     uint32 GetEQNPCOffenseForDisarm(Unit* creature, uint8 eqLevel);
     void HandleCombatSkillDisarmOnDummyEffect(WorldObject* caster, uint32 spellID, Creature* target);

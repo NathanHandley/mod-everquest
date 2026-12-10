@@ -737,8 +737,9 @@ public:
     {
         if (EverQuest->ShouldSuppressBashKickStunOnDefender(spellInfo->Id, defender) == false)
             return;
-        // A combat skill whose stun never lands (Dragon Punch without Silentfist, research 38-B) gives no Forbearance either
-        if (EverQuest->IsEQCombatSkillStunStripped(spellInfo, attacker) == true)
+        // A combat skill whose stun never lands (Dragon Punch without Silentfist, research 38-B; Hard Kick from anyone but a Warrior of 55 or more, 38-K) gives no
+        // Forbearance either, nor does one that hits a target already holding it (38-K: no refresh, as Bash is refused there)
+        if (EverQuest->IsEQCombatSkillStunStripped(spellInfo, attacker) == true || EverQuest->IsEQCombatSkillStunBlockedOnTarget(spellInfo, defender) == true)
             return;
         uint32 forbearanceSpellID = EverQuest->GetSpellDataForSpellID(spellInfo->Id).SpellIDCastOnTargetWhenStunLands;
         if (forbearanceSpellID == 0)

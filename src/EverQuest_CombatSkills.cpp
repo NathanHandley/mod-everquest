@@ -225,16 +225,43 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
 }
 
 // Which combat skill stuns may land.  Dragon Punch stuns only under Silentfist in TAKP (special_attacks.cpp TryBashKickStun), which nothing detects until 38-D, so it
-// never stuns here yet.  Hard Kick keeps the Bash rules until 23h gates it to a Warrior of 55 or more
-bool EverQuestMod::IsEQCombatSkillStunAllowed(Unit* /*caster*/, uint16 eqSkill)
+// never stuns here yet.  Hard Kick (EverQuest Kick, row 38-K) stuns only for a Warrior of 55 or more, as TAKP's.  Here that is a Warrior seat (Primary, Secondary
+// or Bonus), or a WoW Primary whose class map base is Warrior, as for the skill value, whose level, read as the skill cap lookup reads it
+// (GetEQSkillLevelForEQClass), is at least EQ_KICKSTUN_WARRIOR_MIN_LEVEL, whatever the character's other classes.  As for the caps: under mentorship the seat's own
+// level counts, not the played level.  No creature or pet casts Hard Kick, so any other caster gets no stun
+bool EverQuestMod::IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill)
 {
     switch (eqSkill)
     {
         case EQ_SKILL_ID_DRAGON_PUNCH:
             return false;
+        case EQ_SKILL_ID_KICK:
+        {
+            if (caster == nullptr || caster->IsPlayer() == false)
+                return false;
+            Player* player = caster->ToPlayer();
+            std::vector<EverQuestPlayerEQClass> eqClasses = GetEQClassesForPlayer(player, true);
+            bool hasWarrior = std::any_of(eqClasses.begin(), eqClasses.end(), [](EverQuestPlayerEQClass const& eqClass) { return eqClass.EQClassID == EQ_EQCLASS_WARRIOR; });
+            return hasWarrior == true && GetEQSkillLevelForEQClass(player, EQ_EQCLASS_WARRIOR) >= EQ_KICKSTUN_WARRIOR_MIN_LEVEL;
+        }
         default:
             return true;
     }
+}
+
+// A combat skill whose Spell.dbc has no exclude target aura (Hard Kick and Dragon Punch, research 38-T2 and 38-K) can be cast on a target that already holds the
+// Forbearance its stun casts, so the stun itself must not land there: a Warrior's Hard Kick would otherwise stun the target again inside Bash's Forbearance.  The
+// damage still lands.  Bash keeps its exclude aura (the whole cast is refused) and has no EQSkill, so this never reaches it
+bool EverQuestMod::IsEQCombatSkillStunBlockedOnTarget(SpellInfo const* spellInfo, Unit* target)
+{
+    if (spellInfo == nullptr || target == nullptr)
+        return false;
+    if (GetEQSkillForSpell(spellInfo->Id) == 0)
+        return false;
+    if (spellInfo->ExcludeTargetAuraSpell != 0)
+        return false;
+    uint32 forbearanceSpellID = GetSpellDataForSpellID(spellInfo->Id).SpellIDCastOnTargetWhenStunLands;
+    return forbearanceSpellID != 0 && target->HasAura(forbearanceSpellID);
 }
 
 bool EverQuestMod::IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster)
@@ -247,9 +274,12 @@ bool EverQuestMod::IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit*
     return IsEQCombatSkillStunAllowed(caster, eqSkill) == false;
 }
 
-uint32 EverQuestMod::GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster)
+uint32 EverQuestMod::GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster, Unit* target)
 {
-    if (IsEQCombatSkillStunStripped(spellInfo, caster) == false)
+    // Most spells are no combat skill: one lookup, then out
+    if (spellInfo == nullptr || GetEQSkillForSpell(spellInfo->Id) == 0)
+        return 0;
+    if (IsEQCombatSkillStunStripped(spellInfo, caster) == false && IsEQCombatSkillStunBlockedOnTarget(spellInfo, target) == false)
         return 0;
     uint32 stunEffectMask = 0;
     for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
