@@ -1376,6 +1376,20 @@ public:
     uint8 EQEyeColor = 0;
 };
 
+// 29-E2c (research 29 spec D1226): the character's own EverQuest identity as the Ability Link apparition wears it, resolved once by
+// EverQuestMod::TryResolveEQIdentityForApparition for both of the Norrath handler's apparition answers, so they always agree
+class EverQuestApparitionIdentity
+{
+public:
+    EverQuestIllusionCharacter const* Character = nullptr;  // The character model of the identity's EQ race at the native gender
+    EverQuestPlayerStartOptionState OriginState;            // The creation page's picks (their look bytes count only for their own EQ race)
+    uint32 EQRaceID = 0;
+    uint8 NativeGender = 0;
+    bool FromGuise = false;         // False: OriginState.EQRaceID (the creation page); true: the guise chain below
+    uint32 GuiseItemID = 0;
+    uint32 GuiseFormSpellID = 0;
+};
+
 // What the EverQuest character creation page adds to the end of the create, race change and faction change packets
 class EverQuestPlayerCreateData
 {
@@ -2266,7 +2280,7 @@ public:
     bool ConfigSpellClassAurasEnabled = true;
     bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
-    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = false; // O-278: no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
+    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = true; // O-278 (Nathan: on, as EverQuest): no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
     bool ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast;
     bool ConfigCombatSkillsRangedAttackEnabled;
     float ConfigCombatSkillsRangedAttackDefaultMinRange;
@@ -2651,11 +2665,17 @@ public:
     uint32 GetIllusionGenericItemDisplayID(uint8 chrRaceID, uint8 gender, uint8 inventoryType, uint8 armorSubClass);
     uint64 GetIllusionNativeItemDisplayLookupKey(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     uint8 GetIllusionHelmHairStyleForPlayer(Player* player);
+    uint8 GetIllusionHelmHairStyleForHeadItem(Item const* headItem);
     uint32 GetIllusionNativeItemDisplayID(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     const EverQuestIllusionCharacter* GetIllusionCharacterForRaceAndGender(uint32 eqRaceID, uint8 gender);
     void GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 chrRaceID, uint32* itemDisplayIDsOut);
+    void GetMirrorImageItemDisplayIDs(Item const* const* lookItems, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut);
     uint64 CalculateIllusionCharacterGearSignature(Player* player, uint8 chrRaceID, uint8 faceByte);
     void BuildMirrorImageDataPacketForPlayer(Player* subject, uint8 chrRaceID, uint8 eqFaceByte, WorldPacket& dataOut);
+    void BuildMirrorImageDataPacket(ObjectGuid guid, uint32 displayID, uint8 chrRaceID, uint8 gender, uint8 classID, uint8 skin, uint8 eqFaceByte, uint8 hairStyle,
+        uint8 hairColor, uint8 facialHair, uint32 guildID, uint32 const* itemDisplayIDs, WorldPacket& dataOut);
+    bool TryResolveEQIdentityForApparition(Player* player, uint8 classSlot, EverQuestApparitionIdentity& identityOut, std::string* reasonOut = nullptr);
+    void BuildApparitionMirrorDataPacket(Player* player, ObjectGuid apparitionGUID, uint8 classSlot, EverQuestApparitionIdentity const& identity, WorldPacket& dataOut);
     void SendMirrorImageDataToNearbyPlayers(Player* player, EverQuestPlayerIllusionState* illusionState);
     bool TryGetIllusionCharacterMirrorDataForPlayer(Player* subject, uint8& chrRaceIDOut, uint8& eqFaceByteOut);
     void ApplyIllusionCharacterDisplayIfChanged(Player* player, EverQuestPlayerIllusionState* illusionState);
@@ -2849,7 +2869,10 @@ public:
     bool HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCastResult& result);
     void HandleCrouchAuraApply(Unit* unit, Aura* aura);
     void HandleCrouchAuraRemove(Unit* unit, Aura* aura);
+    bool IsCrouchHoldingUnitFlags(Unit const* unit);
+    bool SyncCrouchFlags(Player* player);
     void RemoveCrouchAtLogin(Player* player);
+    void RemoveCrouchOnDeathOrResurrect(Player* player);
     bool HandleCrouchCancelAuraPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool HandleCrouchAttackSwingPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool IsCarriedLightSpell(uint32 spellID);
@@ -2926,6 +2949,8 @@ public:
     uint32 GetPlayerCreateInfoStartOptionKey(uint8 raceID, uint8 classID, uint8 startOption);
     uint8 GetPlayerStartOption(Player* player);
     EverQuestPlayerStartOptionState GetPlayerOriginState(Player* player);
+    bool TryGetCachedPlayerOriginState(Player* player, EverQuestPlayerStartOptionState& stateOut);
+    uint32 GetEQIdentityRaceIDForPlayer(Player* player, EverQuestPlayerStartOptionState const& originState, uint32* guiseItemIDOut = nullptr, uint32* guiseFormSpellIDOut = nullptr);
     uint32 GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 startChoice) const;
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
@@ -2940,6 +2965,8 @@ public:
     int32 GetBaseReputationForMasks(FactionEntry const* factionEntry, uint32 raceMask, uint32 classMask) const;
     void ApplyEQOriginFactionStandingForPlayer(Player* player);
     void GetIllusionLookBytesForPlayer(Player* player, uint8 chrRaceID, uint8& hairStyleOut, uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut);
+    void GetIllusionLookBytes(EverQuestPlayerStartOptionState const& originState, uint8 nativeGender, uint8 chrRaceID, uint8 helmHairStyle, uint8& hairStyleOut,
+        uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut);
     bool IsIllusionFaceValid(EverQuestIllusionCharacter const* illusionCharacter, uint32 faceID) const;
     void LoadAutoLearnSkillsData();
     const list<uint32>& GetAutoLearnSkillsForClass(uint8 classID);
@@ -3356,6 +3383,7 @@ public:
     uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut);
     void SaveSecondaryExpPoolForPlayer(Player* player);
     uint32 GetIllusionFaceIDForPlayer(Player* player);
+    uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
     void SaveIllusionFaceIDForPlayer(Player* player);
     bool GetShowBardPulseForPlayer(Player* player);
@@ -3568,6 +3596,12 @@ std::set<uint32> GetSetFromConfigString(string configStringName);
 void ReplaceAllInString(string& subject, const string& token, const string& replacement);
 string GetRaceNameForPlayerRaceID(uint8 raceID);
 uint32 GetStretchedLevelForEQLevel(uint32 eqLevel);
+
+// For other modules (mod-rowow calls it behind its __has_include("EverQuest.h") guard): whether mod-everquest holds this unit flag on the unit, so another
+// module's clear must leave it.  True when flag includes UNIT_FLAG_PACIFIED or UNIT_FLAG_SILENCED and the unit is a living player with the Crouch aura
+// applied.  mod-rowow's reciprocal is ROWOWHoldsUnitFlag, which SyncCrouchFlags asks before clearing either flag
+bool EverQuestHoldsUnitFlag(Unit const* unit, uint32 flag);
+#define EVERQUEST_HAS_HOLDS_UNIT_FLAG 1
 
 #define EverQuest EverQuestMod::instance()
 

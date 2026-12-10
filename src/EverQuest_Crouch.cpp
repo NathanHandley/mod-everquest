@@ -26,6 +26,18 @@
 
 #include "EverQuest.h"
 
+// mod-rowow's side of the shared PACIFIED and SILENCED flags (ROWOWHoldsUnitFlag, declared in ROWOW.h with ROWOW_HAS_HOLDS_UNIT_FLAG beside it), when
+// mod-rowow is in the source tree and has it.  Both modules are built into the same library; without it, nothing else holds the flags and mod-everquest
+// builds and runs alone
+#if __has_include("ROWOW.h")
+#include "ROWOW.h"
+#endif
+#if defined(ROWOW_HAS_HOLDS_UNIT_FLAG)
+#define EVERQUEST_HAS_MOD_ROWOW 1
+#else
+#define EVERQUEST_HAS_MOD_ROWOW 0
+#endif
+
 using namespace std;
 
 // Crouch, EverQuest's duck: a toggle every player knows.  The converter's spell is a Dummy aura that the
@@ -93,7 +105,19 @@ static bool IsCastAllowedWhileCrouched(Spell* spell)
 
 bool EverQuestMod::HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCastResult& result)
 {
-    if (player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || IsCrouchCheckSkippedAsTriggered(spell) == true || ConfigSystemCrouchSpellID == 0)
+    if (player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || ConfigSystemCrouchSpellID == 0)
+        return false;
+
+    // No crouching while dead or a ghost, triggered or not (a GM .cast included).  ALLOW_CAST_WHILE_CASTING makes every Crouch cast pass the core's dead
+    // caster check (any triggered spell with no triggering aura does, Spell.cpp:5903), and on a dead target the aura is created but never applied
+    // (Unit.cpp:4522), so a second cast refreshed it and the apply hook set the flags with no buff and no remove hook to clear them (CROUCHDEATH-PLAN).
+    // A stock reason with its stock text, no chat line
+    if (spell->GetSpellInfo()->Id == ConfigSystemCrouchSpellID && player->IsAlive() == false)
+    {
+        result = SPELL_FAILED_CASTER_DEAD;
+        return true;
+    }
+    if (IsCrouchCheckSkippedAsTriggered(spell) == true)
         return false;
     bool isCrouched = player->HasAura(ConfigSystemCrouchSpellID);
 
@@ -131,9 +155,65 @@ bool EverQuestMod::HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCa
     return false;
 }
 
+// The crouch's PACIFIED and SILENCED flags follow the crouch itself: set while the player is alive with the Crouch aura applied (HasAura only sees an
+// applied aura, Unit.cpp:5787-5792), cleared otherwise unless a real pacify or silence aura holds them.  The core calls the apply hook for an aura that is
+// not applied too (a refresh of an unapplied aura, Unit.cpp:4459-4460, or one removed during its own apply, :4601), and never calls the remove hook for an
+// aura with no application (SpellAuras.cpp:559-569), so the flags are worked out here rather than set and cleared blindly.  Returns whether crouched
+// The crouch holds its flags only while the unit is a living player with the Crouch aura applied
+bool EverQuestMod::IsCrouchHoldingUnitFlags(Unit const* unit)
+{
+    return unit != nullptr && unit->IsPlayer() == true && unit->IsAlive() == true && ConfigSystemCrouchSpellID != 0 &&
+        unit->HasAura(ConfigSystemCrouchSpellID) == true;
+}
+
+bool EverQuestHoldsUnitFlag(Unit const* unit, uint32 flag)
+{
+    if ((flag & (UNIT_FLAG_PACIFIED | UNIT_FLAG_SILENCED)) == 0)
+        return false;
+    return EverQuest->IsCrouchHoldingUnitFlags(unit);
+}
+
+// Whether mod-rowow holds the flag on the player (an RO status that pacifies or silences), so the crouch's clear must leave it.  Asked one bit at a time
+// (ROWOWHoldsUnitFlag answers true for either bit of its flag)
+static bool IsUnitFlagHeldByModRowow(Player const* player, uint32 flag)
+{
+#if EVERQUEST_HAS_MOD_ROWOW
+    return ROWOWHoldsUnitFlag(player, flag);
+#else
+    (void)player;
+    (void)flag;
+    return false;
+#endif
+}
+
+bool EverQuestMod::SyncCrouchFlags(Player* player)
+{
+    if (player == nullptr)
+        return false;
+    bool isCrouched = IsCrouchHoldingUnitFlags(player);
+    if (isCrouched == true)
+    {
+        // Pacified stops melee swings and silenced greys out spells in the player's interface (the cast check above is what actually refuses them)
+        player->SetUnitFlag(UNIT_FLAG_PACIFIED);
+        player->SetUnitFlag(UNIT_FLAG_SILENCED);
+        return true;
+    }
+
+    // Leave the flags to any real pacify or silence still on the player, and to mod-rowow's
+    if (player->HasPacifyAura() == false && player->HasPacifySilenceAura() == false && IsUnitFlagHeldByModRowow(player, UNIT_FLAG_PACIFIED) == false)
+        player->RemoveUnitFlag(UNIT_FLAG_PACIFIED);
+    if (player->HasSilenceAura() == false && player->HasPacifySilenceAura() == false && IsUnitFlagHeldByModRowow(player, UNIT_FLAG_SILENCED) == false)
+        player->RemoveUnitFlag(UNIT_FLAG_SILENCED);
+    return false;
+}
+
 void EverQuestMod::HandleCrouchAuraApply(Unit* unit, Aura* aura)
 {
     if (unit == nullptr || aura == nullptr || IsCrouchSpell(aura->GetId()) == false || unit->IsPlayer() == false)
+        return;
+
+    // Only a crouch that actually landed stops anything
+    if (SyncCrouchFlags(unit->ToPlayer()) == false)
         return;
 
     // Stop the swing and whatever else is being cast or channeled (Crouch itself may still be the spell in progress)
@@ -144,10 +224,6 @@ void EverQuestMod::HandleCrouchAuraApply(Unit* unit, Aura* aura)
         if (currentSpell != nullptr && currentSpell->GetSpellInfo() != nullptr && IsCrouchSpell(currentSpell->GetSpellInfo()->Id) == false)
             unit->InterruptSpell(CurrentSpellTypes(i), false);
     }
-
-    // Pacified stops melee swings and silenced greys out spells in the player's interface (the cast check above is what actually refuses them)
-    unit->SetUnitFlag(UNIT_FLAG_PACIFIED);
-    unit->SetUnitFlag(UNIT_FLAG_SILENCED);
 }
 
 void EverQuestMod::HandleCrouchAuraRemove(Unit* unit, Aura* aura)
@@ -156,23 +232,21 @@ void EverQuestMod::HandleCrouchAuraRemove(Unit* unit, Aura* aura)
         return;
 
     // A real pacify or silence ending clears its flag even while the player is still crouched (this runs after the aura's effects
-    // are taken off), so put the flags back for the crouch
+    // are taken off), so the sync puts the flags back for the crouch.  The sync, not a direct set, so the flags have one source and a dead player
+    // (death removes auras after the death state is set, Unit.cpp:11184, 5416-5422) never gets them back
     if (IsCrouchSpell(aura->GetId()) == false)
     {
         if (IsPlayerCrouched(unit->ToPlayer()) == false)
             return;
-        if (aura->HasEffectType(SPELL_AURA_MOD_PACIFY) == true || aura->HasEffectType(SPELL_AURA_MOD_PACIFY_SILENCE) == true)
-            unit->SetUnitFlag(UNIT_FLAG_PACIFIED);
-        if (aura->HasEffectType(SPELL_AURA_MOD_SILENCE) == true || aura->HasEffectType(SPELL_AURA_MOD_PACIFY_SILENCE) == true)
-            unit->SetUnitFlag(UNIT_FLAG_SILENCED);
+        if (aura->HasEffectType(SPELL_AURA_MOD_PACIFY) == true || aura->HasEffectType(SPELL_AURA_MOD_SILENCE) == true ||
+            aura->HasEffectType(SPELL_AURA_MOD_PACIFY_SILENCE) == true)
+            SyncCrouchFlags(unit->ToPlayer());
         return;
     }
 
-    // Leave the flags to any real pacify or silence still on the player
-    if (unit->HasPacifyAura() == false && unit->HasPacifySilenceAura() == false)
-        unit->RemoveUnitFlag(UNIT_FLAG_PACIFIED);
-    if (unit->HasSilenceAura() == false && unit->HasPacifySilenceAura() == false)
-        unit->RemoveUnitFlag(UNIT_FLAG_SILENCED);
+    // The application is already off the applied list here (Unit.cpp:4694 runs after it is taken off), so this clears the flags, leaving them to any
+    // real pacify or silence still on the player
+    SyncCrouchFlags(unit->ToPlayer());
 }
 
 void EverQuestMod::RemoveCrouchAtLogin(Player* player)
@@ -180,6 +254,16 @@ void EverQuestMod::RemoveCrouchAtLogin(Player* player)
     // A character always logs in standing
     if (IsPlayerCrouched(player) == true)
         player->RemoveAurasDueToSpell(ConfigSystemCrouchSpellID);
+}
+
+void EverQuestMod::RemoveCrouchOnDeathOrResurrect(Player* player)
+{
+    // Death and revival always leave the player standing, as at login.  RemoveOwnedAura also takes a Crouch aura that was created but never applied
+    // (cast on a dead player), which RemoveAurasDueToSpell would miss and which would otherwise apply about 500 ms after the revive
+    if (player == nullptr || ConfigSystemCrouchSpellID == 0)
+        return;
+    player->RemoveOwnedAura(ConfigSystemCrouchSpellID);
+    SyncCrouchFlags(player);
 }
 
 bool EverQuestMod::HandleCrouchCancelAuraPacketReceive(WorldSession* session, WorldPacket const& packet)

@@ -1053,6 +1053,11 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // 29-E2c: the Ability Link apparition's EverQuest look reads the origin state and the face from their caches only (memory only on the map
+        // thread), so both are loaded now, while the player is in the world and the cache keeps them
+        EverQuest->GetPlayerOriginState(player);
+        EverQuest->GetIllusionFaceIDForPlayer(player);
+
         // Faction.dbc starts a character by its WoW race, so an EQ race's alignment goes on now, and again after a race or faction change
         EverQuest->ApplyEQOriginFactionStandingForPlayer(player);
 
@@ -1299,6 +1304,9 @@ public:
 
         EverQuest->RestoreNativeDisplayAfterCorpseIllusion(player);
 
+        // A character always revives standing
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
+
         // Put the light source aura back if death took it
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
 
@@ -1478,6 +1486,10 @@ public:
 
         // Alliance-line faction bonuses do not survive the caster's death, mirroring EQ death
         EverQuest->ClearTempFactionBonusForPlayer(player);
+
+        // The core has already removed every Crouch aura, applied or not, before this hook (RemoveAllAurasOnDeath from setDeathState, Unit.cpp:5425-5431),
+        // so this is the flag sync and a backstop: it also clears PACIFIED and SILENCED left stuck on a character by the older build
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
 
         // If a cosmetic illusion is active, swap the native display so the corpse created on release shows the illusion
         EverQuest->ApplyCorpseIllusionNativeDisplayOnDeath(player);

@@ -219,6 +219,17 @@ uint32 EverQuestMod::GetIllusionFaceIDForPlayer(Player* player)
     return GetOrLoadActivePlayerClassControllerData(player)->IllusionFaceID;
 }
 
+// 29-E2c: GetIllusionFaceIDForPlayer without its database read on a cold cache, for the callers that must stay memory only (the Ability Link
+// apparition's look); 0 (the race's default face) when the controller data is not cached.  OnPlayerLogin warms it
+uint32 EverQuestMod::GetCachedIllusionFaceIDForPlayer(Player* player)
+{
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
+    if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
+        return 0;
+    return controllerDataIt->second.IllusionFaceID;
+}
+
 void EverQuestMod::SetIllusionFaceIDForPlayer(Player* player, uint32 faceID)
 {
     GetOrLoadActivePlayerClassControllerData(player)->IllusionFaceID = faceID;
