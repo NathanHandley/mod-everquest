@@ -1,0 +1,266 @@
+//  Author: Nathan Handley (nathanhandley@protonmail.com)
+//  Copyright (c) 2025 Nathan Handley
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU Affero General Public License as published by the
+//  Free Software Foundation; either version 3 of the License, or (at your
+//  option) any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.See the GNU Affero General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License
+//  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// MergedWorlds EverQuest Alternate Advancement (AA), research 34 Revision 3 (MWDevNotes research 34; 34-A3, Lane CoH; scratch\lane\34A3-PLAN.md).
+// The catalog (six world tables 34-A2 writes; section 9.2), its validator (6a.6) and checksums, and the per class record state of each player
+// (two characters tables, section 9.1).  AA runs only when EverQuest.AA.Enable was 1 at startup, the catalog loaded and passed rules 1-5, and
+// both characters tables exist (P-D1, 13.M4, 13.L1); that is latched at startup (13.L8)
+
+#ifndef EVERQUEST_ALTADVANCEMENT_H
+#define EVERQUEST_ALTADVANCEMENT_H
+
+#include "Common.h"
+#include "DataMap.h"
+#include "DatabaseEnvFwd.h"
+
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+class Player;
+
+#define EQ_AA_LOG_CATEGORY                  "module.everquest.aa"       // SHARED's reserved name; falls back to "module" (P-D14)
+#define EQ_PLAYER_CUSTOMDATA_AA             "EQAltAdvancement"
+#define EQ_AA_HIGHEST_EQCLASS               15                          // EverQuest classes 1-15 (EQ_EQCLASS_HIGHEST_ID)
+#define EQ_AA_TREES_PER_CLASS               3                           // 0x578 carries spentTree1..3 (spec 10.1)
+#define EQ_AA_MAX_COLUMNS                   4                           // Validator rule 2 (TalentFrameBase.lua:3-5)
+#define EQ_AA_MAX_TIERS                     15
+#define EQ_AA_MAX_SLOTS_PER_TREE            40
+#define EQ_AA_CAPSTONE_TIER                 7                           // Validator rule 5
+#define EQ_AA_VALIDATOR_RULE_COUNT          5
+#define EQ_AA_TREE_SCOPED_RULE              4                           // T727: a rule-4 case rejects only its tree (13.X)
+#define EQ_AA_EXPANSION_FOLLOW_MAP          -2                          // EverQuest.AA.MaxExpansionID: follow EverQuest.Map.MaxExpansionID
+#define EQ_AA_CLASS_FLAG_FIRST_GRANT_DONE   0x00000001                  // mod_everquest_character_aa.flags bit 1 (D1858)
+#define EQ_AA_HAND_MADE_ID_MIN              64001                       // Research 36's hand-made AA band (36-X6, as kind 6): a slot naming one
+#define EQ_AA_HAND_MADE_ID_MAX              64999                       // with no ability row waits for 36-X6 (coordinator's ruling, 13.V)
+
+// Ability kind (mod_everquest_aa.kind and 0x579 part 0; P-D13, SHARED)
+enum EverQuestAAKind : uint8
+{
+    EQ_AA_KIND_NONE             = 0,
+    EQ_AA_KIND_AURA             = 1,
+    EQ_AA_KIND_FOCUS            = 2,
+    EQ_AA_KIND_SCRIPT           = 3,
+    EQ_AA_KIND_ACTIVE           = 4,
+    EQ_AA_KIND_ACTIVE_SCRIPT    = 5,
+    EQ_AA_KIND_ACTIVE_TOGGLE    = 6     // Reserved for 36-X6
+};
+
+// Effect kind (mod_everquest_aa_effect.kind)
+enum EverQuestAAEffectKind : uint8
+{
+    EQ_AA_EFFECT_KIND_AURA      = 1,
+    EQ_AA_EFFECT_KIND_FOCUS     = 2,
+    EQ_AA_EFFECT_KIND_SCRIPT    = 3
+};
+
+struct EverQuestAAAbility
+{
+    uint16 ID = 0;
+    uint8 Tab = 0;
+    uint32 ClassMask = 0;                   // EverQuest class c is bit (1 << c), classes 1-15 (34-A0's CSV; not EQ_EQCLASS_ALL_MASK's numbering)
+    uint8 Ranks = 0;
+    uint8 MinExpansion = 0;
+    uint8 Kind = EQ_AA_KIND_NONE;
+    bool Enabled = false;
+    std::string Icon;
+    uint16 Sort = 0;
+    bool Live = false;                      // Enabled and its era is live (P-D4)
+    bool HasText = false;
+    std::string Name;
+    std::string Description;
+};
+
+struct EverQuestAARank
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+    uint32 SpellID = 0;
+    uint32 ReuseSeconds = 0;
+    uint8 Target = 0;
+    uint16 Script = 0;
+};
+
+struct EverQuestAAEffect
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+    uint8 Slot = 0;
+    uint8 Kind = 0;
+    uint32 Carrier = 0;
+    uint16 SPA = 0;
+    int32 Value = 0;
+    int32 Misc = 0;
+};
+
+struct EverQuestAATree
+{
+    uint8 EQClass = 0;
+    uint8 Tree = 0;
+    std::string Name;
+    uint8 TierPoints = 0;
+    uint8 Tiers = 0;
+    std::string Background;
+};
+
+struct EverQuestAATreeSlot
+{
+    uint8 EQClass = 0;
+    uint16 AAID = 0;
+    uint8 Tree = 0;
+    uint8 Tier = 0;
+    uint8 Column = 0;
+    uint16 PrereqAAID = 0;
+    uint8 PrereqRanks = 0;
+};
+
+// The catalog, built once on the world thread at startup and never written after: read without a lock
+struct EverQuestAACatalog
+{
+    std::map<uint16, EverQuestAAAbility> Abilities;
+    std::map<std::pair<uint16, uint8>, EverQuestAARank> Ranks;
+    std::map<std::tuple<uint16, uint8, uint8>, EverQuestAAEffect> Effects;
+    std::map<std::pair<uint8, uint8>, EverQuestAATree> Trees;                // (eqclass, tree)
+    std::map<std::pair<uint8, uint16>, EverQuestAATreeSlot> Slots;           // (eqclass, aa_id)
+    std::map<uint16, std::pair<std::string, std::string>> TextRows;          // Every mod_everquest_aa_text row (name, description), for catalogVersion
+    bool ClassHasTreeRows[EQ_AA_HIGHEST_EQCLASS + 1] = { };                  // P-D3: a class has AA when it has tree rows
+    std::vector<EverQuestAATreeSlot> SlotsByClass[EQ_AA_HIGHEST_EQCLASS + 1]; // Each class's slots in (tree, tier, column) order
+    uint32 CatalogVersion = 0;                                               // 13.M1: every row of the six tables in key order and the era
+    uint32 TreeVersionByClass[EQ_AA_HIGHEST_EQCLASS + 1] = { };              // 13.M1: the layout columns only, per class
+    int32 EffectiveMaxExpansionID = -1;                                      // -1: every era is live
+    uint32 RuleFailureCounts[EQ_AA_VALIDATOR_RULE_COUNT + 1] = { };          // Index 1-5
+    std::vector<std::string> RuleFailures;                                   // "rule N: ..." (validator 6a.6)
+    std::vector<std::string> Findings;                                       // P-D4: never change what can be bought
+    std::vector<std::string> SpellFindings;                                  // The same, needing the spell store (worked out at OnStartup)
+    uint32 WaitingHandMadeSlotCount = 0;                                     // Slots in the hand-made band with no ability row (13.V)
+    std::set<std::pair<uint8, uint8>> RejectedTrees;                         // T727 (13.X): (eqclass, tree) with a rule-4 case: not live
+
+    static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
+
+    bool HasTrees(uint8 eqClass) const { return eqClass <= EQ_AA_HIGHEST_EQCLASS && ClassHasTreeRows[eqClass] == true; }
+    EverQuestAAAbility const* GetAbility(uint16 aaID) const;
+    EverQuestAARank const* GetRank(uint16 aaID, uint8 rank) const;
+    EverQuestAATreeSlot const* GetSlot(uint8 eqClass, uint16 aaID) const;
+    EverQuestAATree const* GetTree(uint8 eqClass, uint8 tree) const;
+    bool IsTreeRejected(uint8 eqClass, uint8 tree) const { return RejectedTrees.count(std::make_pair(eqClass, tree)) != 0; }
+    // A slot is live (sold, its ranks usable) while its ability is live and its tree is not rejected (13.X)
+    bool IsSlotLive(EverQuestAATreeSlot const& slot) const;
+};
+
+// One bought rank (mod_everquest_character_aa_rank)
+struct EverQuestAARankRow
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+    uint32 Seq = 0;
+    uint8 LevelTaken = 0;
+    uint32 TakenAt = 0;
+};
+
+// One class record's AA state (mod_everquest_character_aa) and its ranks in seq order
+struct EverQuestAAClassState
+{
+    uint32 ClassKey = 0;
+    uint8 EQClass = 0;
+    uint8 LevelSeen = 1;
+    uint16 LevelPoints = 0;
+    uint32 AAPoints = 0;
+    uint32 AAXP = 0;
+    int32 GMPoints = 0;
+    uint32 ResetCost = 0;
+    uint32 ResetTime = 0;
+    uint16 ResetCount = 0;
+    uint32 CatalogVersion = 0;
+    uint32 TreeVersion = 0;
+    uint32 Flags = 0;
+    bool Dirty = false;                     // The state row differs from the database; the save hook writes it (13.M3)
+    std::vector<EverQuestAARankRow> Ranks;
+
+    int64 GetUnspentPoints() const { return int64(LevelPoints) + int64(AAPoints) + int64(GMPoints) - int64(Ranks.size()); }
+};
+
+// A player's AA state, in player->CustomData (EQ_PLAYER_CUSTOMDATA_AA).  A new Player object at every login starts it empty.  Touched only by
+// the player's own thread (its map thread, or the world thread at the login load, a command or a 0x57A/0x57B): no lock
+class EverQuestAAPlayerState : public DataMap::Base
+{
+public:
+    bool Loaded = false;
+    bool ClientAsked = false;                       // 13.M6: the client sent a 0x57A this session (C5 pushes nothing before)
+    std::map<uint32, EverQuestAAClassState> Classes; // By class_key
+    std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
+};
+
+class EverQuestAAMod
+{
+private:
+    EverQuestAAMod() { }
+    EverQuestAACatalog Catalog;
+    bool Active = false;
+    bool EnabledAtStartup = false;
+    bool CatalogTablesPresent = false;
+    std::string OffReason = "mod-everquest did not load its data at startup";
+    // Both characters tables with every column read, for .eqaa check's records query (set by the startup load, else probed once on first use;
+    // 13.L1): 0 not probed, 1 absent or incomplete, 2 present.  The world thread only
+    uint8 CharacterTablesProbe = 0;
+    // The delete path's own check, per table: the table and its guid column only, independent of the load's all-or-nothing check (same
+    // values; index 0 mod_everquest_character_aa, 1 mod_everquest_character_aa_rank)
+    uint8 CharacterTableDeleteProbe[2] = { 0, 0 };
+
+    bool ProbeWorldTables();
+    bool ProbeCharacterTables(std::string& missingText);
+    void LoadCatalogRows();
+    void ValidateCatalog();
+    void BuildCatalogFindings();
+    void ComputeChecksums();
+    void AddRuleFailure(uint8 rule, std::string const& text);
+
+public:
+    static EverQuestAAMod* instance();
+
+    // Startup only (the world thread, LoadConfigurationAndData; never on .reload config, 13.L8).  enableAtStartup is EverQuest.AA.Enable,
+    // configMaxExpansionID EverQuest.AA.MaxExpansionID and mapMaxExpansionID EverQuest.Map.MaxExpansionID
+    void LoadCatalog(bool enableAtStartup, int32 configMaxExpansionID, int32 mapMaxExpansionID);
+    // OnStartup, once the spell store is loaded: the findings that need it (a rank's spell or a carrier that does not exist)
+    void ResolveCatalogSpells();
+
+    bool IsActive() const { return Active; }
+    bool WasEnabledAtStartup() const { return EnabledAtStartup; }
+    std::string const& GetOffReason() const { return OffReason; }
+    EverQuestAACatalog const& GetCatalog() const { return Catalog; }
+
+    // Characters tables
+    bool AreCharacterTablesPresent();
+    bool CanDeleteFromCharacterTable(uint8 tableIndex);
+    void LoadPlayerState(Player* player);
+    EverQuestAAPlayerState* GetPlayerState(Player* player);
+    void AppendPlayerStateSave(Player* player, CharacterDatabaseTransaction trans);
+    void AppendPlayerDeleteStatements(CharacterDatabaseTransaction trans, uint32 playerGUID);
+    // Whole-row upserts with absolute values, safe to repeat in any transaction (13.M3)
+    static void AppendClassStateUpsert(CharacterDatabaseTransaction trans, uint32 playerGUID, EverQuestAAClassState const& state);
+    static void AppendRankUpsert(CharacterDatabaseTransaction trans, uint32 playerGUID, uint32 classKey, EverQuestAARankRow const& rankRow);
+
+    // GM .eqaa (security 2; the core logs GM commands)
+    void BuildCheckLines(std::vector<std::string>& lines);
+    void BuildStateLines(Player* player, std::vector<std::string>& lines);
+};
+
+#define EverQuestAA EverQuestAAMod::instance()
+
+#endif //EVERQUEST_ALTADVANCEMENT_H

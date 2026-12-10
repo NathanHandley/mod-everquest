@@ -949,6 +949,27 @@ EverQuest.SecondaryExpPool.GainPercent = 25
 EverQuest.SecondaryExpPool.MaxPooled = 1000000
 
 ###################################################################################################
+# Alternate Advancement (AA) Settings
+#
+# 	EverQuest.AA.Enable
+#		EverQuest Alternate Advancement: points from levels and from experience past a class's top
+#       level, bought as ranks in each EverQuest class's three trees.  AA also needs its catalog
+#       (the mod_everquest_aa* world tables from the converter); without it AA stays off whatever
+#       this says, and the server behaves as before.  Read at startup only: a change takes a restart.
+#	Default: True
+#
+# 	EverQuest.AA.MaxExpansionID
+#		Highest EverQuest expansion whose AA abilities are live (bought and in effect).
+#       Values: -2 (follow EverQuest.Map.MaxExpansionID), -1 (every expansion in the catalog),
+#       3 (Shadows of Luclin), 4 (Planes of Power).  Read at startup only.
+#	Default: -2
+#
+###################################################################################################
+
+EverQuest.AA.Enable = True
+EverQuest.AA.MaxExpansionID = -2
+
+###################################################################################################
 #
 # 	EverQuest.Player.LevelCap
 #		If set to a non-zero level, players can never reach that level through normal play.

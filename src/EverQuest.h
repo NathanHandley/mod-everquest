@@ -2231,6 +2231,10 @@ public:
     // Configs (from server file)
     bool ConfigMapRestrictPlayersToNorrath;
     int ConfigMapMaxExpansionID;
+    // Research 34 section 9.3 (34-A3): EverQuest Alternate Advancement.  Re-read by .reload config, but AA's on/off and its era are latched at startup
+    // (EverQuest_AltAdvancement.h, 13.L8)
+    bool ConfigAAEnable = true;
+    int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;

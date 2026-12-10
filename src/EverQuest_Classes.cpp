@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -718,6 +719,8 @@ void EverQuestMod::AppendPlayerDeleteStatements(CharacterDatabaseTransaction tra
     transaction->Append("DELETE FROM mod_everquest_character_death_talent_level WHERE guid = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_pet_death_talent_level WHERE owner = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_character_adventurer_loss WHERE guid = {}", playerGUID);
+    // Research 34 (34-A3): the EverQuest AA rows, only when their tables exist (probed once; the startup purge comes before any module data)
+    EverQuestAA->AppendPlayerDeleteStatements(transaction, playerGUID);
 }
 
 // The runtime state kept for a character, dropped when it is deleted (memory only; safe before anything is loaded and safe twice)

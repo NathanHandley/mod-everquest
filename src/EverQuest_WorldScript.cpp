@@ -20,6 +20,7 @@
 #include "ScriptMgr.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
 using namespace std;
@@ -109,6 +110,10 @@ public:
         EverQuest->LoadZoneTeleportDestinationData();
         EverQuest->LoadFactionData();
 
+        // Research 34 (34-A3): the EverQuest AA catalog, at startup only (13.L8), before the class ownership data below (P-D11: the Norrath handler
+        // names the AA carriers).  Without its tables AA is off with one INFO line; Live has none today
+        EverQuestAA->LoadCatalog(EverQuest->ConfigAAEnable, EverQuest->ConfigAAMaxExpansionID, EverQuest->ConfigMapMaxExpansionID);
+
         // MergedWorlds class ownership: the Norrath class handler and what the legacy class switch keeps on the character, from the tables above.  The core
         // freezes them later in this startup (MWClassMgr::BuildClassOwnership), so a reload never comes here
         EverQuest->RegisterClassOwnershipData();
@@ -165,6 +170,9 @@ public:
 
         // What a song chains into comes from spell_linked_spell, which the core loads well after the module config does
         EverQuest->LoadBardSongEffectSpellIDs();
+
+        // The EverQuest AA catalog's spells and carriers are checked against the spell store, which is loaded now (findings only, P-D4)
+        EverQuestAA->ResolveCatalogSpells();
 
         // Which spells keep a damage over time copy per caster depends on the spells they chain and on every one's finished spell attributes
         EverQuest->BuildPerCasterDoTSpells();

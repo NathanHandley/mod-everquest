@@ -15,9 +15,11 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "Chat.h"
 #include "ScriptMgr.h"
 #include "CommandScript.h"
+#include "Log.h"
 #include "MWClasses.h"
 #include "MWWorlds.h"
 #include "Player.h"
@@ -117,6 +119,13 @@ public:
             { "restore", HandleAdventurerRestore, SEC_GAMEMASTER, Console::No },
         };
 
+        // Research 34 spec 10.4 (34-A3): the EverQuest AA proof tools, security 2 (the core logs GM commands).  C1: state and check
+        static ChatCommandTable eqaaCommandTable =
+        {
+            { "state", HandleEQAAStateCommand, SEC_GAMEMASTER, Console::No },
+            { "check", HandleEQAACheckCommand, SEC_GAMEMASTER, Console::Yes },  // No character needed, so the console can run it too
+        };
+
         static ChatCommandTable trackCommandTable =
         {
             { "list",  HandleTrackList,  SEC_PLAYER, Console::No },
@@ -147,6 +156,7 @@ public:
             { "class",  classCommandTable                                               },
             { "track",  trackCommandTable                                               },
             { "eqadventurer", adventurerCommandTable                                    },
+            { "eqaa",   eqaaCommandTable                                                },
         };
 
         return commandTable;
@@ -188,6 +198,34 @@ public:
             "guise (item " + std::to_string(identity.GuiseItemID) + ", form spell " + std::to_string(identity.GuiseFormSpellID) + ")";
         handler->PSendSysMessage("{}: race {}, native gender {}, display {}, scale {:.3f}, source {}", targetPlayer->GetName(), identity.EQRaceID,
             uint32(identity.NativeGender), identity.Character->DisplayID, identity.Character->Scale, source);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3): .eqaa state [name] prints the character's EverQuest AA state per EverQuest class (what is stored, its slot and
+    // levels).  Memory only; the world thread
+    static bool HandleEQAAStateCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildStateLines(targetPlayer, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3): .eqaa check runs the catalog report: whether AA is on and why not, the validator's rules (section 6a.6), the
+    // findings (P-D4), and the records whose ranks exceed their points.  Each line is also logged at INFO (module.everquest.aa)
+    static bool HandleEQAACheckCommand(ChatHandler* handler)
+    {
+        std::vector<std::string> lines;
+        EverQuestAA->BuildCheckLines(lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa check: {}", line);
+        }
         return true;
     }
 

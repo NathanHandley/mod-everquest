@@ -31,6 +31,7 @@
 #include "WorldSession.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <list>
 #include <map>
@@ -1024,6 +1025,19 @@ public:
         else
             EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
         EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
+
+        // Research 34 (34-A3): the EverQuest AA state of every class record, after the class set (only while AA is on)
+        EverQuestAA->LoadPlayerState(player);
+    }
+
+    // Research 34 (34-A3, 13.M3): each changed EverQuest AA state row, as a whole-row upsert, in the transaction the core hands over (the character
+    // save, or any SaveGoldToDB's)
+    void OnPlayerSaveCharacterValues(Player* player, CharacterDatabaseTransaction trans, PlayerSaveValues& /*values*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuestAA->AppendPlayerStateSave(player, trans);
     }
 
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
