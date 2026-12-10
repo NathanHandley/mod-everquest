@@ -605,11 +605,11 @@ EverQuest.CombatSkills.DisabledBashKickStunInterruptsPlayerCast = True
 #		EverQuest melee or ranged abilities such as Bash, Slam and Piercing Backstab, as in EverQuest
 #		(TAKP), where a focus only works on spells.  The research 38 combat skills (Round Kick, Tiger
 #		Claw, Eagle Strike, Dragon Punch, Flying Kick, Hard Kick, Disarm) never take a focus either way.
-#	Default: False (Bash, Slam and Piercing Backstab still take item foci)
+#	Default: True  (Nathan, O-278: as EverQuest; False lets Bash, Slam and Piercing Backstab take item foci)
 #
 ###################################################################################################
 
-EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities = False
+EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities = True
 
 ###################################################################################################
 #

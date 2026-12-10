@@ -418,7 +418,7 @@ void EverQuestMod::OnEQMonkAttackLanded(Player* /*player*/, Unit* /*target*/, ui
 }
 
 // TAKP never focuses a special attack or Disarm (only spells read a focus, zone/effects.cpp).  The research 38 spells never take one.  Bash, Slam, Piercing Backstab
-// and every other EQ melee or ranged ability follow them only when EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities is on (Nathan's O-278)
+// and every other EQ melee or ranged ability follow them while EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities is on (the default: Nathan's O-278)
 bool EverQuestMod::IsSpellExcludedFromItemFocus(SpellInfo const* spellInfo, EverQuestSpell const& spellData)
 {
     if (spellInfo == nullptr)

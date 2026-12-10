@@ -2266,7 +2266,7 @@ public:
     bool ConfigSpellClassAurasEnabled = true;
     bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
-    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = false; // O-278: no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
+    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = true; // O-278 (Nathan: on, as EverQuest): no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
     bool ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast;
     bool ConfigCombatSkillsRangedAttackEnabled;
     float ConfigCombatSkillsRangedAttackDefaultMinRange;

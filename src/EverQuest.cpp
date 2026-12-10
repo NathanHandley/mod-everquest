@@ -550,7 +550,7 @@ void EverQuestMod::LoadConfigurationFile()
     // Combat Skills
     ConfigCombatSkillsDisableBashKickStunOnPlayers = sConfigMgr->GetOption<bool>("EverQuest.CombatSkills.DisableBashKickStunOnPlayers", false);
     ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast = sConfigMgr->GetOption<bool>("EverQuest.CombatSkills.DisabledBashKickStunInterruptsPlayerCast", true);
-    ConfigCombatSkillsItemFocusExcludesMeleeAbilities = sConfigMgr->GetOption<bool>("EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities", false);
+    ConfigCombatSkillsItemFocusExcludesMeleeAbilities = sConfigMgr->GetOption<bool>("EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities", true);
     ConfigCombatSkillsRangedAttackEnabled = sConfigMgr->GetOption<bool>("EverQuest.CombatSkills.RangedAttackEnabled", true);
     ConfigCombatSkillsRangedAttackDefaultMinRange = sConfigMgr->GetOption<float>("EverQuest.CombatSkills.RangedAttackDefaultMinRange", 25.0f);
     ConfigCombatSkillsRangedAttackDefaultMaxRange = sConfigMgr->GetOption<float>("EverQuest.CombatSkills.RangedAttackDefaultMaxRange", 250.0f);
