@@ -176,7 +176,12 @@ uint8 EverQuestMod::GetIllusionHelmHairStyleForPlayer(Player* player)
 {
     if (player->HasPlayerFlag(PLAYER_FLAGS_HIDE_HELM))
         return 0;
-    Item const* headItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_HEAD);
+    return GetIllusionHelmHairStyleForHeadItem(player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_HEAD));
+}
+
+// 29-E2c: the helm's head geoset for a given head item (null: none shown).  The caller has already applied the hide-helm flag
+uint8 EverQuestMod::GetIllusionHelmHairStyleForHeadItem(Item const* headItem)
+{
     if (headItem == nullptr || headItem->GetTemplate() == nullptr || headItem->GetTemplate()->Class != ITEM_CLASS_ARMOR)
         return 0;
     switch (headItem->GetTemplate()->SubClass)
@@ -269,47 +274,63 @@ const EverQuestIllusionCharacter* EverQuestMod::GetIllusionCharacterForRaceAndGe
     return &characterItr->second;
 }
 
+// Slot order must match the client's SMSG_MIRRORIMAGE_DATA layout (see WorldSession::HandleMirrorImageDataRequest)
+static EquipmentSlots const EQMirrorImageItemSlots[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT] =
+{
+    EQUIPMENT_SLOT_HEAD,
+    EQUIPMENT_SLOT_SHOULDERS,
+    EQUIPMENT_SLOT_BODY,
+    EQUIPMENT_SLOT_CHEST,
+    EQUIPMENT_SLOT_WAIST,
+    EQUIPMENT_SLOT_LEGS,
+    EQUIPMENT_SLOT_FEET,
+    EQUIPMENT_SLOT_WRISTS,
+    EQUIPMENT_SLOT_HANDS,
+    EQUIPMENT_SLOT_BACK,
+    EQUIPMENT_SLOT_TABARD
+};
+
+// The player's own illusion: what it wears now, at its shown gender (unchanged since before 29-E2c, so its packets are the same bytes)
 void EverQuestMod::GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 chrRaceID, uint32* itemDisplayIDsOut)
 {
-    // Slot order must match the client's SMSG_MIRRORIMAGE_DATA layout (see WorldSession::HandleMirrorImageDataRequest)
-    static EquipmentSlots const mirrorImageItemSlots[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT] =
-    {
-        EQUIPMENT_SLOT_HEAD,
-        EQUIPMENT_SLOT_SHOULDERS,
-        EQUIPMENT_SLOT_BODY,
-        EQUIPMENT_SLOT_CHEST,
-        EQUIPMENT_SLOT_WAIST,
-        EQUIPMENT_SLOT_LEGS,
-        EQUIPMENT_SLOT_FEET,
-        EQUIPMENT_SLOT_WRISTS,
-        EQUIPMENT_SLOT_HANDS,
-        EQUIPMENT_SLOT_BACK,
-        EQUIPMENT_SLOT_TABARD
-    };
+    Item const* lookItems[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
     for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
     {
-        EquipmentSlots equipmentSlot = mirrorImageItemSlots[slotIndex];
+        EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
+        if (equipmentSlot == EQUIPMENT_SLOT_BACK && player->HasPlayerFlag(PLAYER_FLAGS_HIDE_CLOAK))
+            lookItems[slotIndex] = nullptr;
+        else
+            lookItems[slotIndex] = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipmentSlot);
+    }
+    GetMirrorImageItemDisplayIDs(lookItems, chrRaceID, player->getGender(), itemDisplayIDsOut);
+}
+
+// 29-E2c: the display rules over any item source.  lookItems: the item shown at each mirror slot, in EQMirrorImageItemSlots order (null for none; the
+// caller has applied hide-helm and hide-cloak).  gender: the one the remap rows are keyed by
+void EverQuestMod::GetMirrorImageItemDisplayIDs(Item const* const* lookItems, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut)
+{
+    for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+    {
+        EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
         itemDisplayIDsOut[slotIndex] = 0;
 
         // Head and shoulders stay empty until the phase 2 attachment models exist - EQ models carry no art for them, and a helm's geoset-hiding data would blank hair geoset 1, which is the entire EQ head mesh
         if (equipmentSlot == EQUIPMENT_SLOT_HEAD || equipmentSlot == EQUIPMENT_SLOT_SHOULDERS)
             continue;
-        if (equipmentSlot == EQUIPMENT_SLOT_BACK && player->HasPlayerFlag(PLAYER_FLAGS_HIDE_CLOAK))
-            continue;
-        Item const* equippedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipmentSlot);
+        Item const* equippedItem = lookItems[slotIndex];
         if (equippedItem == nullptr || equippedItem->GetTemplate() == nullptr)
             continue;
         ItemTemplate const* itemTemplate = equippedItem->GetTemplate();
         if (ItemTemplatesByEntryID.find(itemTemplate->ItemId) != ItemTemplatesByEntryID.end())
         {
             // An EQ item: its display, or the native one carrying this race's own EQ armor art (the shared components are laid out for the stock models)
-            itemDisplayIDsOut[slotIndex] = GetIllusionNativeItemDisplayID(itemTemplate->DisplayInfoID, chrRaceID, player->getGender());
+            itemDisplayIDsOut[slotIndex] = GetIllusionNativeItemDisplayID(itemTemplate->DisplayInfoID, chrRaceID, gender);
             continue;
         }
 
         // A WoW item: its components draw garbage on the EQ layout, so it shows as the untinted native display of its armor material for the slot (cloth, leather, mail, plate; any robe as the basic robe), or as nothing when the slot has no EQ art
         if (itemTemplate->Class == ITEM_CLASS_ARMOR && itemTemplate->SubClass >= ITEM_SUBCLASS_ARMOR_CLOTH && itemTemplate->SubClass <= ITEM_SUBCLASS_ARMOR_PLATE)
-            itemDisplayIDsOut[slotIndex] = GetIllusionGenericItemDisplayID(chrRaceID, player->getGender(), (uint8)itemTemplate->InventoryType, (uint8)itemTemplate->SubClass);
+            itemDisplayIDsOut[slotIndex] = GetIllusionGenericItemDisplayID(chrRaceID, gender, (uint8)itemTemplate->InventoryType, (uint8)itemTemplate->SubClass);
     }
 }
 
@@ -342,14 +363,21 @@ bool EverQuestMod::IsIllusionFaceValid(EverQuestIllusionCharacter const* illusio
 // The skin byte is the eye color, which the EQ races' skin rows carry for the Luclin models' eyes
 void EverQuestMod::GetIllusionLookBytesForPlayer(Player* player, uint8 chrRaceID, uint8& hairStyleOut, uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut)
 {
-    hairStyleOut = GetIllusionHelmHairStyleForPlayer(player);
+    GetIllusionLookBytes(GetPlayerOriginState(player), player->GetNativeGender(), chrRaceID, GetIllusionHelmHairStyleForPlayer(player), hairStyleOut, hairColorOut,
+        facialHairOut, skinOut);
+}
+
+// 29-E2c: the same over a given origin state and helm style (the apparition passes its class's head item's style and the cached origin state)
+void EverQuestMod::GetIllusionLookBytes(EverQuestPlayerStartOptionState const& originState, uint8 nativeGender, uint8 chrRaceID, uint8 helmHairStyle, uint8& hairStyleOut,
+    uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut)
+{
+    hairStyleOut = helmHairStyle;
     hairColorOut = 0;
     facialHairOut = 0;
     skinOut = 0;
-    EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
     if (originState.EQRaceID == 0)
         return;
-    EverQuestIllusionCharacter const* illusionCharacter = GetIllusionCharacterForRaceAndGender(originState.EQRaceID, player->GetNativeGender());
+    EverQuestIllusionCharacter const* illusionCharacter = GetIllusionCharacterForRaceAndGender(originState.EQRaceID, nativeGender);
     if (illusionCharacter == nullptr || illusionCharacter->ChrRaceID != chrRaceID)
         return;
     // A helm hides the hair, but the beard and the eyes stay
@@ -372,21 +400,122 @@ void EverQuestMod::BuildMirrorImageDataPacketForPlayer(Player* subject, uint8 ch
     uint8 facialHair = 0;
     uint8 skin = 0;
     GetIllusionLookBytesForPlayer(subject, chrRaceID, hairStyle, hairColor, facialHair, skin);
+    BuildMirrorImageDataPacket(subject->GetGUID(), subject->GetDisplayId(), chrRaceID, subject->getGender(), subject->getClass(), skin, eqFaceByte, hairStyle, hairColor,
+        facialHair, subject->GetGuildId(), itemDisplayIDs, dataOut);
+}
 
+// 29-E2c: the packet itself, for any unit (the player's own illusion above, the Ability Link apparition below)
+void EverQuestMod::BuildMirrorImageDataPacket(ObjectGuid guid, uint32 displayID, uint8 chrRaceID, uint8 gender, uint8 classID, uint8 skin, uint8 eqFaceByte, uint8 hairStyle,
+    uint8 hairColor, uint8 facialHair, uint32 guildID, uint32 const* itemDisplayIDs, WorldPacket& dataOut)
+{
     dataOut.Initialize(SMSG_MIRRORIMAGE_DATA, 68);
-    dataOut << subject->GetGUID();
-    dataOut << uint32(subject->GetDisplayId());
+    dataOut << guid;
+    dataOut << uint32(displayID);
     dataOut << uint8(chrRaceID);
-    dataOut << uint8(subject->getGender());
-    dataOut << uint8(subject->getClass());
+    dataOut << uint8(gender);
+    dataOut << uint8(classID);
     dataOut << uint8(skin);          // skin (carries the EQ eye color)
     dataOut << uint8(eqFaceByte);    // face (carries the EQ face selection)
     dataOut << uint8(hairStyle);
     dataOut << uint8(hairColor);
     dataOut << uint8(facialHair);
-    dataOut << uint32(subject->GetGuildId());
+    dataOut << uint32(guildID);
     for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
         dataOut << uint32(itemDisplayIDs[slotIndex]);
+}
+
+// 29-E2c (research 29 spec D1226): the one decision behind both of the Norrath handler's apparition answers (ApparitionDisplay and
+// BuildApparitionMirrorData), so the core never gets a display without its mirror data.  True when the character has a Norrath class seated, the slot
+// asked about is one of them (or 0xFF: no seated class owns the partner spell, so the worn items), its EverQuest identity has an EQ race
+// (GetEQIdentityRaceIDForPlayer) and that race has a character model at the native gender.  Stateless (never the shown display, gender, form or auras)
+// and memory only: the origin state is read from its cache only (warmed at login), and no database is touched.  reasonOut: why not, for .eqidentitylook
+bool EverQuestMod::TryResolveEQIdentityForApparition(Player* player, uint8 classSlot, EverQuestApparitionIdentity& identityOut, std::string* reasonOut)
+{
+    identityOut = EverQuestApparitionIdentity();
+    auto refuse = [reasonOut](char const* reason)
+    {
+        if (reasonOut != nullptr)
+            *reasonOut = reason;
+        return false;
+    };
+    if (player == nullptr)
+        return refuse("no player");
+    if (IsEnabled == false)
+        return refuse("mod-everquest is disabled");
+
+    MWClassSet const& classSet = player->GetClassSet();
+    if (classSet.loaded == false)
+        return refuse("no class set loaded");
+    bool hasNorrathClass = false;
+    for (uint8 slot = 0; slot < MAX_MW_CLASS_SLOTS; ++slot)
+        if (classSet.slots[slot].IsSet() == true && classSet.slots[slot].cls.world == MW_WORLD_NORRATH)
+            hasNorrathClass = true;
+    if (hasNorrathClass == false)
+        return refuse("no EverQuest class seated");
+    if (classSlot != 0xFF && (classSlot >= MAX_MW_CLASS_SLOTS || classSet.slots[classSlot].IsSet() == false || classSet.slots[classSlot].cls.world != MW_WORLD_NORRATH))
+        return refuse("the class slot holds no EverQuest class");
+
+    if (TryGetCachedPlayerOriginState(player, identityOut.OriginState) == false)
+        return refuse("origin state not cached (not logged in yet)");
+    identityOut.NativeGender = player->GetNativeGender();
+    identityOut.EQRaceID = GetEQIdentityRaceIDForPlayer(player, identityOut.OriginState, &identityOut.GuiseItemID, &identityOut.GuiseFormSpellID);
+    identityOut.FromGuise = identityOut.OriginState.EQRaceID == 0;
+    if (identityOut.EQRaceID == 0)
+        return refuse("no EverQuest race (no eqRace, and no guise chain)");
+    identityOut.Character = GetIllusionCharacterForRaceAndGender(identityOut.EQRaceID, identityOut.NativeGender);
+    if (identityOut.Character == nullptr || identityOut.Character->DisplayID == 0)
+    {
+        identityOut.Character = nullptr;
+        return refuse("the EverQuest race has no character model at the native gender");
+    }
+    // The core refuses a display its store does not hold, so never claim one
+    if (sCreatureDisplayInfoStore.LookupEntry(identityOut.Character->DisplayID) == nullptr)
+    {
+        identityOut.Character = nullptr;
+        return refuse("display not in the server's CreatureDisplayInfo store");
+    }
+    return true;
+}
+
+// 29-E2c: the apparition's SMSG_MIRRORIMAGE_DATA from a resolved identity.  Never fails: every byte has a fallback (a bad face is the default face, an
+// empty slot is 0), so BuildApparitionMirrorData agrees with ApparitionDisplay.  The display is the identity's DisplayID, the one ApparitionDisplay
+// gave the core and the core has already set on the apparition before it asks for this packet
+void EverQuestMod::BuildApparitionMirrorDataPacket(Player* player, ObjectGuid apparitionGUID, uint8 classSlot, EverQuestApparitionIdentity const& identity, WorldPacket& dataOut)
+{
+    EverQuestIllusionCharacter const* illusionCharacter = identity.Character;
+    uint8 chrRaceID = illusionCharacter->ChrRaceID;
+
+    // The class's items (GetClassLookItem has applied hide-helm and hide-cloak).  An EverQuest class has no shirt or tabard (they are not in its
+    // equipment groups, so the stock ones belong to another class): 0 for a class slot, the worn ones for 0xFF
+    Item const* lookItems[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+    {
+        EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
+        if (classSlot != 0xFF && (equipmentSlot == EQUIPMENT_SLOT_BODY || equipmentSlot == EQUIPMENT_SLOT_TABARD))
+            lookItems[slotIndex] = nullptr;
+        else
+            lookItems[slotIndex] = player->GetClassLookItem(classSlot, uint8(equipmentSlot));
+    }
+    uint32 itemDisplayIDs[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    GetMirrorImageItemDisplayIDs(lookItems, chrRaceID, identity.NativeGender, itemDisplayIDs);
+
+    // The face rules of ApplyIllusionCharacterDisplayIfChanged: out of range is the default face, and the head variant (the tens) only for the
+    // character's own picked race
+    uint32 faceID = GetCachedIllusionFaceIDForPlayer(player);
+    if (IsIllusionFaceValid(illusionCharacter, faceID) == false)
+        faceID = 0;
+    if (faceID >= EQ_ILLUSION_FACE_HEAD_VARIANT_STEP && identity.OriginState.EQRaceID != illusionCharacter->EQRaceID)
+        faceID %= EQ_ILLUSION_FACE_HEAD_VARIANT_STEP;
+
+    uint8 hairStyle = 0;
+    uint8 hairColor = 0;
+    uint8 facialHair = 0;
+    uint8 skin = 0;
+    GetIllusionLookBytes(identity.OriginState, identity.NativeGender, chrRaceID, GetIllusionHelmHairStyleForHeadItem(player->GetClassLookItem(classSlot, EQUIPMENT_SLOT_HEAD)),
+        hairStyle, hairColor, facialHair, skin);
+
+    BuildMirrorImageDataPacket(apparitionGUID, illusionCharacter->DisplayID, chrRaceID, identity.NativeGender, player->getClass(), skin, uint8(faceID), hairStyle,
+        hairColor, facialHair, player->GetGuildId(), itemDisplayIDs, dataOut);
 }
 
 bool EverQuestMod::TryGetIllusionCharacterMirrorDataForPlayer(Player* subject, uint8& chrRaceIDOut, uint8& eqFaceByteOut)

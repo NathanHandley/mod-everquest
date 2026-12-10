@@ -574,6 +574,61 @@ EverQuestPlayerStartOptionState EverQuestMod::GetPlayerOriginState(Player* playe
     return loadedState;
 }
 
+// 29-E2c: GetPlayerOriginState without its database read, for the callers that must stay memory only (the Ability Link apparition's look).  False
+// when the state was never cached (OnPlayerLogin warms it, so that is only a character not yet in the world).  Same answer as GetPlayerOriginState
+// when true
+bool EverQuestMod::TryGetCachedPlayerOriginState(Player* player, EverQuestPlayerStartOptionState& stateOut)
+{
+    stateOut = EverQuestPlayerStartOptionState();
+    if (PlayerCreateInfoStartOptionsByKey.empty() == true && EQRaceStartsByKey.empty() == true)
+        return true;
+    EverQuestPlayerStartOptionState* state = player->CustomData.Get<EverQuestPlayerStartOptionState>(EQ_PLAYER_CUSTOMDATA_STARTOPTION);
+    if (state == nullptr)
+        return false;
+    stateOut = *state;
+    return true;
+}
+
+// 29-E2c (research 29 spec D1226): the EQ race of the character's own EverQuest identity, never what it shows now.  The race picked on the creation
+// page first; for a character from before that page (eqRace 0), the racial guise its WoW race and class are given: the guise item's EQ spell, its form
+// spell for the native gender, and that form's EQ race (the same chain as mod-rowow's ROWOWMod::GetEverQuestIdentityLookSpellID, which keeps its own
+// copy because it needs the form spell), else the guise item's eqrace_start row.  0 for none.  Memory only when originState came from the cache
+// (TryGetCachedPlayerOriginState): GetPlayerCreateInfoForPlayer then reads the cached state too
+uint32 EverQuestMod::GetEQIdentityRaceIDForPlayer(Player* player, EverQuestPlayerStartOptionState const& originState, uint32* guiseItemIDOut, uint32* guiseFormSpellIDOut)
+{
+    if (guiseItemIDOut != nullptr)
+        *guiseItemIDOut = 0;
+    if (guiseFormSpellIDOut != nullptr)
+        *guiseFormSpellIDOut = 0;
+    if (originState.EQRaceID != 0)
+        return originState.EQRaceID;
+    if (HasCreatePlayerData(player->getRace(true), player->getClass()) == false)
+        return 0;
+    uint32 guiseItemID = GetPlayerCreateInfoForPlayer(player).IllusionItemID;
+    if (guiseItemIDOut != nullptr)
+        *guiseItemIDOut = guiseItemID;
+    ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemID);
+    if (guiseItemTemplate == nullptr)
+        return 0;
+    for (uint8 spellIndex = 0; spellIndex < MAX_ITEM_PROTO_SPELLS; spellIndex++)
+    {
+        int32 guiseSpellID = guiseItemTemplate->Spells[spellIndex].SpellId;
+        if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
+            continue;
+        EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
+        uint32 formSpellID = player->GetNativeGender() == GENDER_MALE ? guiseSpell.MaleFormSpellID : guiseSpell.FemaleFormSpellID;
+        if (formSpellID == 0)
+            continue;
+        uint32 formEQRaceID = GetSpellDataForSpellID(formSpellID).IllusionFormEQRaceID;
+        if (formEQRaceID == 0)
+            continue;
+        if (guiseFormSpellIDOut != nullptr)
+            *guiseFormSpellIDOut = formSpellID;
+        return formEQRaceID;
+    }
+    return GetEQRaceIDForGuiseItem(guiseItemID);
+}
+
 uint32 EverQuestMod::GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 startChoice) const
 {
     return (eqRaceID << 16) | (uint32(eqClassID) << 8) | startChoice;
