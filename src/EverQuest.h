@@ -2263,6 +2263,7 @@ public:
     uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
     uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
+    bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;

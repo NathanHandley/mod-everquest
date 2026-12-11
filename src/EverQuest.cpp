@@ -494,6 +494,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigAAMaxUnspentPoints = sConfigMgr->GetOption<uint32>("EverQuest.AA.MaxUnspentPoints", 0);
     ConfigAABonusSharePercent = sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50);
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
+    ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
 
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);

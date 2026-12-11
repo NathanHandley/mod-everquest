@@ -1196,6 +1196,9 @@ public:
         // Research 34 (34-A3 C2, D1853, D1858): EverQuest AA level points, the class set loaded; a record's first sync is its first-login grant.  After
         // the stale mentorship's restore (review H1), so a character saved at an apprentice's borrowed level is counted at its own
         EverQuestAA->SyncAALevelPoints(player, "login");
+        // C3 (D1983, D1982): the free reset when a record's layout changed, then the "held until" lines (once a login)
+        EverQuestAA->ApplyFreeResets(player);
+        EverQuestAA->SendHeldRankLines(player);
 
         // Report which dungeon mode this character is on, and prime the client UI with it
         EverQuest->SendDungeonModeStateToPlayer(player, true);

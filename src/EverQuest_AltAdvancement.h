@@ -25,6 +25,7 @@
 #include "Common.h"
 #include "DataMap.h"
 #include "DatabaseEnvFwd.h"
+#include "Optional.h"
 
 #include <map>
 #include <set>
@@ -34,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+class Creature;
 class Player;
 class Unit;
 
@@ -51,6 +53,30 @@ class Unit;
 #define EQ_AA_CLASS_FLAG_FIRST_GRANT_DONE   0x00000001                  // mod_everquest_character_aa.flags bit 1 (D1858)
 #define EQ_AA_HAND_MADE_ID_MIN              64001                       // Research 36's hand-made AA band (36-X6, as kind 6): a slot naming one
 #define EQ_AA_HAND_MADE_ID_MAX              64999                       // with no ability row waits for 36-X6 (coordinator's ruling, 13.V)
+#define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
+#define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
+
+// The result of a buy (0x578 lastResult, spec 10.1); C5 echoes it for a 0x57B
+enum EverQuestAAApplyResult : uint8
+{
+    EQ_AA_APPLY_OK              = 0,
+    EQ_AA_APPLY_NOT_NEXT_RANK   = 1,    // Also the ability's highest rank already held
+    EQ_AA_APPLY_TIER            = 2,
+    EQ_AA_APPLY_PREREQUISITE    = 3,
+    EQ_AA_APPLY_POINTS          = 5,
+    EQ_AA_APPLY_COMBAT          = 6,    // Not alive, in combat, or in a battleground or arena
+    EQ_AA_APPLY_STALE           = 7,    // C5 only: a catalogVersion mismatch (P-D12)
+    EQ_AA_APPLY_BUSY            = 8,    // C5 only
+    EQ_AA_APPLY_NOT_SEATED      = 9,
+    EQ_AA_APPLY_DISABLED        = 10    // Disabled, its era not live, its tree rejected, or no slot for the class; also AA off
+};
+
+// One rank of a buy, in staged order
+struct EverQuestAARankRequest
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+};
 
 // Ability kind (mod_everquest_aa.kind and 0x579 part 0; P-D13, SHARED)
 enum EverQuestAAKind : uint8
@@ -207,6 +233,7 @@ public:
     bool Loaded = false;
     bool ClientAsked = false;                       // 13.M6: the client sent a 0x57A this session (C5 pushes nothing before)
     bool CapLineShown = false;                      // D1971: the unspent-cap line, once a login (C2)
+    bool HeldLineShown = false;                     // D1982: the "held until" lines, once a login (C3)
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
 };
@@ -294,6 +321,39 @@ public:
     void GMCreditExperience(Player* player, uint8 eqClass, uint32 amount, std::vector<std::string>& lines);
     // The EverQuest class in a slot when it is a Norrath class (0: none)
     static uint8 GetSlotEQClass(Player* player, uint8 slot);
+
+    // Buying (C3, EverQuest_AltAdvancementBuy.cpp; D1981, D1982, D1620a).  The world thread (.eqaa, and 0x57B in C5)
+    // The slot (Primary, Secondary or Bonus; not lent) the EverQuest class is seated in, else MAX_MW_CLASS_SLOTS
+    static uint8 GetBuyingSlotForEQClass(Player* player, uint8 eqClass);
+    // D1981: checks the set in staged order on a scratch copy; one failure applies nothing.  force (GM) skips the tier, prerequisite, points,
+    // liveness and combat rules.  On success: rank rows and the state row in one transaction, one line and one INFO line per rank
+    uint8 ApplyAARankSet(Player* player, uint8 eqClass, std::vector<EverQuestAARankRequest> const& ranks, bool force, std::string& message);
+    // D1982: the ranks in effect of one class record in its slot (liveRanks: aa_id -> rank in effect; a rank row past the budget is held).  A rank
+    // of a slot that is not live is not in effect and uses no budget (13.X)
+    void ComputeRanksInEffect(Player* player, EverQuestAAClassState const& classState, uint8 coreSlot, std::map<uint16, uint8>& liveRanks, uint16& budget,
+        std::vector<std::pair<EverQuestAARankRow, uint8>>* heldRows = nullptr);
+    // D1620a: across the seated EverQuest classes, each ability once at its highest rank in effect (C4 reads this)
+    void ComputeEffectiveRanks(Player* player, std::map<uint16, uint8>& effectiveRanks);
+    // D1982: "<name> rank R is held until your <class> plays at level L.", once a login
+    void SendHeldRankLines(Player* player);
+    // Resets (C3, EverQuest_AltAdvancementReset.cpp; D1861-D1863, D1983)
+    // D1983 at login: a record with ranks whose layout changed, or holding an absent or disabled ability or a rank above its ranks, loses its
+    // ranks for free (one line, one transaction); a record with no ranks takes the versions silently
+    void ApplyFreeResets(Player* player);
+    // The guildmaster's EverQuest class (trainer Type 4, Requirement (5 << 16) | eqclass), else 0
+    static uint8 GetGuildmasterEQClass(Creature* creature);
+    // D1861: whether the paid reset is offered at this guildmaster (whyNot for the select's refusal)
+    bool CanOfferPaidReset(Player* player, uint8 eqClass, std::string* whyNot = nullptr);
+    uint32 GetPaidResetPrice(EverQuestAAClassState const& classState) const;
+    // Appends the reset item to the menu being built (13.M8); true when added
+    bool AddPaidResetGossipItem(Player* player, Creature* creature);
+    // The select (world thread): every test again, the money before anything is cleared, then one transaction (ranks, state row, gold)
+    void PerformPaidReset(Player* player, Creature* creature, uint8 eqClass);
+    // .eqaa reset <eqclass> (free, D1863) and .eqaa resetprice <eqclass> [cost time] (P18)
+    void GMResetRanks(Player* player, uint8 eqClass, std::vector<std::string>& lines);
+    void GMResetPrice(Player* player, uint8 eqClass, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines);
+    // .eqaa learn <eqclass> <aa> [rank] [force]: the ranks from the next one up to rank (default the next) as one set
+    void GMLearn(Player* player, uint8 eqClass, uint16 aaID, uint8 toRank, bool force, std::vector<std::string>& lines);
 };
 
 #define EverQuestAA EverQuestAAMod::instance()

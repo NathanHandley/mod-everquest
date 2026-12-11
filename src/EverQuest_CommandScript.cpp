@@ -27,6 +27,7 @@
 
 #include <cctype>
 #include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,10 @@ public:
             { "grant", HandleEQAAGrantCommand, SEC_GAMEMASTER, Console::No },
             { "xp", HandleEQAAXPCommand, SEC_GAMEMASTER, Console::No },
             { "levelsync", HandleEQAALevelSyncCommand, SEC_GAMEMASTER, Console::No },
+            // C3: buying and resets
+            { "learn", HandleEQAALearnCommand, SEC_GAMEMASTER, Console::No },
+            { "reset", HandleEQAAResetCommand, SEC_GAMEMASTER, Console::No },
+            { "resetprice", HandleEQAAResetPriceCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -276,6 +281,66 @@ public:
         }
         uint32 paid = EverQuestAA->SyncAALevelPoints(targetPlayer, ".eqaa levelsync");
         handler->PSendSysMessage("{}: the level-point sync paid {} points", targetPlayer->GetName(), paid);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa learn <eqclass> <aa> [rank] [force] on the selected character (or the GM's own): the ranks from the
+    // next one up to rank (default the next) as one set, by the buy rules (D1981) unless force
+    static bool HandleEQAALearnCommand(ChatHandler* handler, uint32 eqClass, uint32 aaID, Tail rest)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        uint32 toRank = 0;
+        bool force = false;
+        std::string restText(rest);
+        std::istringstream restStream(restText);
+        std::string token;
+        while (restStream >> token)
+        {
+            if (token == "force")
+                force = true;
+            else if (token.find_first_not_of("0123456789") == std::string::npos && token.size() <= 3)
+                toRank = uint32(std::stoul(token));
+            else
+            {
+                handler->SendSysMessage("Usage: .eqaa learn <eqclass> <aa> [rank] [force]");
+                return true;
+            }
+        }
+        std::vector<std::string> lines;
+        EverQuestAA->GMLearn(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), uint16(std::min<uint32>(aaID, 0xFFFF)), uint8(std::min<uint32>(toRank, 255)), force, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa reset <eqclass>: free (D1863), every rank of that class removed
+    static bool HandleEQAAResetCommand(ChatHandler* handler, uint32 eqClass)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMResetRanks(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa resetprice <eqclass> [cost time]: the next paid reset's price; with both, the stored pair is set first
+    static bool HandleEQAAResetPriceCommand(ChatHandler* handler, uint32 eqClass, Optional<uint32> cost, Optional<uint32> resetTime)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMResetPrice(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), cost, resetTime, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
         return true;
     }
 

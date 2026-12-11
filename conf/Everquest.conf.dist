@@ -985,6 +985,11 @@ EverQuest.SecondaryExpPool.MaxPooled = 1000000
 #       With False, only levels gained from then on pay.
 #	Default: True
 #
+# 	EverQuest.AA.ResetEnable
+#		The guildmaster of an EverQuest class offers to reset that class's alternate abilities for money
+#       (the WoW talent reset's price schedule, free with NoResetTalentsCost).  False removes the offer.
+#	Default: True
+#
 ###################################################################################################
 
 EverQuest.AA.Enable = True
@@ -993,6 +998,7 @@ EverQuest.AA.ExperiencePerPointRate = 1.0
 EverQuest.AA.MaxUnspentPoints = 0
 EverQuest.AA.BonusSharePercent = 50
 EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
+EverQuest.AA.ResetEnable = True
 
 ###################################################################################################
 #
