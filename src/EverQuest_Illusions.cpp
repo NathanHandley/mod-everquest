@@ -446,6 +446,7 @@ bool EverQuestMod::BuildCharacterEnumLook(uint32 lowGuid, EverQuestEnumLookRow c
     put8(facialHair);
     put8(EQ_ENUM_LOOK_SLOT_COUNT);
     put8(EQ_ENUM_LOOK_SLOT_STRIDE);
+    bool const debugLook = sLog->ShouldLog("module.EverQuest", LOG_LEVEL_DEBUG);   // the slot text is only for the debug line below
     std::string slotText;
     for (int slotIndex = EQ_ENUM_LOOK_FIRST_MIRROR_SLOT; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
     {
@@ -455,9 +456,12 @@ bool EverQuestMod::BuildCharacterEnumLook(uint32 lowGuid, EverQuestEnumLookRow c
         put8(uint8((displayID >> 8) & 0xFF));
         put8(uint8((displayID >> 16) & 0xFF));
         put8(uint8((displayID >> 24) & 0xFF));
-        if (slotText.empty() == false)
-            slotText += ',';
-        slotText += Acore::StringFormat("{}:{}", uint32(EQMirrorImageItemSlots[slotIndex]), displayID);
+        if (debugLook)
+        {
+            if (slotText.empty() == false)
+                slotText += ',';
+            slotText += Acore::StringFormat("{}:{}", uint32(EQMirrorImageItemSlots[slotIndex]), displayID);
+        }
     }
 
     LOG_DEBUG("module.EverQuest", "eqlook: guid {} race {} sex {} face {} hair {}/{} beard {} eye {} scale {} slots {} (eqRace {}, chrRace {})", lowGuid, eqRaceID,
