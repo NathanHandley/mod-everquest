@@ -54,6 +54,7 @@ class AuraApplication;
 class WorldPacket;
 class ByteBuffer;
 class EQZoneMap;
+class CharacterCreateInfo;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
@@ -604,6 +605,7 @@ enum EverQuestLossOfControlCategory
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
+#define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
 #define EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA           "EQMountInertia"
@@ -1374,6 +1376,28 @@ public:
     uint8 EQHairColor = 0;
     uint8 EQFacialHair = 0;
     uint8 EQEyeColor = 0;
+    // Research 18 chunk 18.5: the EQ class of the start row (eqRace, EQStartClass, EQStartChoice), stored at a creation with the core create block
+    // (mod_everquest_character_settings.eqStartClass).  0 (every older character): the class byte's class map base class, as before
+    uint8 EQStartClass = 0;
+};
+
+// Research 18 chunk 18.5 (design check F1): the EQ classes whose start items the first login of a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE)
+// just gave, so the core's first activation of them (Player::ActivateClassesMadeAtCreate, right after OnPlayerLogin) does not also owe them through
+// pendingStartItemEQClass.  Memory only, on the player; set in OnPlayerLogin's first-login block and erased in OnPlayerFirstLogin, so a class taken on
+// later in the session is owed its items as before.  The world thread (the login)
+class EverQuestFirstLoginStartItemsState : public DataMap::Base
+{
+public:
+    std::set<uint8> GivenEQClassIDs;
+};
+
+// Research 18 chunk 18.5: one row of the converter's mod_everquest_eqrace_alignment (PlayerEQRaceAlignments.csv): the alignments the EQ race may be
+// created with, by MW alignment (MWClassAlignment: 1 Good, 2 Neutral, 3 Evil), and whether its start rows are filtered by their own alignment (Erudite)
+class EverQuestEQRaceAlignment
+{
+public:
+    bool AllowedByMWAlignment[MAX_MW_ALIGNMENTS] = { };
+    bool TownsByAlignment = false;
 };
 
 // 29-E2c (research 29 spec D1226): the character's own EverQuest identity as the Ability Link apparition wears it, resolved once by
@@ -2231,6 +2255,10 @@ public:
     // Configs (from server file)
     bool ConfigMapRestrictPlayersToNorrath;
     int ConfigMapMaxExpansionID;
+    // Research 34 section 9.3 (34-A3): EverQuest Alternate Advancement.  Re-read by .reload config, but AA's on/off and its era are latched at startup
+    // (EverQuest_AltAdvancement.h, 13.L8)
+    bool ConfigAAEnable = true;
+    int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;
@@ -2443,6 +2471,13 @@ public:
     unordered_map<uint32, EverQuestPlayerCreateInfo> PlayerCreateInfoStartOptionsByKey;
     unordered_map<uint32, EverQuestPlayerCreateInfo> EQRaceStartsByKey; // (EQ race, EQ class, start choice), filled at startup and only read after
     unordered_map<uint32, uint32> EQRaceIDsByGuiseItemID; // Filled at startup and only read after
+    // Research 18 chunk 18.5 (review L4): mod_everquest_character_settings.eqStartClass exists (ProbeEQStartClassColumn, startup only).  False until probed,
+    // and without the column: every reader goes by the class byte, as before 18.5
+    bool EQStartClassColumnPresent = false;
+    // Research 18 chunk 18.5: mod_everquest_eqrace_alignment by EQ race, filled at startup and only read after.  Loaded false: the table is absent (a world
+    // database not converted since, or Live): no creation is checked for its race's alignment
+    unordered_map<uint32, EverQuestEQRaceAlignment> EQRaceAlignmentsByRace;
+    bool EQRaceAlignmentTableLoaded = false;
     unordered_map<uint8, list<uint32>> PlayerAutoLearnSkillsByEQClassID;
     unordered_map<uint8, list<EverQuestAutoLearnSpell>> PlayerAutoLearnSpellsByClassID;
     unordered_map<uint8, vector<uint32>> PlayerClassStartItemWOWIDsByEQClassID;
@@ -2925,6 +2960,8 @@ public:
     void LoadPetSilentDisplayData();
     void LoadWarderLookData();
     void LoadEQRaceStartData();
+    void ProbeEQStartClassColumn();
+    void LoadEQRaceAlignmentData();
     void ApplyWarderLookToPet(Pet* pet);
     void RefreshPetScalingFromOwner(Pet* pet);
     bool ShouldPetLoadAtOwnerWhenPositionInvalid(Pet const* pet);
@@ -2952,6 +2989,13 @@ public:
     bool TryGetCachedPlayerOriginState(Player* player, EverQuestPlayerStartOptionState& stateOut);
     uint32 GetEQIdentityRaceIDForPlayer(Player* player, EverQuestPlayerStartOptionState const& originState, uint32* guiseItemIDOut = nullptr, uint32* guiseFormSpellIDOut = nullptr);
     uint32 GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 startChoice) const;
+    // Research 18 chunk 18.5: the gender of the character's EverQuest identity (world 5's, Player::GetIdentityGender; the native gender with no
+    // identity row, so every older character is unchanged).  Read on the thread that owns the player
+    uint8 GetEQIdentityGender(Player* player) const;
+    // Review L3: the same for a character that is not in the world (the race change): its world 5 identity row's gender, else nativeGender
+    uint8 GetEQIdentityGenderForCharacter(uint32 lowGuid, uint8 nativeGender);
+    // The EverQuest page's start row actually found for the character (eqStartClass, else the class byte's base class); null for none
+    EverQuestPlayerCreateInfo const* FindEQRaceStartForPlayer(Player* player);
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
@@ -3564,6 +3608,22 @@ public:
     void GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player);
     void HandleNorrathClassLevelChangedForPlayer(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel);
     void SetInitialCreatePositionForPlayer(Player* player);
+    // Research 18 chunk 18.5 (EverQuest_PlayerCreate.cpp): a creation with the core create block.  ValidateCreateBlockForEQ: the hook
+    // CanCreateCharacterWithSections (world thread, startup data only).  AppendCreateBlockRows: the hook OnPlayerCreateSave, the module's rows in the
+    // creation's transaction.  IsClassSetMadeAtCreate: MW_CHARACTER_FLAG_SET_AT_CREATE in memory.  GetEQStartGateClassForPlayer: the WoW class the
+    // module's start data goes by (a set made at creation: its seated Azeroth class, never an EverQuest Primary's stand-in byte; else the class byte).
+    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it)
+    bool ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason);
+    void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
+    bool IsClassSetMadeAtCreate(Player* player) const;
+    uint8 GetEQStartGateClassForPlayer(Player* player) const;
+    // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at
+    // creation: HasCreatePlayerData by the class byte, as before)
+    bool HasStartDataForPlayer(Player* player, uint8 raceID);
+    uint8 GetMWAlignmentForEQAlignment(uint8 eqAlignment) const;
+    void MarkFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID);
+    bool WereFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID) const;
+    void ClearFirstLoginStartItemsForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);
     std::map<std::string, EverQuestPlayerClassInfoItem> GetPlayerClassInfoByClassNameForPlayer(Player* player);

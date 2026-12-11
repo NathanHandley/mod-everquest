@@ -31,6 +31,7 @@
 #include "WorldSession.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <list>
 #include <map>
@@ -945,12 +946,48 @@ public:
         EverQuest->PerformPlayerDelete(ObjectGuid::Create<HighGuid::Player>(guid));
     }
 
+    // Research 18 chunk 18.5: a creation with the core create block is checked by world 5's choices (ValidateCreateBlockForEQ, startup data only) and
+    // writes its rows in the creation's own transaction (AppendCreateBlockRows).  Neither hook is called without a block.  The world thread
+    bool CanCreateCharacterWithSections(WorldSession* /*session*/, CharacterCreateInfo const& info, std::string& reason) override
+    {
+        if (EverQuest->IsEnabled == false)
+        {
+            if (info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr)
+                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character creation {}", info.GetName());
+            return true;
+        }
+        return EverQuest->ValidateCreateBlockForEQ(info, reason);
+    }
+
+    void OnPlayerCreateSave(Player* player, CharacterDatabaseTransaction trans) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCreateBlockRows(player, trans);
+    }
+
     void OnPlayerCreate(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
+        // Research 18 chunk 18.5 (design check F8): a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE, in memory on this Player since
+        // InitClassSetAtCreate) had its rows written by OnPlayerCreateSave in the creation's transaction.  Without the block: today's start, unchanged
+        if (EverQuest->IsClassSetMadeAtCreate(player) == true)
+            return;
+
         EverQuest->SetInitialCreatePositionForPlayer(player);
+    }
+
+    // Research 18 chunk 18.5 (design check F1): the core calls this right after Player::ActivateClassesMadeAtCreate, so the first login's start items marker
+    // ends here, and a class taken on later in the session is owed its start items as before
+    void OnPlayerFirstLogin(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->ClearFirstLoginStartItemsForPlayer(player);
     }
 
     void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool /*factionChange*/, std::vector<uint8> const& modData) override
@@ -1024,6 +1061,19 @@ public:
         else
             EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
         EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
+
+        // Research 34 (34-A3): the EverQuest AA state of every class record, after the class set (only while AA is on)
+        EverQuestAA->LoadPlayerState(player);
+    }
+
+    // Research 34 (34-A3, 13.M3): each changed EverQuest AA state row, as a whole-row upsert, in the transaction the core hands over (the character
+    // save, or any SaveGoldToDB's)
+    void OnPlayerSaveCharacterValues(Player* player, CharacterDatabaseTransaction trans, PlayerSaveValues& /*values*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuestAA->AppendPlayerStateSave(player, trans);
     }
 
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
@@ -1107,8 +1157,14 @@ public:
         // First login behavior
         if (player->HasAtLoginFlag(AT_LOGIN_FIRST) == true)
         {
+            // Research 18 chunk 18.5: a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE) goes by its seated Azeroth class here, never the class
+            // byte (an EverQuest Primary's stand-in): the Death Knight start.  The module's start data gate goes by the EverQuest start actually found for it
+            // (review L5, HasStartDataForPlayer).  Any other character: the class byte, as before
+            bool madeAtCreate = EverQuest->IsClassSetMadeAtCreate(player);
+            uint8 startGateClassID = EverQuest->GetEQStartGateClassForPlayer(player);
+
             // Special logic for deathknights
-            if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && player->getClass() == CLASS_DEATH_KNIGHT)
+            if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && startGateClassID == CLASS_DEATH_KNIGHT)
             {
                 // If the DK doesn't learn DeathGate, teleport will fail
                 player->learnSpell(50977);
@@ -1121,21 +1177,30 @@ public:
                 }
             }
 
-            if (EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+            if (EverQuest->HasStartDataForPlayer(player, player->getRace()) == true)
             {
                 EverQuestPlayerCreateInfo createInfo = EverQuest->GetPlayerCreateInfoForPlayer(player);
-                EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
-                    createInfo.PositionY, createInfo.PositionZ);
-                if (createInfo.ExtraStartItemID != 0)
-                    player->AddItem(createInfo.ExtraStartItemID, 1);
-                if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && player->getClass() == CLASS_DEATH_KNIGHT)
+                // A set made at creation never binds to the empty row GetPlayerCreateInfoForPlayer falls back to (map 0 at 0, 0, 0)
+                if (madeAtCreate == false || createInfo.MapID != 0 || createInfo.PositionX != 0)
+                {
+                    EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
+                        createInfo.PositionY, createInfo.PositionZ);
+                    if (createInfo.ExtraStartItemID != 0)
+                        player->AddItem(createInfo.ExtraStartItemID, 1);
+                }
+                if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && startGateClassID == CLASS_DEATH_KNIGHT)
                 {
                     player->RemoveAura(48266); // Take off Blood Presence
                 }
             }
 
-            // Set EQ class
-            EverQuest->SetInitialEQClassesForPlayer(player);
+            // Set EQ class.  Research 18 chunk 18.5 (T719): not for a set made at creation, whose classes are the player's picks (the core's records, and the
+            // settings row OnPlayerCreateSave wrote); the core activates its seated classes of other worlds right after this hook
+            if (madeAtCreate == false)
+                EverQuest->SetInitialEQClassesForPlayer(player);
+            else
+                LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}): first login of a class set made at creation, the EQ classes stay as created",
+                    player->GetName(), player->GetGUID().GetCounter());
 
             // Give a hearthstone if configured to do so, since the EQ start items don't include one
             EverQuest->AddHearthstoneForNewCharacter(player);
@@ -1143,13 +1208,16 @@ public:
             // Give start items for the EQ classes the character begins with.  MW-DEV stage 8 chunk 8.2: the class set's (a Norrath Primary, the Secondary
             // SetInitialEQClassesForPlayer just put on the record, the Bonus the core derives with it), never the class byte's class map base: since D17
             // a WoW class with no Secondary has no EverQuest class, and could use no class scroll (W4)
+            // Research 18 chunk 18.5 (design check F1): for a set made at creation, each class given its items here is marked, so the core's first
+            // activation of it (after this hook) owes it nothing more
             for (EverQuestMod::EverQuestPlayerEQClass const& eqClass : EverQuest->GetEQClassesForPlayer(player, false))
-                EverQuest->GrantClassStartItemsForPlayer(player, eqClass.EQClassID);
+                if (EverQuest->GrantClassStartItemsForPlayer(player, eqClass.EQClassID) == true && madeAtCreate == true)
+                    EverQuest->MarkFirstLoginStartItemsGivenForPlayer(player, eqClass.EQClassID);
         }
 
         // Vah Shir Instincts go with the people, which a race change can move a character into or out of
         uint32 vahShirInstinctsSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS);
-        if (vahShirInstinctsSpellID != 0 && EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+        if (vahShirInstinctsSpellID != 0 && EverQuest->HasStartDataForPlayer(player, player->getRace()) == true)
         {
             bool isVahShir = EverQuest->GetPlayerCreateInfoForPlayer(player).StartOption == EQ_START_OPTION_SHAR_VAHL;
             if (isVahShir == true && player->HasSpell(vahShirInstinctsSpellID) == false)

@@ -485,6 +485,10 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigMapMaxExpansionID = sConfigMgr->GetOption<int>("EverQuest.Map.MaxExpansionID", -1);
     ConfigMapRestrictedMapCheckIntervalInSeconds = sConfigMgr->GetOption<uint32>("EverQuest.Map.RestrictedMapCheckIntervalInSeconds", 300);
 
+    // Alternate Advancement (research 34 section 9.3).  The catalog and AA's on/off are latched at startup (LoadConfigurationAndData)
+    ConfigAAEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.Enable", true);
+    ConfigAAMaxExpansionID = sConfigMgr->GetOption<int>("EverQuest.AA.MaxExpansionID", -2);
+
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);
     ConfigDeathFallbackGraveyardID = sConfigMgr->GetOption<uint32>("EverQuest.Death.FallbackGraveyardID", 1813);

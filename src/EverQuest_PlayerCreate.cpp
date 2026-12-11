@@ -70,6 +70,7 @@
 #include "Corpse.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
+#include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include "World.h"
 
@@ -86,6 +87,7 @@ using namespace std;
 
 void EverQuestMod::LoadEQRaceStartData()
 {
+    ProbeEQStartClassColumn();
     EQRaceStartsByKey.clear();
     EQRaceIDsByGuiseItemID.clear();
     QueryResult queryResult = WorldDatabase.Query("SELECT eqrace, eqclass, startchoice, alignment, map, zone, position_x, position_y, position_z, orientation, illusionitem, startachievement, extrastartitem FROM mod_everquest_eqrace_start;");
@@ -115,6 +117,57 @@ void EverQuestMod::LoadEQRaceStartData()
         if (eqRaceStart.IllusionItemID != 0)
             EQRaceIDsByGuiseItemID[eqRaceStart.IllusionItemID] = eqRaceID;
     } while (queryResult->NextRow());
+}
+
+// Research 18 chunk 18.5 (review L4): whether the characters database has mod_everquest_character_settings.eqStartClass
+// (mod_everquest_character_settings_eqstartclass.sql).  Without it, one line, and every reader of the column goes by the class byte, as before 18.5, so no
+// character loses its EverQuest origin; a creation with the core create block that holds an EverQuest class is stopped (ValidateCreateBlockForEQ).  Startup
+// only (LoadEQRaceStartData), so the map threads read the flag without a lock
+void EverQuestMod::ProbeEQStartClassColumn()
+{
+    EQStartClassColumnPresent = CharacterDatabase.Query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'mod_everquest_character_settings' AND column_name = 'eqStartClass'") != nullptr;
+    if (EQStartClassColumnPresent == true)
+        LOG_INFO("module.EverQuest", "EverQuestMod: mod_everquest_character_settings has eqStartClass, so EverQuest starts go by the stored start class");
+    else
+        LOG_ERROR("module.EverQuest", "EverQuestMod: mod_everquest_character_settings has no eqStartClass column (apply mod_everquest_character_settings_eqstartclass.sql), so EverQuest starts go by the class byte and creations with an EverQuest class in the create block are stopped");
+}
+
+// Research 18 chunk 18.5: the converter's race/alignment table (PlayerEQRaceAlignments.csv, as the glue's EQ_CREATE_RACE_ALIGNMENT), for the check of a
+// creation with the core create block.  Absent (a world database not converted since, or Live): one line, and no creation is checked for its race's
+// alignment.  A race with a start and no row is never closed to an alignment (one line naming them).  Runs after LoadEQRaceStartData
+void EverQuestMod::LoadEQRaceAlignmentData()
+{
+    EQRaceAlignmentsByRace.clear();
+    EQRaceAlignmentTableLoaded = false;
+    if (!WorldDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mod_everquest_eqrace_alignment'"))
+    {
+        LOG_INFO("module.EverQuest", "EverQuestMod: no mod_everquest_eqrace_alignment table (made by a convert), so creations are not checked for their EQ race's alignment");
+        return;
+    }
+    EQRaceAlignmentTableLoaded = true;
+    QueryResult queryResult = WorldDatabase.Query("SELECT eqrace, good, neutral, evil, towns_by_alignment FROM mod_everquest_eqrace_alignment");
+    if (queryResult)
+    {
+        do
+        {
+            Field* fields = queryResult->Fetch();
+            EverQuestEQRaceAlignment& raceAlignment = EQRaceAlignmentsByRace[fields[0].Get<uint16>()];
+            raceAlignment.AllowedByMWAlignment[MW_ALIGNMENT_GOOD] = fields[1].Get<uint8>() != 0;
+            raceAlignment.AllowedByMWAlignment[MW_ALIGNMENT_NEUTRAL] = fields[2].Get<uint8>() != 0;
+            raceAlignment.AllowedByMWAlignment[MW_ALIGNMENT_EVIL] = fields[3].Get<uint8>() != 0;
+            raceAlignment.TownsByAlignment = fields[4].Get<uint8>() != 0;
+        } while (queryResult->NextRow());
+    }
+
+    std::set<uint32> racesWithNoRow;
+    for (auto const& startPair : EQRaceStartsByKey)
+        if (EQRaceAlignmentsByRace.find(startPair.first >> 16) == EQRaceAlignmentsByRace.end())
+            racesWithNoRow.insert(startPair.first >> 16);
+    std::string raceList;
+    for (uint32 eqRaceID : racesWithNoRow)
+        raceList += (raceList.empty() ? "" : ", ") + std::to_string(eqRaceID);
+    LOG_INFO("module.EverQuest", "EverQuestMod: {} EQ race alignment rows loaded{}", EQRaceAlignmentsByRace.size(),
+        raceList.empty() ? std::string() : " (EQ races with a start and no row, open to every alignment: " + raceList + ")");
 }
 
 void EverQuestMod::LoadCreatePlayerData()
@@ -553,7 +606,9 @@ EverQuestPlayerStartOptionState EverQuestMod::GetPlayerOriginState(Player* playe
         return *state;
     // A character with no row has nothing to load, which is kept like a loaded one, as nothing in the world adds these columns
     EverQuestPlayerStartOptionState loadedState;
-    QueryResult queryResult = CharacterDatabase.Query("SELECT startOption, eqRace, eqStartChoice, eqStartSecondClass, eqHairStyle, eqHairColor, eqFacialHair, eqEyeColor FROM mod_everquest_character_settings WHERE guid = {}", player->GetGUID().GetCounter());
+    // Research 18 chunk 18.5 (review L4): eqStartClass only when the column is there (EQStartClassColumnPresent); without it, 0 (today's lookup)
+    QueryResult queryResult = CharacterDatabase.Query("SELECT startOption, eqRace, eqStartChoice, eqStartSecondClass, eqHairStyle, eqHairColor, eqFacialHair, eqEyeColor{} FROM mod_everquest_character_settings WHERE guid = {}",
+        EQStartClassColumnPresent == true ? ", eqStartClass" : "", player->GetGUID().GetCounter());
     if (!queryResult)
     {
         if (player->IsInWorld() == true)
@@ -569,6 +624,8 @@ EverQuestPlayerStartOptionState EverQuestMod::GetPlayerOriginState(Player* playe
     loadedState.EQHairColor = fields[5].Get<uint8>();
     loadedState.EQFacialHair = fields[6].Get<uint8>();
     loadedState.EQEyeColor = fields[7].Get<uint8>();
+    if (EQStartClassColumnPresent == true)
+        loadedState.EQStartClass = fields[8].Get<uint8>();
     if (player->IsInWorld() == true)
         *player->CustomData.GetDefault<EverQuestPlayerStartOptionState>(EQ_PLAYER_CUSTOMDATA_STARTOPTION) = loadedState;
     return loadedState;
@@ -616,7 +673,7 @@ uint32 EverQuestMod::GetEQIdentityRaceIDForPlayer(Player* player, EverQuestPlaye
         if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
             continue;
         EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
-        uint32 formSpellID = player->GetNativeGender() == GENDER_MALE ? guiseSpell.MaleFormSpellID : guiseSpell.FemaleFormSpellID;
+        uint32 formSpellID = GetEQIdentityGender(player) == GENDER_MALE ? guiseSpell.MaleFormSpellID : guiseSpell.FemaleFormSpellID;
         if (formSpellID == 0)
             continue;
         uint32 formEQRaceID = GetSpellDataForSpellID(formSpellID).IllusionFormEQRaceID;
@@ -634,22 +691,40 @@ uint32 EverQuestMod::GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 s
     return (eqRaceID << 16) | (uint32(eqClassID) << 8) | startChoice;
 }
 
-// The start from the EverQuest character creation page, the town picked when the character was created, or the normal one
+uint8 EverQuestMod::GetEQIdentityGender(Player* player) const
+{
+    return player->GetIdentityGender(MW_WORLD_NORRATH);
+}
+
+// The start from the EverQuest character creation page, the town picked when the character was created, or the normal one.  Research 18 chunk 18.5:
+// the page's start is keyed by the EQ class stored at a creation with the core create block (eqStartClass), else (0, every older character) by the class
+// byte's class map base class.  The two fallbacks below still go by the class byte (a stand-in for an EverQuest Primary): they only serve a character
+// with no EQ race from the page, which a creation with the block never is
 const EverQuestPlayerCreateInfo& EverQuestMod::GetPlayerCreateInfoForPlayer(Player* player)
 {
     uint8 raceID = player->getRace(true);
     uint8 classID = player->getClass();
-    EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
-    if (originState.EQRaceID != 0)
-    {
-        auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(originState.EQRaceID, GetClassMapForWOWClassID(classID).EQClassIDBase, originState.EQStartChoice));
-        if (eqRaceStartItr != EQRaceStartsByKey.end())
-            return eqRaceStartItr->second;
-    }
+    EverQuestPlayerCreateInfo const* eqRaceStart = FindEQRaceStartForPlayer(player);
+    if (eqRaceStart != nullptr)
+        return *eqRaceStart;
     auto startOptionItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(raceID, classID, GetPlayerStartOption(player)));
     if (startOptionItr != PlayerCreateInfoStartOptionsByKey.end())
         return startOptionItr->second;
     return GetPlayerCreateInfo(raceID, classID);
+}
+
+// The EverQuest page's start row of the character (eqRace, its start class, eqStartChoice): eqStartClass when stored, else the class byte's class map
+// base class.  Null for a character with no EQ race from the page, or one whose row is not in this world database
+EverQuestPlayerCreateInfo const* EverQuestMod::FindEQRaceStartForPlayer(Player* player)
+{
+    EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
+    if (originState.EQRaceID == 0)
+        return nullptr;
+    uint8 startEQClassID = originState.EQStartClass != EQ_EQCLASS_NONE ? originState.EQStartClass : GetClassMapForWOWClassID(player->getClass()).EQClassIDBase;
+    auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(originState.EQRaceID, startEQClassID, originState.EQStartChoice));
+    if (eqRaceStartItr == EQRaceStartsByKey.end())
+        return nullptr;
+    return &eqRaceStartItr->second;
 }
 
 const EverQuestPlayerCreateInfo& EverQuestMod::GetPlayerCreateInfo(uint8 raceID, uint8 classID)
@@ -725,7 +800,7 @@ bool EverQuestMod::SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCre
     uint8 secondClass = createData.SecondClass;
     if (secondClass == 0 || secondClass > 32 || (classMap.EQClassIDEligibleSecondMask & (uint32(1) << (secondClass - 1))) == 0)
         secondClass = classMap.EQClassIDDefaultSecond;
-    ValidatePlayerCreateLook(createData.EQRaceID, player->GetNativeGender(), createData);
+    ValidatePlayerCreateLook(createData.EQRaceID, GetEQIdentityGender(player), createData);
 
     // The client asks for the character list as soon as it hears the character was made, and that list carries this row and the start zone, so these two are written
     // before the success goes out rather than queued (with more than one character database worker, a queued write can land after the list's read).  The
@@ -763,22 +838,30 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vect
         return;
     const EverQuestClassMap classMap = GetClassMapForWOWClassID(characterEntry->Class);
     uint32 lowGuid = guid.GetCounter();
+    // Research 18 chunk 18.5 (review L1): the start goes by the class byte's class map base class, as the client's change page lists its towns, also for a
+    // character with a stored start class (eqStartClass); a change clears that below.  Research 18 chunk 18.27 moves both sides to world 5's class
     auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, classMap.EQClassIDBase, createData.StartChoice));
     if (eqRaceStartItr == EQRaceStartsByKey.end())
     {
         LOG_ERROR("module.EverQuest", "EverQuestMod::HandleCharacterFactionOrRaceChange got EQ race {}, start choice {}, which isn't a start for character {}'s EQ class {}", createData.EQRaceID, createData.StartChoice, lowGuid, classMap.EQClassIDBase);
         return;
     }
-    ValidatePlayerCreateLook(createData.EQRaceID, characterEntry->Sex, createData);
+    // Research 18 chunk 18.5 (review L3): the look is checked against the EverQuest identity's gender (world 5's), as every in-world reader does
+    ValidatePlayerCreateLook(createData.EQRaceID, GetEQIdentityGenderForCharacter(lowGuid, characterEntry->Sex), createData);
 
-    // A guise still worn shows over the EverQuest identity, so the old race's comes off.  The character keeps the spell, and any other race's guise it wears
+    // A guise still worn shows over the EverQuest identity, so the old race's comes off.  The character keeps the spell, and any other race's guise it wears.
+    // Research 18 chunk 18.5: also the stored start class, when the column is there (EQStartClassColumnPresent)
     uint32 oldEQRaceID = 0;
-    QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);
+    uint8 storedEQStartClass = EQ_EQCLASS_NONE;
+    QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId{} FROM mod_everquest_character_settings WHERE guid = {}",
+        EQStartClassColumnPresent == true ? ", eqStartClass" : "", lowGuid);
     if (queryResult)
     {
         oldEQRaceID = queryResult->Fetch()[0].Get<uint16>();
         if (oldEQRaceID == 0) // A character from before the EverQuest page goes by the guise it was given
             oldEQRaceID = GetEQRaceIDForGuiseItem(queryResult->Fetch()[1].Get<uint32>());
+        if (EQStartClassColumnPresent == true)
+            storedEQStartClass = queryResult->Fetch()[2].Get<uint8>();
     }
     if (oldEQRaceID != 0 && oldEQRaceID != createData.EQRaceID)
         DeleteRacialGuiseAurasForCharacter(lowGuid, oldEQRaceID);
@@ -791,6 +874,25 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vect
         "`issuedIllusionItemId` = IF(`issuedIllusionItemId` = {9}, `issuedIllusionItemId`, 0), `eqRace` = {4}, `eqStartChoice` = {5}, `eqHairStyle` = {6}, `eqHairColor` = {7}, `eqFacialHair` = {8}, `eqEyeColor` = {10}",
         lowGuid, classMap.EQClassIDDefaultSecond, eqRaceStartItr->second.StartOption, createData.Face, createData.EQRaceID, createData.StartChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
         eqRaceStartItr->second.IllusionItemID, createData.EyeColor);
+
+    // Research 18 chunk 18.5 (review L1): the new start choice is one of the class byte's towns, so a stored start class would key it to another class's
+    // town.  It goes back to 0 (the class byte's class map base, as every older character) until research 18 chunk 18.27
+    if (storedEQStartClass != EQ_EQCLASS_NONE)
+    {
+        CharacterDatabase.DirectExecute("UPDATE `mod_everquest_character_settings` SET `eqStartClass` = 0 WHERE `guid` = {}", lowGuid);
+        LOG_INFO("module.EverQuest", "EverQuestMod character {}: race or faction change to EQ race {}, start {} of EQ class {} (the class byte's); its start class {} goes back to 0",
+            lowGuid, createData.EQRaceID, createData.StartChoice, classMap.EQClassIDBase, storedEQStartClass);
+    }
+}
+
+// Research 18 chunk 18.5 (review L3): world 5's identity gender of a character that is not in the world (the race change), as Player::GetIdentityGender
+// answers it in the world: the identity row's gender, else the native gender.  The world thread, from the character screen
+uint8 EverQuestMod::GetEQIdentityGenderForCharacter(uint32 lowGuid, uint8 nativeGender)
+{
+    QueryResult queryResult = CharacterDatabase.Query("SELECT gender FROM mw_character_identity WHERE guid = {} AND world = {}", lowGuid, uint32(MW_WORLD_NORRATH));
+    if (!queryResult)
+        return nativeGender;
+    return queryResult->Fetch()[0].Get<uint8>();
 }
 
 // The saved auras of a race's guise, for a character that isn't in the world
@@ -926,4 +1028,185 @@ void EverQuestMod::SetInitialCreatePositionForPlayer(Player* player)
 
     CharacterDatabase.Execute("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
         createInfo->MapID, createInfo->ZoneID, createInfo->PositionX, createInfo->PositionY, createInfo->PositionZ, createInfo->Orientation, player->GetGUID().GetCounter());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Research 18 chunk 18.5: a creation with the core create block (MWDevNotes research\18-4-PLAN-Rev1.md B; scratch ROWS14-15-PLAN.md 1)
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+// EQ_FACTION_ALIGNMENT_* (the converter's CreatureFactionAlignmentType: None 0, Neutral 1, Good 2, Evil 3, the start rows' alignment column) to
+// MWClassAlignment (Good 1, Neutral 2, Evil 3).  None reads as Neutral, as the glue reads it
+uint8 EverQuestMod::GetMWAlignmentForEQAlignment(uint8 eqAlignment) const
+{
+    switch (eqAlignment)
+    {
+        case EQ_FACTION_ALIGNMENT_GOOD: return MW_ALIGNMENT_GOOD;
+        case EQ_FACTION_ALIGNMENT_EVIL: return MW_ALIGNMENT_EVIL;
+        default: return MW_ALIGNMENT_NEUTRAL;
+    }
+}
+
+// The hook CanCreateCharacterWithSections: the world thread (the creation's query callback), startup data only, no lock.  World 5 not in the block
+// (not offered, so the core dropped it): nothing to check.  The EQ bytes after the block give the race, the start choice and the look; their Secondary
+// byte is not read (world 5's class is the block's).  The look is not checked here: AppendCreateBlockRows zeroes a bad one, as the old page's creation
+// does.  Reasons avoid the error gate's words
+bool EverQuestMod::ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason)
+{
+    MWCreateBlock const& block = info.GetMWCreate();
+    MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
+    if (eqClass == nullptr)
+        return true;
+    // Review L4: AppendCreateBlockRows writes eqStartClass in the creation's transaction, which a missing column would take down whole
+    if (EQStartClassColumnPresent == false)
+    {
+        reason = "mod_everquest_character_settings has no eqStartClass column yet";
+        return false;
+    }
+    if (EQRaceStartsByKey.empty() == true)
+    {
+        // No EverQuest page in this world database (mod_everquest_eqrace_start is empty): the client sends no EQ bytes, and the class start is the core's
+        LOG_INFO("module.EverQuest", "EverQuestMod character creation {}: no EverQuest page starts are loaded, so its EverQuest choices are not checked", info.GetName());
+        return true;
+    }
+    EverQuestPlayerCreateData createData;
+    if (ReadPlayerCreateData(info.GetModData(), createData) == false)
+    {
+        reason = "no EverQuest choices beside the block";
+        return false;
+    }
+    uint8 startChoice = createData.StartChoice & ~EQ_START_CHOICE_WOW_FLAG;
+    auto eqRaceStartItr = EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, uint8(eqClass->classId), startChoice));
+    if (eqClass->classId > EQ_EQCLASS_HIGHEST_ID || eqRaceStartItr == EQRaceStartsByKey.end())
+    {
+        reason = Acore::StringFormat("EverQuest race {} has no start {} for class {}", uint32(createData.EQRaceID), uint32(startChoice), eqClass->classId);
+        return false;
+    }
+
+    // The race for the alignment (D547, D609).  No table: no check.  A race with no row: open to every alignment
+    if (EQRaceAlignmentTableLoaded == false)
+        return true;
+    auto raceAlignmentItr = EQRaceAlignmentsByRace.find(createData.EQRaceID);
+    if (raceAlignmentItr == EQRaceAlignmentsByRace.end())
+        return true;
+    uint8 alignment = block.alignment;
+    if (alignment >= MAX_MW_ALIGNMENTS || raceAlignmentItr->second.AllowedByMWAlignment[alignment] == false)
+    {
+        reason = Acore::StringFormat("EverQuest race {} is closed to alignment {}", uint32(createData.EQRaceID), uint32(alignment));
+        return false;
+    }
+    // Towns by alignment (Erudite): a Good or Evil character starts only at a town of its own alignment; a Neutral one at any
+    if (raceAlignmentItr->second.TownsByAlignment == true && alignment != MW_ALIGNMENT_NEUTRAL
+        && GetMWAlignmentForEQAlignment(eqRaceStartItr->second.Alignment) != alignment)
+    {
+        reason = Acore::StringFormat("EverQuest race {}'s start {} is closed to alignment {}", uint32(createData.EQRaceID), uint32(startChoice), uint32(alignment));
+        return false;
+    }
+    return true;
+}
+
+// The hook OnPlayerCreateSave: the world thread, right after the new character's SaveToDB, before the creation's transaction commits (which precedes
+// CHAR_CREATE_SUCCESS, so the character list the client asks for next reads these rows; no DirectExecute is needed).  newChar is not in the world: everything
+// comes from the block and the EQ bytes, never the class byte (an EverQuest Primary's stand-in) and no cached or loaded state.  The settings row holds the
+// Secondary as GetCurrentSecondEQClassForPlayer will read it from the record (world 5's class when it is the Secondary), so the first login's sync logs no
+// difference.  Position (B.5, Q-C3): an EverQuest Primary starts at its EQ start row (characters and the Hearthstone's bind); an Azeroth Primary keeps
+// the stock start Player::Create gave (the EQ bytes' World of Warcraft start flag is ignored beside the block: the Primary decides)
+void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans)
+{
+    MWCreateBlock const& block = player->GetMWCreateBlock();
+    if (block.present == false)
+        return;
+    MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
+    if (eqClass == nullptr)
+        return;
+    uint32 guid = player->GetGUID().GetCounter();
+    uint8 eqClassID = uint8(eqClass->classId);
+    uint8 secondEQClassID = eqClass->slot == MW_CREATE_SLOT_SECONDARY ? eqClassID : uint8(EQ_EQCLASS_NONE);
+
+    EverQuestPlayerCreateData createData;
+    bool hasCreateData = ReadPlayerCreateData(player->GetCreateModData(), createData);
+    uint8 startChoice = createData.StartChoice & ~EQ_START_CHOICE_WOW_FLAG;
+    auto eqRaceStartItr = hasCreateData == true ? EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, eqClassID, startChoice)) : EQRaceStartsByKey.end();
+    if (eqRaceStartItr == EQRaceStartsByKey.end())
+    {
+        // Only with no EverQuest page starts loaded (ValidateCreateBlockForEQ passed it): the class columns alone, and the stock start.  Review L2: an
+        // EverQuest Primary then has no Norrath start (OnPlayerCreate's old start is skipped under SET_AT_CREATE) and stays at world 0's stock start, and with
+        // no EQ race its guise and start data go by the stand-in class byte.  Only a world database with no EverQuest zones (the converter fills the starts
+        // whenever it has zones), so no fallback; the one line says so
+        bool isEQPrimaryWithNoStart = eqClass->slot == MW_CREATE_SLOT_PRIMARY;
+        trans->Append("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`, `eqStartClass`) VALUES ({0}, {1}, {1}, 0, {2}) "
+            "ON DUPLICATE KEY UPDATE `currentSecondaryClass` = {1}, `nextSecondaryClass` = {1}, `eqStartClass` = {2}", guid, secondEQClassID, eqClassID);
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} and no EverQuest page start: the stock start{}", player->GetName(), guid, uint32(eqClassID),
+            isEQPrimaryWithNoStart == true ? " (an EverQuest Primary with no Norrath start: no EverQuest zones in this world database)" : "");
+        return;
+    }
+    EverQuestPlayerCreateInfo const& startInfo = eqRaceStartItr->second;
+    ValidatePlayerCreateLook(createData.EQRaceID, GetEQIdentityGender(player), createData);
+
+    trans->Append("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`, `startOption`, `illusionFaceId`, `eqRace`, `eqStartChoice`, `eqStartSecondClass`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`, `eqStartClass`) "
+        "VALUES ({0}, {1}, {1}, 0, {2}, {3}, {4}, {5}, 0, {6}, {7}, {8}, {9}, {10}) ON DUPLICATE KEY UPDATE `currentSecondaryClass` = {1}, `nextSecondaryClass` = {1}, `startOption` = {2}, `illusionFaceId` = {3}, "
+        "`eqRace` = {4}, `eqStartChoice` = {5}, `eqStartSecondClass` = 0, `eqHairStyle` = {6}, `eqHairColor` = {7}, `eqFacialHair` = {8}, `eqEyeColor` = {9}, `eqStartClass` = {10}",
+        guid, secondEQClassID, startInfo.StartOption, createData.Face, createData.EQRaceID, startChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
+        createData.EyeColor, eqClassID);
+
+    MWCreateClass const* primary = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
+    bool isEQPrimary = primary != nullptr && primary->world == MW_WORLD_NORRATH;
+    if (isEQPrimary == true)
+    {
+        // After SaveToDB's INSERT in the same transaction
+        trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
+            startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ, startInfo.Orientation, guid);
+        trans->Append("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) VALUES ({}, {}, {}, {}, {}, {})",
+            guid, startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ);
+    }
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} (slot {}), EQ race {}, start {}: {}", player->GetName(), guid,
+        uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice),
+        isEQPrimary == true ? Acore::StringFormat("starts at map {} ({}, {}, {})", startInfo.MapID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ)
+                            : std::string("the stock start (an Azeroth Primary)"));
+}
+
+bool EverQuestMod::IsClassSetMadeAtCreate(Player* player) const
+{
+    return player != nullptr && (player->GetClassSet().flags & MW_CHARACTER_FLAG_SET_AT_CREATE) != 0;
+}
+
+// The class mod_everquest_playercreateinfo and the Death Knight start go by.  A set made at creation: its seated Azeroth class (Primary or Secondary),
+// since the class byte may be an EverQuest Primary's stand-in; with none seated, or for any other character, the class byte (today's)
+uint8 EverQuestMod::GetEQStartGateClassForPlayer(Player* player) const
+{
+    if (IsClassSetMadeAtCreate(player) == true && player->GetClassSet().loaded == true)
+        for (uint8 slot : { MW_CLASS_SLOT_PRIMARY, MW_CLASS_SLOT_SECONDARY })
+        {
+            MWActiveClass const& active = player->GetClassSet().slots[slot];
+            if (active.IsSet() == true && active.cls.world == MW_WORLD_AZEROTH)
+                return uint8(active.cls.id);
+        }
+    return player->getClass();
+}
+
+// Research 18 chunk 18.5 (review L5): whether the module's start data serves the character (the first-login EQ bind and extra item, the Vah Shir gate,
+// the start achievement).  Any character but a set made at creation: mod_everquest_playercreateinfo of (raceID, the class byte), as before.  A set made at
+// creation: the EverQuest page start actually found for it, else that table for (raceID, its seated Azeroth class)
+bool EverQuestMod::HasStartDataForPlayer(Player* player, uint8 raceID)
+{
+    if (IsClassSetMadeAtCreate(player) == false)
+        return HasCreatePlayerData(raceID, player->getClass());
+    if (FindEQRaceStartForPlayer(player) != nullptr)
+        return true;
+    return HasCreatePlayerData(raceID, GetEQStartGateClassForPlayer(player));
+}
+
+void EverQuestMod::MarkFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID)
+{
+    player->CustomData.GetDefault<EverQuestFirstLoginStartItemsState>(EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS)->GivenEQClassIDs.insert(eqClassID);
+}
+
+bool EverQuestMod::WereFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID) const
+{
+    EverQuestFirstLoginStartItemsState* state = player->CustomData.Get<EverQuestFirstLoginStartItemsState>(EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS);
+    return state != nullptr && state->GivenEQClassIDs.count(eqClassID) != 0;
+}
+
+void EverQuestMod::ClearFirstLoginStartItemsForPlayer(Player* player)
+{
+    player->CustomData.Erase(EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS);
 }

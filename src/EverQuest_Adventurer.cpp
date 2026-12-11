@@ -124,7 +124,8 @@ void EverQuestMod::GrantStartAchievementIfMissing(Player* player)
 {
     uint8 raceID = player->getRace(true);
     uint8 classID = player->getClass();
-    if (HasCreatePlayerData(raceID, classID) == false)
+    // Research 18 chunk 18.5 (review L5): a set made at creation goes by the EverQuest start actually found for it, never an EverQuest Primary's stand-in byte
+    if (HasStartDataForPlayer(player, raceID) == false)
         return;
     uint32 startAchievementID = GetPlayerCreateInfoForPlayer(player).StartAchievementID;
     if (startAchievementID == 0 || player->HasAchieved(startAchievementID) == true)

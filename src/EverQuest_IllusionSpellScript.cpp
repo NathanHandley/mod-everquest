@@ -89,8 +89,9 @@ class EverQuest_IllusionSpellScript: public SpellScript
         Unit* caster = GetCaster();
         if (caster == nullptr)
             return;
-        // MergedWorlds (Nathan 2026-11-22): the character's own sex, not a shown look's (a druid form or another illusion tagged the other sex)
-        uint8 ownGender = hitUnit->IsPlayer() ? hitUnit->ToPlayer()->GetNativeGender() : hitUnit->getGender();
+        // MergedWorlds (Nathan 2026-11-22): the character's own sex, not a shown look's (a druid form or another illusion tagged the other sex).  Research
+        // 18 chunk 18.5: its EverQuest identity's (world 5's; the native gender for an older character)
+        uint8 ownGender = hitUnit->IsPlayer() ? EverQuest->GetEQIdentityGender(hitUnit->ToPlayer()) : hitUnit->getGender();
         uint32 illusionSpellID = (ownGender == GENDER_MALE) ? eqSpellData.MaleFormSpellID : eqSpellData.FemaleFormSpellID;
         caster->CastSpell(hitUnit, illusionSpellID, true);
     }

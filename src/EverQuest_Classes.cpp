@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -526,7 +527,18 @@ void EverQuestMod::HandleNorrathClassActivatedForPlayer(Player* player, uint8 sl
     // switch's refresh (RefreshPlayerAfterSecondaryClassChange), through the class list
     if (firstTime == true && (slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_PRIMARY)
         && PlayerClassStartItemWOWIDsByEQClassID.find(uint8(cls.id)) != PlayerClassStartItemWOWIDsByEQClassID.end())
+    {
+        // Research 18 chunk 18.5 (design check F1): the first login of a set made at creation already gave this class its start items (OnPlayerLogin's
+        // first-login block, just before the core's Player::ActivateClassesMadeAtCreate), so nothing is owed: a pending class would give an item the player
+        // used, sold or destroyed back at the next login
+        if (WereFirstLoginStartItemsGivenForPlayer(player, uint8(cls.id)) == true)
+        {
+            LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}): EQ class {} activated at the first login, its start items already given this login",
+                player->GetName(), player->GetGUID().GetCounter(), uint32(cls.id));
+            return;
+        }
         SetPendingStartItemEQClassForPlayer(player, uint8(cls.id));
+    }
 }
 
 // The switch engine is done (MWClassSwitchOutcome): the controller cache follows the record; a switch that went through gets the module's share of a
@@ -718,6 +730,8 @@ void EverQuestMod::AppendPlayerDeleteStatements(CharacterDatabaseTransaction tra
     transaction->Append("DELETE FROM mod_everquest_character_death_talent_level WHERE guid = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_pet_death_talent_level WHERE owner = {}", playerGUID);
     transaction->Append("DELETE FROM mod_everquest_character_adventurer_loss WHERE guid = {}", playerGUID);
+    // Research 34 (34-A3): the EverQuest AA rows, only when their tables exist (probed once; the startup purge comes before any module data)
+    EverQuestAA->AppendPlayerDeleteStatements(transaction, playerGUID);
 }
 
 // The runtime state kept for a character, dropped when it is deleted (memory only; safe before anything is loaded and safe twice)
