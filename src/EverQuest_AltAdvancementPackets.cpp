@@ -24,7 +24,10 @@
 //   gets exactly one state with echoFlags 1 (busy 8 and stale 7 included), in arrival order.
 // - With AA off (no catalog, a rejected catalog, or EverQuest.AA.Enable 0) nothing is pushed; a 0x57A or 0x57B is answered with one state with
 //   flag 2 and no classes (a 0x57B's echo carries result 10).
-// - A 0x57A/0x57B too short to read gets no answer (34-A6 gives it up after 10 s by its applyId) and one INFO line a login.
+// - A 0x57A/0x57B that cannot be read gets no answer (34-A6 gives it up after 10 s by its applyId) and one INFO line a login.
+// - Review M1: more than 4 0x57B in one second from a session: the rest are dropped unanswered before any read (34-A6 gives them up after
+//   10 s), with one INFO line a login.  Applies are spaced 0.8 s (else busy 8), under the client's own 1 s.
+// - Review L3: AA counts as on for the wire only with the catalog active and EverQuest.Enable (IsWireOn), for pushes and answers alike.
 // - Threads: the reads on the world thread (PROCESS_THREADUNSAFE); the pushes from OnPlayerUpdate on the map thread; the two never run together
 
 #include "EverQuest_AltAdvancement.h"
@@ -159,6 +162,11 @@ static bool HasRankOpenToBuy(EverQuestAACatalog const& catalog, uint8 eqClass, s
     return false;
 }
 
+bool EverQuestAAMod::IsWireOn() const
+{
+    return Active == true && EverQuest->IsEnabled == true;
+}
+
 void EverQuestAAMod::MarkAAStateChanged(Player* player, bool experienceOnly)
 {
     if (Active == false || player == nullptr)
@@ -172,7 +180,7 @@ void EverQuestAAMod::MarkAAStateChanged(Player* player, bool experienceOnly)
 
 void EverQuestAAMod::UpdateAAStateSends(Player* player)
 {
-    if (Active == false || player == nullptr)
+    if (IsWireOn() == false || player == nullptr)
         return;
     EverQuestAAPlayerState* state = GetPlayerState(player);
     if (state->ClientAsked == false || (state->PushPending == false && state->ExperiencePushPending == false))
@@ -281,7 +289,8 @@ void EverQuestAAMod::SendAAState(Player* player, EverQuestAAStateEcho const& ech
 
     std::vector<uint8> blocks;
     uint8 classCount = 0;
-    if (Active == true && state->Loaded == true)
+    bool wireOn = IsWireOn();
+    if (wireOn == true && state->Loaded == true)
     {
         for (uint8 eqClass : ListAAStateClasses(player, state, Catalog))
             if (AppendStateClassBlock(player, state, eqClass, blocks) == true)
@@ -291,9 +300,9 @@ void EverQuestAAMod::SendAAState(Player* player, EverQuestAAStateEcho const& ech
     std::vector<uint8> body;
     body.reserve(13 + blocks.size() + 12);
     PutU8(body, EQ_AA_STATE_VERSION);
-    PutU32(body, Active == true ? Catalog.CatalogVersion : 0);
+    PutU32(body, wireOn == true ? Catalog.CatalogVersion : 0);
     PutU32(body, state->StateSeq);
-    PutU8(body, Active == false ? 2 : (CanBuyNow(player) == true ? 1 : 0));
+    PutU8(body, wireOn == false ? 2 : (CanBuyNow(player) == true ? 1 : 0));
     PutU8(body, state->LastResult);
     PutU8(body, classCount);
     body.insert(body.end(), blocks.begin(), blocks.end());
@@ -312,7 +321,7 @@ void EverQuestAAMod::SendAAState(Player* player, EverQuestAAStateEcho const& ech
 }
 
 // Spec 10.2: live rows only.  Part 0 holds every ability of a live era that is enabled or has a slot; enabled is 0 for one that is not live, or
-// whose every slot is in a rejected tree (13.X: drawn grey).  Part 1 the active kinds' ranks with a spell, part 2 the strings of part 0's
+// whose every slot is in a rejected tree (13.X: drawn gray).  Part 1 the active kinds' ranks with a spell, part 2 the strings of part 0's
 // abilities, part 3 every tree, part 4 every slot of part 0's abilities in (class, tree, tier, column) order
 void EverQuestAAMod::BuildCatalogPages()
 {
@@ -436,7 +445,7 @@ void EverQuestAAMod::HandleAAPacket(Player* player, WorldPacket& packet)
         if (state->ShortMessageLogged == true)
             return;
         state->ShortMessageLogged = true;
-        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): opcode 0x{:X} with {} bytes is too short to read; not answered (one line a login)", player->GetName(),
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): opcode 0x{:X} with {} bytes could not be read; not answered (one line a login)", player->GetName(),
             player->GetGUID().GetCounter(), opcode, left);
     };
     uint32 now = getMSTime();
@@ -465,7 +474,7 @@ void EverQuestAAMod::HandleAAPacket(Player* player, WorldPacket& packet)
                 return;
             state->CatalogStreamSeen = true;
             state->LastCatalogStreamMS = now;
-            if (Active == false)
+            if (IsWireOn() == false)
             {
                 SendAAState(player, EverQuestAAStateEcho());
                 return;
@@ -484,6 +493,24 @@ void EverQuestAAMod::HandleAAPacket(Player* player, WorldPacket& packet)
 
     if (opcode != CMSG_MW_EQ_AA_APPLY)
         return;
+
+    // Review M1: the hard cap, counted before anything past the opcode is read; the excess gets no answer
+    if (state->ApplyFloodCount == 0 || getMSTimeDiff(state->ApplyFloodWindowMS, now) >= EQ_AA_APPLY_FLOOD_WINDOW_MS)
+    {
+        state->ApplyFloodWindowMS = now;
+        state->ApplyFloodCount = 0;
+    }
+    if (state->ApplyFloodCount >= EQ_AA_APPLY_FLOOD_MAX)
+    {
+        if (state->ApplyFloodLogged == false)
+        {
+            state->ApplyFloodLogged = true;
+            LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): more than {} applies in one second; the rest dropped unanswered (one line a login)",
+                player->GetName(), player->GetGUID().GetCounter(), EQ_AA_APPLY_FLOOD_MAX);
+        }
+        return;
+    }
+    ++state->ApplyFloodCount;
 
     // 13.H1 and 13.L3: the version 1 part first, every read after its bytes are known to be there
     if (left < EQ_AA_APPLY_FIXED_BYTES)
@@ -521,7 +548,8 @@ void EverQuestAAMod::HandleAAPacket(Player* player, WorldPacket& packet)
     echo.EQClass = eqClass;
     echo.ApplyID = applyID;
     std::string message;
-    if (Active == false)
+    bool wireOn = IsWireOn();
+    if (wireOn == false)
         echo.Result = EQ_AA_APPLY_DISABLED;
     else if (catalogVersion != Catalog.CatalogVersion)
         echo.Result = EQ_AA_APPLY_STALE;
@@ -541,7 +569,7 @@ void EverQuestAAMod::HandleAAPacket(Player* player, WorldPacket& packet)
     // A refusal the buy explained goes to the player as its system line (a buy's own lines were sent by it)
     if (echo.Result != EQ_AA_APPLY_OK && message.empty() == false && CanSendAAPacketTo(player) == true)
         ChatHandler(player->GetSession()).SendSysMessage(message);
-    if (Active == true)
+    if (wireOn == true)
         state->LastResult = echo.Result;
     SendAAState(player, echo);
 }

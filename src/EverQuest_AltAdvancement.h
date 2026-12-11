@@ -62,7 +62,9 @@ struct MWProgressionSummary;
 #define EQ_AA_CATALOG_PAGE_BYTES            8192                        // C5: a 0x579 page's body at most (spec 10.2; one item past it goes alone)
 #define EQ_AA_STATE_REQUEST_SPACING_MS      1000                        // C5: one 0x57A what 0 a second, the rest dropped
 #define EQ_AA_CATALOG_STREAM_SPACING_MS     5000                        // C5: one catalog stream per 5 s
-#define EQ_AA_APPLY_SPACING_MS              1000                        // C5: one 0x57B a second, else busy (8)
+#define EQ_AA_APPLY_SPACING_MS              800                         // C5: one 0x57B per 0.8 s, else busy (8) (under the client's own 1 s)
+#define EQ_AA_APPLY_FLOOD_WINDOW_MS         1000                        // C5 (review M1): at most EQ_AA_APPLY_FLOOD_MAX 0x57B a session in one
+#define EQ_AA_APPLY_FLOOD_MAX               4                           // window; the rest are dropped unanswered, before they are read
 #define EQ_AA_EXPERIENCE_PUSH_SPACING_MS    5000                        // C5: an aa_xp-only change is pushed at most once every 5 s
 
 // The result of a buy (0x578 lastResult, spec 10.1); C5 echoes it for a 0x57B
@@ -263,7 +265,10 @@ public:
     uint32 LastCatalogStreamMS = 0;
     bool ApplySeen = false;
     uint32 LastApplyMS = 0;
-    bool ShortMessageLogged = false;                // One INFO line a login for a 0x57A/0x57B too short to read
+    bool ShortMessageLogged = false;                // One INFO line a login for a 0x57A/0x57B that could not be read
+    uint32 ApplyFloodWindowMS = 0;                  // Review M1: the start of the current 0x57B count window and the count in it
+    uint8 ApplyFloodCount = 0;
+    bool ApplyFloodLogged = false;                  // One INFO line a login for dropped 0x57B
 };
 
 // C5: the apply echo of a 0x578 (all 0 on a state that answers no 0x57B)
@@ -428,6 +433,9 @@ public:
     void HandleAAPacket(Player* player, WorldPacket& packet);
     // One 0x578 now (version 2, the echo always present); clears the pending pushes.  With AA off: flag 2, no classes
     void SendAAState(Player* player, EverQuestAAStateEcho const& echo);
+    // Review L3: the one AA-on test of the wire, the push path's (OnPlayerUpdate runs only with EverQuest.Enable) and the answers' alike, so a
+    // .reload config can never leave the two disagreeing
+    bool IsWireOn() const;
     // D1871: kind 4 on each seated EverQuest class row, dormant records appended read-only (OnPlayerProgressionSummary, the player's thread)
     void AddAAProgressionSummary(Player* player, MWProgressionSummary& summary);
 };

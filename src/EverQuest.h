@@ -2046,6 +2046,7 @@ struct EverQuestMentorshipState
     // Only the level adjusted side fills these in
     uint8 RealLevel = 0;
     uint32 RealExperience = 0;
+    uint8 BorrowedLevel = 0;    // The level ApplyMentorshipLevelForPlayer last set (the anchor's .mentor status line prints the partner's; 0 until set)
 
     // A hunter pet is dragged down to the borrowed level with its owner, and the core only ever puts it back to within five levels of them, so which pet it was and the level it came in at are kept here
     uint32 PetNumber = 0;
