@@ -156,6 +156,8 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
+        // Research 34 (34-A3 C4, D1624): the EverQuest AA carriers are derived too: never parked, put back at the switch end
+        EverQuestAA->AddCarrierSpellIDs(spellIds);
     }
 
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and
@@ -874,6 +876,8 @@ void EverQuestMod::HandleNorrathClassLevelChangedForPlayer(Player* player, uint8
 
     // Research 34 (34-A3 C2, D1853, 13.M5): EverQuest AA level points of a class whose own level moved (the pool, a GM's .mwclass level)
     EverQuestAA->SyncAALevelPoints(player, "class level change");
+    // C4 (13.M5): the world clamp and a class's own level move the budget of a held class (D1982)
+    EverQuestAA->RefreshAAEffects(player, "class level change");
 }
 
 uint8 EverQuestMod::GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClassID)

@@ -178,6 +178,8 @@ struct EverQuestAACatalog
     std::vector<std::string> SpellFindings;                                  // The same, needing the spell store (worked out at OnStartup)
     uint32 WaitingHandMadeSlotCount = 0;                                     // Slots in the hand-made band with no ability row (13.V)
     std::set<std::pair<uint8, uint8>> RejectedTrees;                         // T727 (13.X): (eqclass, tree) with a rule-4 case: not live
+    std::set<uint32> CarrierSpellIDs;                                        // C4 (D1627): the carrier spells of live abilities in the spell store (OnStartup)
+    std::map<uint32, uint32> ActiveSpellReuseSeconds;                        // C4 (D1631): a live active rank's spell -> its reuse_s (the highest when shared)
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -238,6 +240,7 @@ public:
     uint32 ShownResetPrice = 0;                     // the select charges exactly that, or refuses and shows the menu again
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
+    std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
 };
 
 class EverQuestAAMod
@@ -356,6 +359,23 @@ public:
     void GMResetPrice(Player* player, uint8 eqClass, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines);
     // .eqaa learn <eqclass> <aa> [rank] [force]: the ranks from the next one up to rank (default the next) as one set
     void GMLearn(Player* player, uint8 eqClass, uint16 aaID, uint8 toRank, bool force, std::vector<std::string>& lines);
+
+    // Temporary spells and carriers (C4, EverQuest_AltAdvancementEffects.cpp; D1624, D1627, D1630, D1631, 13.H3, 13.L5, 13.L10).  Nothing is
+    // written to the database: the spells are temporary and the carriers derived.  Every entry does nothing while AA is off
+    // OnPlayerBeforeLoadActions (the login and the class switch reload): 13.H3's rebuild (every tracked spell taken off, the set cleared, then
+    // the grant pass), so the action bar loads with the buttons
+    void RebuildAASpellsAtLoad(Player* player);
+    // Idempotent: the temporary spells and the carrier amounts of the ranks in effect now (D1982, D1620a).  Called at the login (after the free
+    // reset), after a buy, a GM learn, a paid or GM reset, at a level change, a class level change, a class set change and the switch end.  The
+    // player must be in the world and not logging out
+    void RefreshAAEffects(Player* player, char const* why);
+    // 13.L10 (AllSpellScript::OnSpellCast, after the cast went through): a spell this module granted gets the catalog's reuse_s as its stock
+    // cooldown, sent to the client
+    void ApplyAASpellReuse(Player* player, uint32 spellID);
+    // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
+    void AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const;
+    // .eqaa state: each active spell of the seated classes (known or not, granted or not) and each carrier's amount on the character
+    void BuildEffectStateLines(Player* player, std::vector<std::string>& lines);
 };
 
 #define EverQuestAA EverQuestAAMod::instance()

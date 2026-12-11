@@ -234,6 +234,8 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): learned {} rank {} (seq {}, level {}){}", player->GetName(), playerGUID, className,
             uint32(eqClass), row.AAID, uint32(row.Rank), row.Seq, uint32(row.LevelTaken), force == true ? " by a GM's force" : "");
     }
+    // C4 (D1630, D1627): the new ranks' spells and carriers (a buy and a GM learn)
+    RefreshAAEffects(player, force == true ? "a GM learn" : "a buy");
     message = fmt::format("{} ranks learned; {} unspent", added.size(), classState.GetUnspentPoints());
     return EQ_AA_APPLY_OK;
 }

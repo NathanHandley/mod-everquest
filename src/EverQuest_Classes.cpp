@@ -555,6 +555,8 @@ void EverQuestMod::HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 
     // Research 34 (34-A3 C2, D1853, L4): EverQuest AA level points of the classes the switch seated (idempotent; OnPlayerClassSetChanged runs it too)
     if (player->GetSession() != nullptr && player->GetSession()->PlayerLogout() == false)
         EverQuestAA->SyncAALevelPoints(player, "class switch end");
+    // C4 (D1624, L4): the spells of a class no longer seated taken back, the carriers the switch took off put back (idempotent)
+    EverQuestAA->RefreshAAEffects(player, "class switch end");
     if (outcome == MW_CLASS_SWITCH_SWITCHED)
     {
         RefreshPlayerAfterSecondaryClassChange(player);

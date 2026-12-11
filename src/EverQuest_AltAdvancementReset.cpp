@@ -252,6 +252,8 @@ void EverQuestAAMod::PerformPaidReset(Player* player, Creature* creature, uint8 
     ChatHandler(player->GetSession()).PSendSysMessage(EQ_AA_TEXT_PAID_RESET, className, removed);
     LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): paid reset at {}: {} ranks cleared, price {} copper, resets {}", player->GetName(), playerGUID,
         className, uint32(eqClass), creature != nullptr ? creature->GetEntry() : 0, removed, price, uint32(classState.ResetCount));
+    // C4 (spec 6): the class's spells taken back and the carriers worked out again
+    RefreshAAEffects(player, "a paid reset");
 }
 
 // .eqaa reset <eqclass>: free (D1863); the price track is untouched
@@ -288,6 +290,7 @@ void EverQuestAAMod::GMResetRanks(Player* player, uint8 eqClass, std::vector<std
     if (CanSendPlayerLine(player) == true)
         ChatHandler(player->GetSession()).PSendSysMessage(EQ_AA_TEXT_PAID_RESET, className, removed);
     LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): .eqaa reset: {} ranks cleared", player->GetName(), playerGUID, className, uint32(eqClass), removed);
+    RefreshAAEffects(player, "a GM reset");     // C4
     lines.push_back(fmt::format("{} {}: {} ranks removed; unspent {}", player->GetName(), className, removed, classState.GetUnspentPoints()));
 }
 

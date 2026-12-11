@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "Configuration/Config.h"
+#include "EverQuest_AltAdvancement.h"
 #include "Chat.h"
 #include "Creature.h"
 #include "ObjectAccessor.h"
@@ -551,6 +552,10 @@ public:
         // A discipline sets its own reuse by level
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->HandleDisciplineCast(caster->ToPlayer(), spellInfo);
+
+        // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->ApplyAASpellReuse(caster->ToPlayer(), spellInfo->Id);
 
         // The secondary class change cast running its full time is seen by the core's class switch engine itself (Spell::cast, stage 3a-2)
 

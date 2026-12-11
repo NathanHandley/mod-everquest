@@ -877,6 +877,8 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
 void EverQuestAAMod::ResolveCatalogSpells()
 {
     Catalog.SpellFindings.clear();
+    Catalog.CarrierSpellIDs.clear();
+    Catalog.ActiveSpellReuseSeconds.clear();
     if (Active == false)
         return;
     for (auto const& rankPair : Catalog.Ranks)
@@ -887,6 +889,12 @@ void EverQuestAAMod::ResolveCatalogSpells()
             continue;
         if (sSpellMgr->GetSpellInfo(rank.SpellID) == nullptr)
             Catalog.SpellFindings.push_back(fmt::format("ability {} rank {}: spell {} is not in the spell store", rank.AAID, uint32(rank.Rank), rank.SpellID));
+        else
+        {
+            // C4 (D1631): the reuse a granted spell gets on cast (13.L10)
+            uint32& reuseSeconds = Catalog.ActiveSpellReuseSeconds[rank.SpellID];
+            reuseSeconds = std::max(reuseSeconds, rank.ReuseSeconds);
+        }
     }
     std::set<uint32> carriers;
     for (auto const& effectPair : Catalog.Effects)
@@ -897,8 +905,12 @@ void EverQuestAAMod::ResolveCatalogSpells()
             carriers.insert(effect.Carrier);
     }
     for (uint32 carrier : carriers)
+    {
         if (sSpellMgr->GetSpellInfo(carrier) == nullptr)
             Catalog.SpellFindings.push_back(fmt::format("carrier spell {} is not in the spell store", carrier));
+        else
+            Catalog.CarrierSpellIDs.insert(carrier);    // C4 (D1627): the carriers the module puts on and takes off
+    }
     if (Catalog.SpellFindings.empty() == false)
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} spell findings (.eqaa check)", Catalog.SpellFindings.size());
 }

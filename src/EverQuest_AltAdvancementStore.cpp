@@ -252,4 +252,6 @@ void EverQuestAAMod::BuildStateLines(Player* player, std::vector<std::string>& l
                 ability != nullptr && ability->HasText == true ? ability->Name : std::string("not in the catalog"), uint32(rankRow.Rank), uint32(rankRow.LevelTaken)));
         }
     }
+    // C4 (13.H3, D1627): the active spells and the carriers on the character
+    BuildEffectStateLines(player, lines);
 }

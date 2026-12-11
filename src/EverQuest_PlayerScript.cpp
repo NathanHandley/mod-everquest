@@ -1142,6 +1142,8 @@ public:
 
         // Research 34 (34-A3 C2, L4): level points of a class seated by the change (idempotent; the switch end runs it too)
         EverQuestAA->SyncAALevelPoints(player, "class set change");
+        // C4 (L4, D1624): the temporary AA spells and carriers of the classes seated now (idempotent)
+        EverQuestAA->RefreshAAEffects(player, "class set change");
 
         // MW-DEV stage 5 (chunk 5.4, research 10 section 5.4 item 5): the Death Knight's kit after a switch that made it active, whatever the worlds of
         // the two sets.  The Norrath handler's OnClassSwitchEnded gives it only when a Norrath class is in either set or the Primary changes, and a
@@ -1199,6 +1201,8 @@ public:
         // C3 (D1983, D1982): the free reset when a record's layout changed, then the "held until" lines (once a login)
         EverQuestAA->ApplyFreeResets(player);
         EverQuestAA->SendHeldRankLines(player);
+        // C4 (D1624, D1627): the carriers, and the spells again after a free reset (the load hook granted them before it ran)
+        EverQuestAA->RefreshAAEffects(player, "login");
 
         // Report which dungeon mode this character is on, and prime the client UI with it
         EverQuest->SendDungeonModeStateToPlayer(player, true);
@@ -1430,6 +1434,17 @@ public:
 
         // Research 34 (34-A3 C2, D1853, 13.M5): EverQuest AA level points (a level lost to death and gained back pays nothing twice)
         EverQuestAA->SyncAALevelPoints(player, "level change");
+        // C4 (13.M5): a level change can move a held class's budget (D1982)
+        EverQuestAA->RefreshAAEffects(player, "level change");
+    }
+
+    // Research 34 (34-A3 C4, D1624, 13.H3): both load paths (the login and the class switch reload), just before the action bar loads: the temporary
+    // AA spells of the classes seated now, so their buttons stay on the bar
+    void OnPlayerBeforeLoadActions(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestAA->RebuildAASpellsAtLoad(player);
     }
 
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override
