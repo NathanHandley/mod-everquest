@@ -153,6 +153,8 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     EverQuestAAPlayerState* state = GetPlayerState(player);
     if (state->Loaded == false)
         return;
+    // C5: every rank-changing path (buy, GM learn, the paid, GM and free resets) and every level or class change runs this: the state is pushed
+    MarkAAStateChanged(player);
     std::map<uint16, uint8> effectiveRanks;
     ComputeEffectiveRanks(player, effectiveRanks);
 

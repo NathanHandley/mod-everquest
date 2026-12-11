@@ -38,6 +38,8 @@
 class Creature;
 class Player;
 class Unit;
+class WorldPacket;
+struct MWProgressionSummary;
 
 #define EQ_AA_LOG_CATEGORY                  "module.everquest.aa"       // SHARED's reserved name; falls back to "module" (P-D14)
 #define EQ_PLAYER_CUSTOMDATA_AA             "EQAltAdvancement"
@@ -55,6 +57,13 @@ class Unit;
 #define EQ_AA_HAND_MADE_ID_MAX              64999                       // with no ability row waits for 36-X6 (coordinator's ruling, 13.V)
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
+#define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
+#define EQ_AA_CATALOG_VERSION               1                           // C5: 0x579
+#define EQ_AA_CATALOG_PAGE_BYTES            8192                        // C5: a 0x579 page's body at most (spec 10.2; one item past it goes alone)
+#define EQ_AA_STATE_REQUEST_SPACING_MS      1000                        // C5: one 0x57A what 0 a second, the rest dropped
+#define EQ_AA_CATALOG_STREAM_SPACING_MS     5000                        // C5: one catalog stream per 5 s
+#define EQ_AA_APPLY_SPACING_MS              1000                        // C5: one 0x57B a second, else busy (8)
+#define EQ_AA_EXPERIENCE_PUSH_SPACING_MS    5000                        // C5: an aa_xp-only change is pushed at most once every 5 s
 
 // The result of a buy (0x578 lastResult, spec 10.1); C5 echoes it for a 0x57B
 enum EverQuestAAApplyResult : uint8
@@ -242,6 +251,29 @@ public:
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
+    // C5 (the wire): a new Player object at every login starts these over
+    uint32 StateSeq = 0;                            // The last 0x578's stateSeq (rises with every state sent)
+    uint8 LastResult = 0;                           // The last 0x57B's result this login (0x578 lastResult)
+    bool PushPending = false;                       // A change to push at the next update (only once ClientAsked)
+    bool ExperiencePushPending = false;             // An aa_xp-only change (pushed at most every EQ_AA_EXPERIENCE_PUSH_SPACING_MS)
+    uint32 LastStateSentMS = 0;
+    bool StateRequestSeen = false;                  // The rate stamps (getMSTime) and whether each was ever set
+    uint32 LastStateRequestMS = 0;
+    bool CatalogStreamSeen = false;
+    uint32 LastCatalogStreamMS = 0;
+    bool ApplySeen = false;
+    uint32 LastApplyMS = 0;
+    bool ShortMessageLogged = false;                // One INFO line a login for a 0x57A/0x57B too short to read
+};
+
+// C5: the apply echo of a 0x578 (all 0 on a state that answers no 0x57B)
+struct EverQuestAAStateEcho
+{
+    uint8 Flags = 0;                                // 1: this state answers a 0x57B
+    uint32 StateSeq = 0;
+    uint16 EQClass = 0;
+    uint8 Result = 0;
+    uint32 ApplyID = 0;
 };
 
 class EverQuestAAMod
@@ -259,6 +291,13 @@ private:
     // The delete path's own check, per table: the table and its guid column only, independent of the load's all-or-nothing check (same
     // values; index 0 mod_everquest_character_aa, 1 mod_everquest_character_aa_rank)
     uint8 CharacterTableDeleteProbe[2] = { 0, 0 };
+    // C5: the 0x579 page bodies, built once on the world thread at the first catalog request (the catalog never changes after startup)
+    std::vector<std::vector<uint8>> CatalogPages;
+    bool CatalogPagesBuilt = false;
+    void BuildCatalogPages();
+    // C5: one class's 0x578 block (and what the summary reads); false when the class has no trees
+    bool AppendStateClassBlock(Player* player, EverQuestAAPlayerState* state, uint8 eqClass, std::vector<uint8>& out, uint16* unspentOut = nullptr,
+        bool* canBuyRankOut = nullptr);
 
     bool ProbeWorldTables();
     bool ProbeCharacterTables(std::string& missingText);
@@ -378,6 +417,19 @@ public:
     void AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const;
     // .eqaa state: each active spell of the seated classes (known or not, granted or not) and each carrier's amount on the character
     void BuildEffectStateLines(Player* player, std::vector<std::string>& lines);
+
+    // The wire (C5, EverQuest_AltAdvancementPackets.cpp; spec 10.1-10.3, 34A3-SHARED-TEXT.md, plan 3.5 and 13.H1, 13.M6, 13.L3)
+    // A change to push: the next OnPlayerUpdate sends one 0x578 once the client has asked this session (13.M6).  experienceOnly: an aa_xp-only
+    // change, pushed at most once every 5 s.  Any thread that owns the player; never sends itself
+    void MarkAAStateChanged(Player* player, bool experienceOnly = false);
+    // OnPlayerUpdate (the player's map thread): the pending push, if any
+    void UpdateAAStateSends(Player* player);
+    // OnPlayerProgressionPacket (the world thread, PROCESS_THREADUNSAFE): 0x57A and 0x57B.  Works with AA off too (the flag-2 answer)
+    void HandleAAPacket(Player* player, WorldPacket& packet);
+    // One 0x578 now (version 2, the echo always present); clears the pending pushes.  With AA off: flag 2, no classes
+    void SendAAState(Player* player, EverQuestAAStateEcho const& echo);
+    // D1871: kind 4 on each seated EverQuest class row, dormant records appended read-only (OnPlayerProgressionSummary, the player's thread)
+    void AddAAProgressionSummary(Player* player, MWProgressionSummary& summary);
 };
 
 #define EverQuestAA EverQuestAAMod::instance()

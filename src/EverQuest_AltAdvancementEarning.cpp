@@ -176,6 +176,7 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
             continue;
         paidTotal += paid;
         player->MarkProgressionSummaryDirty();
+        MarkAAStateChanged(player);     // C5
         if (seatedClasses.count(eqClass) != 0)
             SendPointLine(player, paid, classIt->second.GetUnspentPoints());
     }
@@ -339,6 +340,7 @@ uint32 EverQuestAAMod::CreditAAExperience(Player* player, uint8 slot, uint32 amo
     classState.Dirty = true;
     classState.ChangedThisSession = true;
     player->MarkProgressionSummaryDirty();
+    MarkAAStateChanged(player, paid == 0);  // C5: a whole point at once, aa_xp alone at most every 5 s
     if (paid > 0)
     {
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): {} experience ({}) paid {} AA points ({} in all, aa_xp {} of {})", player->GetName(),
@@ -419,6 +421,7 @@ void EverQuestAAMod::GMGrantPoints(Player* player, uint8 eqClass, int32 points, 
     classState.GMPoints = int32(applied);
     WriteClassStateNow(player, classState);
     player->MarkProgressionSummaryDirty();
+    MarkAAStateChanged(player);     // C5
     LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): .eqaa grant {}: gm_points now {}{}", player->GetName(), player->GetGUID().GetCounter(),
         GetEQClassStringFromID(eqClass), uint32(eqClass), points, classState.GMPoints, applied != wanted ? " (held at its limit)" : "");
     lines.push_back(fmt::format("{} {}: gm_points {} (unspent {}){}", player->GetName(), GetEQClassStringFromID(eqClass), classState.GMPoints, classState.GetUnspentPoints(),

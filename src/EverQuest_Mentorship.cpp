@@ -808,6 +808,7 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
 
     EverQuestMentorshipState state;
     bool haveState = false;
+    uint8 partnerRole = EQ_MENTORSHIP_ROLE_NONE;
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
         unordered_map<ObjectGuid, EverQuestMentorshipState>::const_iterator stateIterator = MentorshipStatesByPlayerGUID.find(player->GetGUID());
@@ -815,6 +816,10 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
         {
             state = stateIterator->second;
             haveState = true;
+            // An anchor's partner stands at a borrowed level: its role says which (the partner's Player is another map's, so it is not read)
+            unordered_map<ObjectGuid, EverQuestMentorshipState>::const_iterator partnerIterator = MentorshipStatesByPlayerGUID.find(state.PartnerGUID);
+            if (partnerIterator != MentorshipStatesByPlayerGUID.end() && partnerIterator->second.PartnerGUID == player->GetGUID())
+                partnerRole = partnerIterator->second.Role;
         }
     }
     if (haveState == false)
@@ -825,7 +830,14 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
 
     if (state.Role == EQ_MENTORSHIP_ROLE_ANCHOR)
     {
-        handler.PSendSysMessage("|cff00FF00{}|r is tethered to you, standing at level |cff00FF00{}|r.", state.PartnerName, player->GetLevel());
+        // The partner keeps pace with the anchor: an apprentice one level below, a mentor one level above (UpdateMentorshipForPlayer)
+        uint32 anchorLevel = player->GetLevel();
+        if (partnerRole == EQ_MENTORSHIP_ROLE_APPRENTICE && anchorLevel > 1)
+            handler.PSendSysMessage("|cff00FF00{}|r is tethered to you, standing at level |cff00FF00{}|r.", state.PartnerName, anchorLevel - 1);
+        else if (partnerRole == EQ_MENTORSHIP_ROLE_MENTOR)
+            handler.PSendSysMessage("|cff00FF00{}|r is tethered to you, standing at level |cff00FF00{}|r.", state.PartnerName, anchorLevel + 1);
+        else
+            handler.PSendSysMessage("|cff00FF00{}|r is tethered to you.", state.PartnerName);
         handler.SendSysMessage("Leaving the group or logging out ends it for both of you.");
         return;
     }

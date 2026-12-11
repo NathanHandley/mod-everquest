@@ -620,6 +620,7 @@ public:
         EverQuest->TeachPetOverflowTemplateSpells(player);
         if (EverQuest->ConfigSpellSummonPlayerAcrossZones == true)
             EverQuest->ConsumePendingSummonRequest(player);
+        EverQuestAA->UpdateAAStateSends(player);   // 34-A3 C5: the pending 0x578 push (only after the client's first 0x57A, 13.M6)
 
         // Bring back an EQ pet the core declined to resummon after a zone change, dismount or vehicle exit (not to a game identity form, which
         // has none of the character's pets)
@@ -1445,6 +1446,21 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuestAA->RebuildAASpellsAtLoad(player);
+    }
+
+    // Research 34 (34-A3 C5, spec 10.3, 34A3-SHARED-TEXT.md): CMSG_MW_EQ_AA_REQUEST and CMSG_MW_EQ_AA_APPLY on the world thread.  Read even with the
+    // module or AA off: a request or an apply is then answered with one state with flag 2 (P-D1)
+    void OnPlayerProgressionPacket(Player* player, WorldPacket& packet) override
+    {
+        EverQuestAA->HandleAAPacket(player, packet);
+    }
+
+    // Research 35 kind 4 (34-A3 C5, D1871): unspent AA points on each EverQuest class row, dormant records read-only
+    void OnPlayerProgressionSummary(Player* player, MWProgressionSummary& summary) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestAA->AddAAProgressionSummary(player, summary);
     }
 
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override
