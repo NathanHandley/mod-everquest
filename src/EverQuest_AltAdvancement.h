@@ -180,6 +180,7 @@ struct EverQuestAACatalog
     std::set<std::pair<uint8, uint8>> RejectedTrees;                         // T727 (13.X): (eqclass, tree) with a rule-4 case: not live
     std::set<uint32> CarrierSpellIDs;                                        // C4 (D1627): the carrier spells of live abilities in the spell store (OnStartup)
     std::map<uint32, uint32> ActiveSpellReuseSeconds;                        // C4 (D1631): a live active rank's spell -> its reuse_s (the highest when shared)
+    std::set<uint32> SkippedActiveSpellIDs;                                  // C4 review L3: active rank spells with a learn-spell effect, never granted (OnStartup)
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -275,6 +276,7 @@ public:
     void LoadCatalog(bool enableAtStartup, int32 configMaxExpansionID, int32 mapMaxExpansionID);
     // OnStartup, once the spell store is loaded: the findings that need it (a rank's spell or a carrier that does not exist)
     void ResolveCatalogSpells();
+    void FindTaughtActiveSpells(std::map<uint32, std::pair<uint16, uint8>> const& activeSpells);
 
     bool IsActive() const { return Active; }
     bool WasEnabledAtStartup() const { return EnabledAtStartup; }

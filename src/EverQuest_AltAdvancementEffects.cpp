@@ -53,8 +53,8 @@ namespace
             if (ability == nullptr || ability->Live == false || IsAAKindWithSpell(ability->Kind) == false)
                 continue;
             EverQuestAARank const* rank = catalog.GetRank(effectivePair.first, effectivePair.second);
-            if (rank == nullptr || rank->SpellID == 0 || sSpellMgr->GetSpellInfo(rank->SpellID) == nullptr)
-                continue;
+            if (rank == nullptr || rank->SpellID == 0 || sSpellMgr->GetSpellInfo(rank->SpellID) == nullptr || catalog.SkippedActiveSpellIDs.count(rank->SpellID) != 0)
+                continue;   // C4 review L3: a spell with a learn-spell effect is a catalog finding, never granted
             wanted.emplace(rank->SpellID, std::make_pair(effectivePair.first, effectivePair.second));
         }
     }
@@ -96,7 +96,11 @@ static uint32 GrantWantedAASpells(Player* player, EverQuestAAPlayerState* state,
     {
         uint32 spellID = wantedPair.first;
         if (state->GrantedSpellIDs.count(spellID) != 0)
-            continue;
+        {
+            if (player->HasSpell(spellID) == true)
+                continue;
+            state->GrantedSpellIDs.erase(spellID);  // C4 review L2: taken off by something else (a GM .unlearn): granted again below
+        }
         bool known = player->HasSpell(spellID);
         if (known == true || sMWClassMgr->IsGatedSpell(spellID) == true)
         {
@@ -221,12 +225,13 @@ void EverQuestAAMod::ApplyAASpellReuse(Player* player, uint32 spellID)
 {
     if (Active == false || player == nullptr)
         return;
-    EverQuestAAPlayerState* state = GetPlayerState(player);
-    if (state->GrantedSpellIDs.count(spellID) == 0)
-        return;     // Not this module's grant (the stand-ins are converted spells others may know)
+    // C4 review L4: the catalog first, so a cast of any other spell creates no AA state
     auto reuseIt = Catalog.ActiveSpellReuseSeconds.find(spellID);
     if (reuseIt == Catalog.ActiveSpellReuseSeconds.end() || reuseIt->second == 0)
         return;     // No reuse in the catalog: the spell's own cooldown stays
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->GrantedSpellIDs.count(spellID) == 0)
+        return;     // Not this module's grant.  AA spells must not be taught elsewhere (13.H3; .eqaa check reports one that is), so this is a fallback
     uint32 reuseInMS = std::min<uint32>(reuseIt->second, 0xFFFFFFFFu / IN_MILLISECONDS) * IN_MILLISECONDS;
     player->AddSpellCooldown(spellID, 0, reuseInMS);
     if (player->GetSession() != nullptr)
