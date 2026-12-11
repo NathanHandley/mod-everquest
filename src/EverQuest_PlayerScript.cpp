@@ -1039,6 +1039,19 @@ public:
         EverQuest->AddCharacterOriginsToEnumPacket(guids, data);
     }
 
+    // 18.15c-L: the Norrath look of world 5's identity entry on the framed character list, from the rows AddCharacterOriginsToEnumPacket read just
+    // before in the same AppendBlock (no read of its own)
+    void OnPlayerCharEnumLooks(MWEnumQueryHolder const& /*holder*/, std::vector<ObjectGuid> const& guids, MWEnumLooks& looks) override
+    {
+        if (EverQuest->IsEnabled == false)
+        {
+            EverQuest->ClearCharacterEnumLookRows();
+            return;
+        }
+
+        EverQuest->AddCharacterLooksToEnum(guids, looks);
+    }
+
     bool OnPlayerCheckItemInSlotAtLoadInventory(Player* player, Item* item, uint8 slot, uint8& err, uint16& dest) override
     {
         if (EverQuest->IsEnabled == false)

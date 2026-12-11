@@ -968,9 +968,22 @@ void EverQuestMod::HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, ui
     CharacterDatabase.DirectExecute("UPDATE `mod_everquest_character_settings` SET `illusionFaceId` = {}, `eqHairStyle` = 0, `eqFacialHair` = 0 WHERE `guid` = {}", faceID, lowGuid);
 }
 
-// The character screen needs each character's EQ race and look for the race and faction change pages.  One block per character, in the packet's order
+// 18.15c-L: the character list's rows for OnPlayerCharEnumLooks, which the core runs right after OnPlayerCharEnum in the same MWCharEnum::AppendBlock on
+// the same thread.  Filled by AddCharacterOriginsToEnumPacket (one read for both), emptied at its start and once the looks are written.  A list sent
+// without the frame (CharacterHandler) fills it with no looks call after it; the next list's origins empty it first
+static thread_local std::unordered_map<uint32, EverQuestEnumLookRow> EnumLookRowsByGuid;
+
+void EverQuestMod::ClearCharacterEnumLookRows()
+{
+    EnumLookRowsByGuid.clear();
+}
+
+// The character screen needs each character's EQ race and look for the race and faction change pages.  One block per character, in the packet's order.
+// 18.15c-L: the same read brings what the Norrath look needs (characters' gender, playerFlags, equipmentCache, race and class, and world 5's identity
+// gender), kept in EnumLookRowsByGuid; the block itself is unchanged
 void EverQuestMod::AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data)
 {
+    EnumLookRowsByGuid.clear();
     if (EQRaceStartsByKey.empty() == true || guids.empty() == true)
         return;
     std::string guidList;
@@ -981,7 +994,9 @@ void EverQuestMod::AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const
         guidList += std::to_string(guid.GetCounter());
     }
     std::unordered_map<uint32, std::array<uint8, EQ_CHARACTER_ORIGIN_SIZE>> originsByGuid;
-    QueryResult queryResult = CharacterDatabase.Query("SELECT guid, eqRace, eqStartChoice, illusionFaceId, eqHairStyle, eqHairColor, eqFacialHair, issuedIllusionItemId, currentSecondaryClass, eqEyeColor FROM mod_everquest_character_settings WHERE guid IN ({})", guidList);
+    QueryResult queryResult = CharacterDatabase.Query("SELECT s.guid, s.eqRace, s.eqStartChoice, s.illusionFaceId, s.eqHairStyle, s.eqHairColor, s.eqFacialHair, s.issuedIllusionItemId, s.currentSecondaryClass, s.eqEyeColor, "
+        "c.gender, c.playerFlags, c.equipmentCache, i.gender, c.race, c.class, s.startOption FROM mod_everquest_character_settings s LEFT JOIN characters c ON c.guid = s.guid "
+        "LEFT JOIN mw_character_identity i ON i.guid = s.guid AND i.world = {} WHERE s.guid IN ({})", uint32(MW_WORLD_NORRATH), guidList);
     if (queryResult)
     {
         do
@@ -991,6 +1006,23 @@ void EverQuestMod::AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const
             if (eqRaceID == 0) // A character from before the EverQuest page goes by the guise it was given
                 eqRaceID = GetEQRaceIDForGuiseItem(fields[7].Get<uint32>());
             originsByGuid[fields[0].Get<uint32>()] = { uint8(eqRaceID), fields[2].Get<uint8>(), uint8(std::clamp(fields[3].Get<int32>(), 0, 255)), fields[4].Get<uint8>(), fields[5].Get<uint8>(), fields[6].Get<uint8>(), fields[8].Get<uint8>(), fields[9].Get<uint8>() };
+
+            // 18.15c-L: the look's row (a settings row with no characters row has no look)
+            if (fields[10].IsNull() == true)
+                continue;
+            EverQuestEnumLookRow& lookRow = EnumLookRowsByGuid[fields[0].Get<uint32>()];
+            lookRow.EQRaceID = fields[1].Get<uint16>();
+            lookRow.FaceID = uint32(std::max(0, fields[3].Get<int32>()));    // As the world loads it (GetOrLoadActivePlayerClassControllerData)
+            lookRow.HairStyle = fields[4].Get<uint8>();
+            lookRow.HairColor = fields[5].Get<uint8>();
+            lookRow.FacialHair = fields[6].Get<uint8>();
+            lookRow.EyeColor = fields[9].Get<uint8>();
+            lookRow.Gender = fields[13].IsNull() == true ? fields[10].Get<uint8>() : fields[13].Get<uint8>();
+            lookRow.PlayerFlags = fields[11].Get<uint32>();
+            lookRow.EquipmentCache = fields[12].IsNull() == true ? std::string() : fields[12].Get<std::string>();
+            lookRow.Race = fields[14].Get<uint8>();
+            lookRow.Class = fields[15].Get<uint8>();
+            lookRow.StartOption = fields[16].Get<uint8>();
         } while (queryResult->NextRow());
     }
     data << uint8(EQ_PLAYER_CREATE_DATA_VERSION);
@@ -1004,6 +1036,61 @@ void EverQuestMod::AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const
         for (uint8 value : origin)
             data << value;
     }
+}
+
+// 18.15c-L: OnPlayerCharEnumLooks for world 5.  A look for each listed character with a row from the origins read and an EverQuest identity race with a
+// character model (BuildCharacterEnumLook); none for the rest (a character with no EverQuest data shows stock).  Empties the rows on every path
+void EverQuestMod::AddCharacterLooksToEnum(std::vector<ObjectGuid> const& guids, std::unordered_map<uint32, std::map<uint8, std::vector<uint8>>>& looks)
+{
+    if (IsEnabled == true && EQRaceStartsByKey.empty() == false && EnumLookRowsByGuid.empty() == false)
+    {
+        for (ObjectGuid const& guid : guids)
+        {
+            uint32 const lowGuid = guid.GetCounter();
+            auto rowItr = EnumLookRowsByGuid.find(lowGuid);
+            if (rowItr == EnumLookRowsByGuid.end())
+                continue;
+            std::vector<uint8> look;
+            if (BuildCharacterEnumLook(lowGuid, rowItr->second, look) == true)
+                looks[lowGuid][MW_WORLD_NORRATH] = std::move(look);
+        }
+    }
+    EnumLookRowsByGuid.clear();
+}
+
+// 18.15c-L: GetEQIdentityRaceIDForPlayer over the character list's row (no Player): eqRace, else the guise its WoW race and class are given (the create
+// info's guise item, its EQ spell, the form spell for the identity gender, that form's EQ race), else the guise item's eqrace_start row.  0 for none
+uint32 EverQuestMod::GetEQIdentityRaceIDForCharacter(EverQuestEnumLookRow const& row)
+{
+    if (row.EQRaceID != 0)
+        return row.EQRaceID;
+    if (HasCreatePlayerData(row.Race, row.Class) == false)
+        return 0;
+    // GetPlayerCreateInfoForPlayer with eqRace 0 (FindEQRaceStartForPlayer has no row then): the start option's create info, else the race and class's
+    uint8 const startOption = PlayerCreateInfoStartOptionsByKey.empty() == true ? 0 : row.StartOption;
+    EverQuestPlayerCreateInfo const* createInfo = &GetPlayerCreateInfo(row.Race, row.Class);
+    auto startOptionItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(row.Race, row.Class, startOption));
+    if (startOptionItr != PlayerCreateInfoStartOptionsByKey.end())
+        createInfo = &startOptionItr->second;
+    uint32 const guiseItemID = createInfo->IllusionItemID;
+    ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemID);
+    if (guiseItemTemplate == nullptr)
+        return 0;
+    for (uint8 spellIndex = 0; spellIndex < MAX_ITEM_PROTO_SPELLS; spellIndex++)
+    {
+        int32 guiseSpellID = guiseItemTemplate->Spells[spellIndex].SpellId;
+        if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
+            continue;
+        EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
+        uint32 formSpellID = row.Gender == GENDER_MALE ? guiseSpell.MaleFormSpellID : guiseSpell.FemaleFormSpellID;
+        if (formSpellID == 0)
+            continue;
+        uint32 formEQRaceID = GetSpellDataForSpellID(formSpellID).IllusionFormEQRaceID;
+        if (formEQRaceID == 0)
+            continue;
+        return formEQRaceID;
+    }
+    return GetEQRaceIDForGuiseItem(guiseItemID);
 }
 
 uint32 EverQuestMod::GetEQRaceIDForGuiseItem(uint32 guiseItemID) const
