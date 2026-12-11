@@ -35,6 +35,7 @@
 #include <vector>
 
 class Player;
+class Unit;
 
 #define EQ_AA_LOG_CATEGORY                  "module.everquest.aa"       // SHARED's reserved name; falls back to "module" (P-D14)
 #define EQ_PLAYER_CUSTOMDATA_AA             "EQAltAdvancement"
@@ -191,6 +192,8 @@ struct EverQuestAAClassState
     uint32 TreeVersion = 0;
     uint32 Flags = 0;
     bool Dirty = false;                     // The state row differs from the database; the save hook writes it (13.M3)
+    bool ChangedThisSession = false;        // C2 (L6): earned this session; every full save (OnPlayerSave) marks it dirty again, so a money-only
+                                            // transaction that carried the upsert and never committed cannot lose it
     std::vector<EverQuestAARankRow> Ranks;
 
     int64 GetUnspentPoints() const { return int64(LevelPoints) + int64(AAPoints) + int64(GMPoints) - int64(Ranks.size()); }
@@ -203,6 +206,7 @@ class EverQuestAAPlayerState : public DataMap::Base
 public:
     bool Loaded = false;
     bool ClientAsked = false;                       // 13.M6: the client sent a 0x57A this session (C5 pushes nothing before)
+    bool CapLineShown = false;                      // D1971: the unspent-cap line, once a login (C2)
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
 };
@@ -259,6 +263,37 @@ public:
     // GM .eqaa (security 2; the core logs GM commands)
     void BuildCheckLines(std::vector<std::string>& lines);
     void BuildStateLines(Player* player, std::vector<std::string>& lines);
+
+    // Earning (C2, EverQuest_AltAdvancementEarning.cpp; research 34 sections 5.1-5.3, plan 3.2 and 13).  The player's own thread only
+    // D1853: every EverQuest class record (with trees) at its real level (never its peak, review H2) compared with its level_seen mark (the levels
+    // already paid); a record's first sync is the D1858 grant.  Nothing while any mentorship role is held or in the class switch's reload.  A paying
+    // sync writes its state row at once in its own transaction.  Returns the points paid
+    uint32 SyncAALevelPoints(Player* player, char const* why);
+    // Whether the class in that slot (Primary or Secondary; a Norrath class) stands at its top for AA (L6: the Primary as Player::GiveXP's own
+    // top, trial cap included, or the LevelCap park); topLevel gets the level the price is read for
+    bool IsClassAtAATop(Player* player, uint8 slot, uint8* topLevel = nullptr);
+    // D1970: GetXPForLevel(top - 1) x EverQuest.AA.ExperiencePerPointRate, at least 1; 0 when the experience table has no row (credit nothing)
+    uint32 GetAAPointPrice(Player* player, uint8 slot);
+    // GiveXP's guards for a gain the module credits itself (the park paths), the Secondary's own, and 13.H2 (no mentorship role earns)
+    bool CanEarnAAExperienceNow(Player* player, uint8 slot, Unit* victim, std::string* whyNot = nullptr);
+    // AA on, a seated EverQuest class with trees, at its top, can earn now, and the unspent cap not reached.  The Bonus: false (P-D7, 37-E2).
+    // announceCap shows the D1971 line once a login when the cap is what stops it
+    bool WillCreditAA(Player* player, uint8 slot, Unit* victim, std::string* whyNot = nullptr, bool announceCap = false);
+    // Adds to aa_xp, pays whole points (the "ability point" line), marks the state dirty (the character save writes it) and the summary.
+    // Returns the points paid.  The caller has asked WillCreditAA
+    uint32 CreditAAExperience(Player* player, uint8 slot, uint32 amount, char const* why);
+    // M1: the state row of the slot's class into the caller's transaction (the Secondary's pool commits it with the pool's own row)
+    void AppendSlotClassStateWrite(Player* player, uint8 slot, CharacterDatabaseTransaction trans);
+    // M2: the other modules' OnPlayerGiveXP hooks run on a park credit (as a kill); mod-everquest's own hook returns at once while it runs
+    uint32 ApplyOtherModuleXPHooks(Player* player, uint32 amount, Unit* victim);
+    static bool IsRefiringOtherModuleXPHooks();
+    // OnPlayerSave, before the character's save: every state earned this session is marked dirty again (L6)
+    void MarkChangedStatesDirty(Player* player);
+    // GM .eqaa grant and xp: lines for the GM
+    void GMGrantPoints(Player* player, uint8 eqClass, int32 points, std::vector<std::string>& lines);
+    void GMCreditExperience(Player* player, uint8 eqClass, uint32 amount, std::vector<std::string>& lines);
+    // The EverQuest class in a slot when it is a Norrath class (0: none)
+    static uint8 GetSlotEQClass(Player* player, uint8 slot);
 };
 
 #define EverQuestAA EverQuestAAMod::instance()

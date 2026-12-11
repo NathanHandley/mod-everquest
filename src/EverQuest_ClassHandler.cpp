@@ -28,6 +28,7 @@
 #include "WorldPacket.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -713,8 +714,10 @@ std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, u
 // The pool pours into the secondary class's own level (MW-DEV stage 3b-1, DESIGN.md D13): the core's Player::GiveClassXP raises the Secondary's class
 // record on the stock curve up to the class's max level and takes only what it used, which is all that leaves the pool.  The character's level and
 // experience never move for it.  Until TODO T4 this is the only way a secondary class levels
-uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut)
+uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut)
 {
+    if (toAAOut != nullptr)
+        *toAAOut = 0;
     EverQuestPlayerControllerData& controllerData = *GetOrLoadActivePlayerClassControllerData(player);
 
     MWActiveClass const& secondary = player->GetSecondaryClass();
@@ -732,6 +735,21 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
     uint8 maxLevel = Player::GetClassMaxLevel(secondary.cls);
     if (player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) >= maxLevel)
     {
+        // Research 34 (34-A3 C2, D1856 3): at its top the whole pool goes to the Secondary's EverQuest AA, when it earns AA now; else today's refusal
+        if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, nullptr, nullptr, true) == true)
+        {
+            uint32 pooled = controllerData.SecondaryExpPool;
+            EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_SECONDARY, pooled, "the secondary pool at its top");
+            controllerData.SecondaryExpPool = 0;
+            // Review M1: the AA row and the emptied pool in one transaction, so a crash keeps both or neither
+            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+            EverQuestAA->AppendSlotClassStateWrite(player, MW_CLASS_SLOT_SECONDARY, trans);
+            AppendSecondaryExpPoolSaveForPlayer(player, trans);
+            CharacterDatabase.CommitTransaction(trans);
+            if (toAAOut != nullptr)
+                *toAAOut = pooled;
+            return pooled;
+        }
         refusalOut = Acore::StringFormat("Your {} is already level {}, the highest it can reach.", className, uint32(maxLevel));
         return 0;
     }
@@ -749,6 +767,24 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
         return 0;
     }
     controllerData.SecondaryExpPool -= std::min(spent, controllerData.SecondaryExpPool);
+    // Research 34 (34-A3 C2, D1856 3): GiveClassXP took less because the Secondary reached its top: the rest goes to its EverQuest AA.  Its level
+    // points were paid by the level change (HandleNorrathClassLevelChangedForPlayer).  Any other reason leaves the rest in the pool
+    if (controllerData.SecondaryExpPool > 0 && EverQuestAA->IsActive() == true && player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) >= maxLevel &&
+        EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, nullptr, nullptr, true) == true)
+    {
+        uint32 rest = controllerData.SecondaryExpPool;
+        EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_SECONDARY, rest, "the secondary pool past its top");
+        controllerData.SecondaryExpPool = 0;
+        spent += rest;
+        if (toAAOut != nullptr)
+            *toAAOut = rest;
+        // Review M1: the AA row and the emptied pool in one transaction
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        EverQuestAA->AppendSlotClassStateWrite(player, MW_CLASS_SLOT_SECONDARY, trans);
+        AppendSecondaryExpPoolSaveForPlayer(player, trans);
+        CharacterDatabase.CommitTransaction(trans);
+        return spent;
+    }
     SaveSecondaryExpPoolForPlayer(player);
     return spent;
 }
@@ -835,6 +871,9 @@ void EverQuestMod::HandleNorrathClassLevelChangedForPlayer(Player* player, uint8
     SendDisciplineReusesToPlayer(player);
     HandleTrackingRangeChangeForPlayer(player);
     SendClassInfoAddonMessageToPlayer(player);
+
+    // Research 34 (34-A3 C2, D1853, 13.M5): EverQuest AA level points of a class whose own level moved (the pool, a GM's .mwclass level)
+    EverQuestAA->SyncAALevelPoints(player, "class level change");
 }
 
 uint8 EverQuestMod::GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClassID)

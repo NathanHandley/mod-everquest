@@ -2259,6 +2259,10 @@ public:
     // (EverQuest_AltAdvancement.h, 13.L8)
     bool ConfigAAEnable = true;
     int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
+    float ConfigAAExperiencePerPointRate = 1.0f;    // D1970: the price of a point past the top is the last level's experience times this
+    uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
+    uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
+    bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;
@@ -3424,8 +3428,9 @@ public:
     uint32 GetSecondaryExpPoolForPlayer(Player* player);
     uint32 AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp);
     // The pool feeds the Secondary class's own record (stage 3b-1, D13: Player::GiveClassXP); refusalOut says why nothing was spent
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut);
+    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut = nullptr);   // toAAOut: the part that went to EverQuest AA (34-A3 C2)
     void SaveSecondaryExpPoolForPlayer(Player* player);
+    void AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans);   // The same row, in the caller's transaction (34-A3 C2, M1)
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);

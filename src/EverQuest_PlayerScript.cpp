@@ -432,6 +432,10 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // Research 34 (34-A3 C2, M2): the AA park credit re-running the other modules' hooks; the pool and the anchor's bank are not this gain's
+        if (EverQuestAAMod::IsRefiringOtherModuleXPHooks() == true)
+            return;
+
         // MW-DEV chunk 10.12's fix batch (review S4): no experience while the class set does not fit the place stood on (an arrival the core's repair has
         // not seated a set for yet: Player::GiveXP and GiveClassXP give none either), so neither the pool nor a capped anchor's bank takes any
         if (player->DoesClassSetFitHere() == false)
@@ -447,6 +451,12 @@ public:
         // Nothing is left for Player::GiveXP to apply to a capped bar, and handing it the real amount would only print an experience line for nothing
         if (experienceBarCapped == true)
         {
+            // Research 34 (34-A3 C2, D1856 1): when the Primary earns EverQuest AA, the amount is left whole.  Player::GiveXP's guards then run and
+            // its top branch hands it to the seam (OnPlayerGiveXPToProgression), and the core feeds the hunter pet from it, so the pet's share is the
+            // same as below and is given once.  WillCreditAA is false for a mentorship anchor (13.H2), with AA off, and below the top: today's path
+            if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true)
+                return;
+
             // The core feeds a hunter pet out of this same amount once the hook returns, so the pet's share is handed over before it is zeroed
             if (xpSource == PlayerXPSource::XPSOURCE_KILL)
                 EverQuest->GiveKillExperienceToPetOfPlayer(player, amount);
@@ -760,9 +770,23 @@ public:
         float shareRate = rate;
         rate *= EverQuest->GetGroupExperienceCorrectionForKill(zoneWideKiller, zoneWideVictim);
 
-        // A max character reports level 255, so the core pays them nothing and their hunter pet nothing along with them.  The pet is still owed its share of what they would have earned
-        if (EverQuest->IsPlayerReportingLevelCap(player) == true && EverQuest->CanPetGainExperienceFromOwner(player) == true)
-            EverQuest->GiveKillExperienceToPetOfPlayer(player, EverQuest->GetKillExperienceForLevelCappedPlayer(player, zoneWideKiller, zoneWideVictim, shareRate));
+        // A max character reports level 255, so the core pays them nothing and their hunter pet nothing along with them.  The pet is still owed its share of what they would have earned,
+        // and (research 34, 34-A3 C2, D1856 2) the Primary's EverQuest AA takes the same amount.  Worked out once; with AA off this is today's test exactly
+        if (EverQuest->IsPlayerReportingLevelCap(player) == true)
+        {
+            bool petCanGain = EverQuest->CanPetGainExperienceFromOwner(player);
+            bool creditAA = EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, zoneWideVictim, nullptr, true) == true;
+            if (petCanGain == true || creditAA == true)
+            {
+                uint32 parkedExperience = EverQuest->GetKillExperienceForLevelCappedPlayer(player, zoneWideKiller, zoneWideVictim, shareRate);
+                // M2 (Integrator T799): the AA credit passes through the other modules' experience hooks, as at the core max; the pet keeps today's share
+                if (creditAA == true)
+                    EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_PRIMARY, EverQuestAA->ApplyOtherModuleXPHooks(player, parkedExperience, zoneWideVictim),
+                        "a kill at the level cap");
+                if (petCanGain == true)
+                    EverQuest->GiveKillExperienceToPetOfPlayer(player, parkedExperience);
+            }
+        }
 
         // Kill credit for a non-EQ creature outside of an EQ zone permanently costs the player the adventurer aura, but only when the kill was worth experience or reputation to them
         if (EverQuest->IsCreatureKillDisqualifyingForAdventurer(player, rewarder->GetVictim()) == true)
@@ -1076,6 +1100,27 @@ public:
         EverQuestAA->AppendPlayerStateSave(player, trans);
     }
 
+    // Research 34 (34-A3 C2, L6): before the character's full save, every AA state earned this session is marked dirty again, so the save writes
+    // it even when a money-only transaction (SaveGoldToDB) carried it first and never committed
+    void OnPlayerSave(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuestAA->MarkChangedStatesDirty(player);
+    }
+
+    // Research 34 (34-A3 C2, D1855): the Primary's experience at its top, after every guard of Player::GiveXP.  Only while AA is on; the cap branch of
+    // OnPlayerGiveXP left the amount whole only when this credits it
+    void OnPlayerGiveXPToProgression(Player* player, uint8 slot, uint32 xp, Unit* victim) override
+    {
+        if (EverQuest->IsEnabled == false || EverQuestAA->IsActive() == false)
+            return;
+
+        if (EverQuestAA->WillCreditAA(player, slot, victim, nullptr, true) == true)
+            EverQuestAA->CreditAAExperience(player, slot, xp, "experience at the top");
+    }
+
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
     // the EQ class page is told.  The login load is left to OnPlayerLoadFromDB
     void OnPlayerClassSetChanged(Player* player) override
@@ -1085,6 +1130,9 @@ public:
 
         EverQuest->SyncControllerFromClassRecordForPlayer(player, false);
         EverQuest->SendClassInfoAddonMessageToPlayer(player);
+
+        // Research 34 (34-A3 C2, L4): level points of a class seated by the change (idempotent; the switch end runs it too)
+        EverQuestAA->SyncAALevelPoints(player, "class set change");
 
         // MW-DEV stage 5 (chunk 5.4, research 10 section 5.4 item 5): the Death Knight's kit after a switch that made it active, whatever the worlds of
         // the two sets.  The Norrath handler's OnClassSwitchEnded gives it only when a Norrath class is in either set or the Primary changes, and a
@@ -1135,6 +1183,10 @@ public:
         // A mentorship that never ended cleanly is undone before anything else looks at this character's level
         EverQuest->RestoreMentorshipStateOnLoginForPlayer(player);
         EverQuest->SendMentorshipStateToPlayer(player);
+
+        // Research 34 (34-A3 C2, D1853, D1858): EverQuest AA level points, the class set loaded; a record's first sync is its first-login grant.  After
+        // the stale mentorship's restore (review H1), so a character saved at an apprentice's borrowed level is counted at its own
+        EverQuestAA->SyncAALevelPoints(player, "login");
 
         // Report which dungeon mode this character is on, and prime the client UI with it
         EverQuest->SendDungeonModeStateToPlayer(player, true);
@@ -1363,6 +1415,9 @@ public:
 
         // Levels lost to death that have now been earned back no longer need their talent points held
         EverQuest->ClearRegainedDeathTalentLevelForPlayer(player);
+
+        // Research 34 (34-A3 C2, D1853, 13.M5): EverQuest AA level points (a level lost to death and gained back pays nothing twice)
+        EverQuestAA->SyncAALevelPoints(player, "level change");
     }
 
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override

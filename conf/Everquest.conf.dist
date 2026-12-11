@@ -964,10 +964,35 @@ EverQuest.SecondaryExpPool.MaxPooled = 1000000
 #       3 (Shadows of Luclin), 4 (Planes of Power).  Read at startup only.
 #	Default: -2
 #
+# 	EverQuest.AA.ExperiencePerPointRate
+#		One ability point past a class's top level costs the experience of that class's last level
+#       (the player_xp_for_level row of top - 1) times this rate.  At least 1 experience.
+#	Default: 1.0
+#
+# 	EverQuest.AA.MaxUnspentPoints
+#		0 means no cap.  Above 0, a class with this many unspent ability points earns no more AA
+#       experience past its top until some are spent (a line says so once a login).  Points from
+#       levels always come.
+#	Default: 0
+#
+# 	EverQuest.AA.BonusSharePercent
+#		The Bonus class's share of the character's experience gains, as AA experience once its played
+#       level is at its class's top.  Not used yet: it waits for the Bonus share call (research 37).
+#	Default: 50
+#
+# 	EverQuest.AA.GrantReachedLevelsAtFirstLogin
+#		A class record's first AA sync grants one point for each level it already reached above 1.
+#       With False, only levels gained from then on pay.
+#	Default: True
+#
 ###################################################################################################
 
 EverQuest.AA.Enable = True
 EverQuest.AA.MaxExpansionID = -2
+EverQuest.AA.ExperiencePerPointRate = 1.0
+EverQuest.AA.MaxUnspentPoints = 0
+EverQuest.AA.BonusSharePercent = 50
+EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
 
 ###################################################################################################
 #
