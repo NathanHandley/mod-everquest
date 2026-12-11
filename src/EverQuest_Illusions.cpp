@@ -48,6 +48,8 @@
 #include "SpellAuras.h"
 #include "SpellMgr.h"
 #include "Timer.h"
+#include "StringConvert.h"
+#include "StringFormat.h"
 #include "Tokenize.h"
 #include "Transaction.h"
 #include "Map.h"
@@ -182,9 +184,15 @@ uint8 EverQuestMod::GetIllusionHelmHairStyleForPlayer(Player* player)
 // 29-E2c: the helm's head geoset for a given head item (null: none shown).  The caller has already applied the hide-helm flag
 uint8 EverQuestMod::GetIllusionHelmHairStyleForHeadItem(Item const* headItem)
 {
-    if (headItem == nullptr || headItem->GetTemplate() == nullptr || headItem->GetTemplate()->Class != ITEM_CLASS_ARMOR)
+    return GetIllusionHelmHairStyleForHeadItem(headItem != nullptr ? headItem->GetTemplate() : nullptr);
+}
+
+// 18.15c-L: the same over the head item's template (the character list has no Item, only equipmentCache's entries)
+uint8 EverQuestMod::GetIllusionHelmHairStyleForHeadItem(ItemTemplate const* headItemTemplate)
+{
+    if (headItemTemplate == nullptr || headItemTemplate->Class != ITEM_CLASS_ARMOR)
         return 0;
-    switch (headItem->GetTemplate()->SubClass)
+    switch (headItemTemplate->SubClass)
     {
         case ITEM_SUBCLASS_ARMOR_LEATHER: return 1;
         case ITEM_SUBCLASS_ARMOR_MAIL: return 2;
@@ -309,6 +317,15 @@ void EverQuestMod::GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 c
 // caller has applied hide-helm and hide-cloak).  gender: the one the remap rows are keyed by
 void EverQuestMod::GetMirrorImageItemDisplayIDs(Item const* const* lookItems, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut)
 {
+    ItemTemplate const* lookItemTemplates[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+        lookItemTemplates[slotIndex] = lookItems[slotIndex] != nullptr ? lookItems[slotIndex]->GetTemplate() : nullptr;
+    GetMirrorImageItemDisplayIDs(lookItemTemplates, chrRaceID, gender, itemDisplayIDsOut);
+}
+
+// 18.15c-L: the rules themselves, over item templates (null for none), so the character list can dress a character from equipmentCache alone
+void EverQuestMod::GetMirrorImageItemDisplayIDs(ItemTemplate const* const* lookItemTemplates, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut)
+{
     for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
     {
         EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
@@ -317,10 +334,9 @@ void EverQuestMod::GetMirrorImageItemDisplayIDs(Item const* const* lookItems, ui
         // Head and shoulders stay empty until the phase 2 attachment models exist - EQ models carry no art for them, and a helm's geoset-hiding data would blank hair geoset 1, which is the entire EQ head mesh
         if (equipmentSlot == EQUIPMENT_SLOT_HEAD || equipmentSlot == EQUIPMENT_SLOT_SHOULDERS)
             continue;
-        Item const* equippedItem = lookItems[slotIndex];
-        if (equippedItem == nullptr || equippedItem->GetTemplate() == nullptr)
+        ItemTemplate const* itemTemplate = lookItemTemplates[slotIndex];
+        if (itemTemplate == nullptr)
             continue;
-        ItemTemplate const* itemTemplate = equippedItem->GetTemplate();
         if (ItemTemplatesByEntryID.find(itemTemplate->ItemId) != ItemTemplatesByEntryID.end())
         {
             // An EQ item: its display, or the native one carrying this race's own EQ armor art (the shared components are laid out for the stock models)
@@ -350,6 +366,104 @@ uint64 EverQuestMod::CalculateIllusionCharacterGearSignature(Player* player, uin
     signature ^= (uint64)GetIllusionHelmHairStyleForPlayer(player);
     signature *= 1099511628211ull;
     return signature;
+}
+
+// 18.15c-L (MWDevNotes research 18-15f-PLAN.md sections 2 and 3, with Lane CoH's answers): the Norrath look of one character on the character list,
+// with no Player: the rules of the character's own illusion in the world (ApplyIllusionCharacterDisplayIfChanged, BuildMirrorImageDataPacketForPlayer)
+// over the list's read.  The race is its EverQuest identity's (eqRace, else the guise's), at world 5's identity gender, which keys the model, the face
+// check, the look bytes and the armor remap alike (as the apparition does).  False (no look: the client shows stock) when that race has no character
+// model whose display the server's store holds
+bool EverQuestMod::BuildCharacterEnumLook(uint32 lowGuid, EverQuestEnumLookRow const& row, std::vector<uint8>& lookOut)
+{
+    lookOut.clear();
+    uint32 const eqRaceID = GetEQIdentityRaceIDForCharacter(row);
+    if (eqRaceID == 0)
+        return false;
+    EverQuestIllusionCharacter const* illusionCharacter = GetIllusionCharacterForRaceAndGender(eqRaceID, row.Gender);
+    if (illusionCharacter == nullptr || illusionCharacter->DisplayID == 0 || sCreatureDisplayInfoStore.LookupEntry(illusionCharacter->DisplayID) == nullptr)
+        return false;
+    uint8 const chrRaceID = illusionCharacter->ChrRaceID;
+
+    // The worn items (equipmentCache: "entry enchant" per slot, as Player::BuildEnumData reads it), with hide-helm and hide-cloak applied first
+    std::vector<std::string_view> equipment = Acore::Tokenize(row.EquipmentCache, ' ', false);
+    auto wornTemplate = [&equipment](uint8 equipmentSlot) -> ItemTemplate const*
+    {
+        uint32 const entryIndex = uint32(equipmentSlot) * 2;
+        if (entryIndex >= equipment.size())
+            return nullptr;
+        Optional<uint32> itemID = Acore::StringTo<uint32>(equipment[entryIndex]);
+        if (!itemID || *itemID == 0)
+            return nullptr;
+        return sObjectMgr->GetItemTemplate(*itemID);
+    };
+    ItemTemplate const* lookItemTemplates[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+    {
+        EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
+        if ((equipmentSlot == EQUIPMENT_SLOT_BACK && (row.PlayerFlags & PLAYER_FLAGS_HIDE_CLOAK) != 0)
+            || (equipmentSlot == EQUIPMENT_SLOT_HEAD && (row.PlayerFlags & PLAYER_FLAGS_HIDE_HELM) != 0))
+            lookItemTemplates[slotIndex] = nullptr;
+        else
+            lookItemTemplates[slotIndex] = wornTemplate(uint8(equipmentSlot));
+    }
+    uint32 itemDisplayIDs[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    GetMirrorImageItemDisplayIDs(lookItemTemplates, chrRaceID, row.Gender, itemDisplayIDs);
+
+    // The face: out of range is the default face, and the head variant (the tens) only for the character's own picked race
+    uint32 faceID = row.FaceID;
+    if (IsIllusionFaceValid(illusionCharacter, faceID) == false)
+        faceID = 0;
+    if (faceID >= EQ_ILLUSION_FACE_HEAD_VARIANT_STEP && row.EQRaceID != illusionCharacter->EQRaceID)
+        faceID %= EQ_ILLUSION_FACE_HEAD_VARIANT_STEP;
+
+    EverQuestPlayerStartOptionState originState;
+    originState.StartOption = row.StartOption;
+    originState.EQRaceID = row.EQRaceID;
+    originState.EQHairStyle = row.HairStyle;
+    originState.EQHairColor = row.HairColor;
+    originState.EQFacialHair = row.FacialHair;
+    originState.EQEyeColor = row.EyeColor;
+    uint8 hairStyle = 0;
+    uint8 hairColor = 0;
+    uint8 facialHair = 0;
+    uint8 skin = 0;
+    GetIllusionLookBytes(originState, row.Gender, chrRaceID, GetIllusionHelmHairStyleForHeadItem(lookItemTemplates[0]), hairStyle, hairColor, facialHair, skin);
+
+    // The race's own size (no size auras off the world); the client takes 100-4000
+    uint16 const scaleMilli = uint16(std::clamp<long>(std::lround(illusionCharacter->Scale * 1000.0f), 100, 4000));
+
+    auto put8 = [&lookOut](uint8 value) { lookOut.push_back(value); };
+    lookOut.reserve(EQ_ENUM_LOOK_HEADER_SIZE + EQ_ENUM_LOOK_SLOT_STRIDE * EQ_ENUM_LOOK_SLOT_COUNT);
+    put8(EQ_ENUM_LOOK_VERSION);
+    put8(chrRaceID);
+    put8(uint8(scaleMilli & 0xFF));
+    put8(uint8(scaleMilli >> 8));
+    put8(uint8(row.Gender & 1));
+    put8(skin);
+    put8(uint8(faceID));
+    put8(hairStyle);
+    put8(hairColor);
+    put8(facialHair);
+    put8(EQ_ENUM_LOOK_SLOT_COUNT);
+    put8(EQ_ENUM_LOOK_SLOT_STRIDE);
+    std::string slotText;
+    for (int slotIndex = EQ_ENUM_LOOK_FIRST_MIRROR_SLOT; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+    {
+        uint32 const displayID = itemDisplayIDs[slotIndex];
+        put8(uint8(EQMirrorImageItemSlots[slotIndex]));     // The server's EQUIPMENT_SLOT_* is the client's INVSLOT
+        put8(uint8(displayID & 0xFF));
+        put8(uint8((displayID >> 8) & 0xFF));
+        put8(uint8((displayID >> 16) & 0xFF));
+        put8(uint8((displayID >> 24) & 0xFF));
+        if (slotText.empty() == false)
+            slotText += ',';
+        slotText += Acore::StringFormat("{}:{}", uint32(EQMirrorImageItemSlots[slotIndex]), displayID);
+    }
+
+    LOG_DEBUG("module.EverQuest", "eqlook: guid {} race {} sex {} face {} hair {}/{} beard {} eye {} scale {} slots {} (eqRace {}, chrRace {})", lowGuid, eqRaceID,
+        uint32(row.Gender & 1), faceID, uint32(hairStyle), uint32(hairColor), uint32(facialHair), uint32(skin), uint32(scaleMilli), slotText, row.EQRaceID,
+        uint32(chrRaceID));
+    return true;
 }
 
 // The tens are the head variant, which the client's face rows take for every value below 100, falling back to the plain head where a race has none

@@ -623,6 +623,14 @@ enum EverQuestLossOfControlCategory
 #define EQ_SPELL_ID_BLOCK                           107     // The WoW passive that grants the block skill (the only spell with SPELL_EFFECT_BLOCK)
 
 #define EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT             11      // Visible equipment slots carried by SMSG_MIRRORIMAGE_DATA, in packet order
+// 18.15c-L (MWDevNotes research 18-15f-PLAN.md section 2): the Norrath look on the character list (world 5's identity entry), packed little endian:
+// u8 version, u8 ChrRaceID, u16 scale x1000, u8 sex, skin (eye color), face, hair style, hair color, facial hair, u8 slotCount, u8 slotStride, then
+// per slot u8 INVSLOT + u32 display id.  The client's copies are in MWCharSelectLook.h: a change changes both
+#define EQ_ENUM_LOOK_VERSION                        1
+#define EQ_ENUM_LOOK_HEADER_SIZE                    12
+#define EQ_ENUM_LOOK_SLOT_STRIDE                    5
+#define EQ_ENUM_LOOK_FIRST_MIRROR_SLOT              2       // v1 sends the mirror slots from body (index 2) to tabard (index 10): no head, no shoulders
+#define EQ_ENUM_LOOK_SLOT_COUNT                     (EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT - EQ_ENUM_LOOK_FIRST_MIRROR_SLOT)
 
 // Vulak`Aerr (Temple of Veeshan) spawns perma-rooted and "locked" (unattackable, non-aggro) until every required dragon is dead, matching Velious-era EQ
 #define EQ_VULAK_CREATURE_TEMPLATE_ID               55045
@@ -1202,6 +1210,24 @@ public:
     bool IsRobeCapable = false;
     float Scale = 1.0f; // Object scale applied with the display and the race's display rows stay at scale 1 (see the converter's GetDBCDisplayScale)
     uint32 CorpseDisplayID = 0;
+};
+
+// 18.15c-L: one character's row of the character list's EverQuest read (AddCharacterOriginsToEnumPacket's query), kept for OnPlayerCharEnumLooks
+class EverQuestEnumLookRow
+{
+public:
+    uint32 EQRaceID = 0;            // mod_everquest_character_settings.eqRace as stored (0 for a character that goes by its guise)
+    uint32 FaceID = 0;
+    uint8 HairStyle = 0;
+    uint8 HairColor = 0;
+    uint8 FacialHair = 0;
+    uint8 EyeColor = 0;
+    uint8 StartOption = 0;
+    uint8 Race = 0;                 // characters.race and class: the guise chain's create info, as in the world
+    uint8 Class = 0;
+    uint8 Gender = 0;               // World 5's identity gender, else characters.gender (Player::GetIdentityGender's offline rule)
+    uint32 PlayerFlags = 0;
+    std::string EquipmentCache;
 };
 
 class EverQuestPlayerIllusionState
@@ -2708,10 +2734,13 @@ public:
     uint64 GetIllusionNativeItemDisplayLookupKey(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     uint8 GetIllusionHelmHairStyleForPlayer(Player* player);
     uint8 GetIllusionHelmHairStyleForHeadItem(Item const* headItem);
+    uint8 GetIllusionHelmHairStyleForHeadItem(ItemTemplate const* headItemTemplate);
     uint32 GetIllusionNativeItemDisplayID(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     const EverQuestIllusionCharacter* GetIllusionCharacterForRaceAndGender(uint32 eqRaceID, uint8 gender);
     void GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 chrRaceID, uint32* itemDisplayIDsOut);
     void GetMirrorImageItemDisplayIDs(Item const* const* lookItems, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut);
+    void GetMirrorImageItemDisplayIDs(ItemTemplate const* const* lookItemTemplates, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut);
+    bool BuildCharacterEnumLook(uint32 lowGuid, EverQuestEnumLookRow const& row, std::vector<uint8>& lookOut);
     uint64 CalculateIllusionCharacterGearSignature(Player* player, uint8 chrRaceID, uint8 faceByte);
     void BuildMirrorImageDataPacketForPlayer(Player* subject, uint8 chrRaceID, uint8 eqFaceByte, WorldPacket& dataOut);
     void BuildMirrorImageDataPacket(ObjectGuid guid, uint32 displayID, uint8 chrRaceID, uint8 gender, uint8 classID, uint8 skin, uint8 eqFaceByte, uint8 hairStyle,
@@ -3011,6 +3040,9 @@ public:
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
+    void AddCharacterLooksToEnum(std::vector<ObjectGuid> const& guids, std::unordered_map<uint32, std::map<uint8, std::vector<uint8>>>& looks);
+    void ClearCharacterEnumLookRows();
+    uint32 GetEQIdentityRaceIDForCharacter(EverQuestEnumLookRow const& row);
     uint32 GetEQRaceIDForGuiseItem(uint32 guiseItemID) const;
     uint32 GetRaceMaskForAlignment(uint8 alignment) const;
     int32 GetBaseReputationForMasks(FactionEntry const* factionEntry, uint32 raceMask, uint32 classMask) const;
