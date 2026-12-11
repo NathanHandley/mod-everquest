@@ -1,0 +1,293 @@
+//  Author: Nathan Handley (nathanhandley@protonmail.com)
+//  Copyright (c) 2025 Nathan Handley
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU Affero General Public License as published by the
+//  Free Software Foundation; either version 3 of the License, or (at your
+//  option) any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.See the GNU Affero General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License
+//  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// MergedWorlds EverQuest AA (research 34; 34-A3 C4, Lane CoH; scratch\lane\34A3-PLAN.md 3.4 and 13.H3, 13.L5, 13.L10): the temporary spells of
+// the active abilities in effect (D1630, D1633) and the carrier auras of the passive ones (D1627), both worked out from the ranks in effect
+// (D1982, across the seated classes once at the highest rank, D1620a).  Nothing here writes to the database (D1624): the spells are learned as
+// temporary spells and the carriers are derived, so a relog or a class switch puts them on again from the module's tables.  Each call runs on the
+// thread that owns the player (its map thread, the world thread at the login load, a command, or the class switch reload): no lock
+
+#include "EverQuest_AltAdvancement.h"
+#include "EverQuest.h"
+#include "Log.h"
+#include "MWClasses.h"
+#include "Player.h"
+#include "SpellAuraEffects.h"
+#include "SpellAuras.h"
+#include "SpellMgr.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
+
+#include <algorithm>
+#include <limits>
+#include <set>
+
+namespace
+{
+    bool IsAAKindWithSpell(uint8 kind)
+    {
+        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT;  // Kind 6 (active-toggle) is 36-X6's
+    }
+
+    // The spells of the active ranks in effect: spell id -> (aa_id, rank).  Only the rank in effect has its spell, so a lower rank's spell is
+    // not wanted once a higher one is in effect.  Spell 0 grants nothing (P-D4)
+    void CollectWantedAASpells(EverQuestAACatalog const& catalog, std::map<uint16, uint8> const& effectiveRanks, std::map<uint32, std::pair<uint16, uint8>>& wanted)
+    {
+        wanted.clear();
+        for (auto const& effectivePair : effectiveRanks)
+        {
+            EverQuestAAAbility const* ability = catalog.GetAbility(effectivePair.first);
+            if (ability == nullptr || ability->Live == false || IsAAKindWithSpell(ability->Kind) == false)
+                continue;
+            EverQuestAARank const* rank = catalog.GetRank(effectivePair.first, effectivePair.second);
+            if (rank == nullptr || rank->SpellID == 0 || sSpellMgr->GetSpellInfo(rank->SpellID) == nullptr || catalog.SkippedActiveSpellIDs.count(rank->SpellID) != 0)
+                continue;   // C4 review L3: a spell with a learn-spell effect is a catalog finding, never granted
+            wanted.emplace(rank->SpellID, std::make_pair(effectivePair.first, effectivePair.second));
+        }
+    }
+
+    // D1627: per carrier, the sum over the abilities in effect of the aura effect values of the rank in effect (each rank row holds its own
+    // total, so ranks below it are not added)
+    void CollectCarrierAmounts(EverQuestAACatalog const& catalog, std::map<uint16, uint8> const& effectiveRanks, std::map<uint32, int32>& amounts)
+    {
+        amounts.clear();
+        for (auto const& effectivePair : effectiveRanks)
+        {
+            EverQuestAAAbility const* ability = catalog.GetAbility(effectivePair.first);
+            if (ability == nullptr || ability->Live == false)
+                continue;
+            for (auto effectIt = catalog.Effects.lower_bound(std::make_tuple(effectivePair.first, effectivePair.second, uint8(0)));
+                effectIt != catalog.Effects.end() && std::get<0>(effectIt->first) == effectivePair.first && std::get<1>(effectIt->first) == effectivePair.second; ++effectIt)
+            {
+                EverQuestAAEffect const& effect = effectIt->second;
+                if (effect.Kind != EQ_AA_EFFECT_KIND_AURA || effect.Carrier == 0 || catalog.CarrierSpellIDs.count(effect.Carrier) == 0)
+                    continue;
+                int64 sum = int64(amounts[effect.Carrier]) + int64(effect.Value);
+                amounts[effect.Carrier] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
+            }
+        }
+    }
+
+    bool CanRefreshEffectsFor(Player* player)
+    {
+        return player != nullptr && player->IsInWorld() == true && player->GetSession() != nullptr && player->GetSession()->PlayerLogout() == false;
+    }
+}
+
+// 13.H3: grant the wanted spells the character does not have: never one it knows already, never a gated class spell (the class spell gate would
+// adopt or drop it); each skip logged once a login.  Returns the count granted
+static uint32 GrantWantedAASpells(Player* player, EverQuestAAPlayerState* state, std::map<uint32, std::pair<uint16, uint8>> const& wanted)
+{
+    uint32 granted = 0;
+    for (auto const& wantedPair : wanted)
+    {
+        uint32 spellID = wantedPair.first;
+        if (state->GrantedSpellIDs.count(spellID) != 0)
+        {
+            if (player->HasSpell(spellID) == true)
+                continue;
+            state->GrantedSpellIDs.erase(spellID);  // C4 review L2: taken off by something else (a GM .unlearn): granted again below
+        }
+        bool known = player->HasSpell(spellID);
+        if (known == true || sMWClassMgr->IsGatedSpell(spellID) == true)
+        {
+            if (state->SkippedSpellsLogged.insert(spellID).second == true)
+                LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): spell {} of ability {} rank {} not granted: {}", player->GetName(), player->GetGUID().GetCounter(),
+                    spellID, wantedPair.second.first, uint32(wantedPair.second.second), known == true ? "the character knows it already" : "a class spell gate owns it");
+            continue;
+        }
+        player->learnSpell(spellID, true);
+        if (player->HasSpell(spellID) == false)
+        {
+            if (state->SkippedSpellsLogged.insert(spellID).second == true)
+                LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): spell {} of ability {} rank {} not granted: the core did not take it", player->GetName(),
+                    player->GetGUID().GetCounter(), spellID, wantedPair.second.first, uint32(wantedPair.second.second));
+            continue;
+        }
+        state->GrantedSpellIDs.insert(spellID);
+        ++granted;
+    }
+    return granted;
+}
+
+void EverQuestAAMod::RebuildAASpellsAtLoad(Player* player)
+{
+    if (Active == false || player == nullptr)
+        return;
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->Loaded == false)
+        return;
+    // 13.H3 step 1 and 2: a no-op today (a new Player at login; the switch reload clears m_spells before this), kept so a tracked spell is never
+    // orphaned if a reload ever keeps temporaries
+    bool sendPacket = player->IsInWorld();
+    for (uint32 spellID : state->GrantedSpellIDs)
+        player->removeSpell(spellID, SPEC_MASK_ALL, true, sendPacket);
+    state->GrantedSpellIDs.clear();
+    // Step 3: the grant pass, for the classes seated now
+    std::map<uint16, uint8> effectiveRanks;
+    ComputeEffectiveRanks(player, effectiveRanks);
+    std::map<uint32, std::pair<uint16, uint8>> wanted;
+    CollectWantedAASpells(Catalog, effectiveRanks, wanted);
+    uint32 granted = GrantWantedAASpells(player, state, wanted);
+    if (granted != 0)
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): load: {} temporary spells granted", player->GetName(), player->GetGUID().GetCounter(), granted);
+}
+
+void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
+{
+    if (Active == false || CanRefreshEffectsFor(player) == false)
+        return;
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->Loaded == false)
+        return;
+    // C5: every rank-changing path (buy, GM learn, the paid, GM and free resets) and every level or class change runs this: the state is pushed
+    MarkAAStateChanged(player);
+    std::map<uint16, uint8> effectiveRanks;
+    ComputeEffectiveRanks(player, effectiveRanks);
+
+    // Spells: take back what this module granted and is no longer wanted (a lower rank under a higher one, a class unseated, a reset, a held
+    // rank), then grant the rest (13.H3)
+    std::map<uint32, std::pair<uint16, uint8>> wanted;
+    CollectWantedAASpells(Catalog, effectiveRanks, wanted);
+    uint32 takenBack = 0;
+    for (auto spellIt = state->GrantedSpellIDs.begin(); spellIt != state->GrantedSpellIDs.end();)
+    {
+        if (wanted.count(*spellIt) != 0)
+        {
+            ++spellIt;
+            continue;
+        }
+        player->removeSpell(*spellIt, SPEC_MASK_ALL, true);
+        spellIt = state->GrantedSpellIDs.erase(spellIt);
+        ++takenBack;
+    }
+    uint32 granted = GrantWantedAASpells(player, state, wanted);
+
+    // Carriers (D1627, 13.L5): every carrier of the catalog, so one whose sum fell to 0 (a reset, a held rank, a class unseated) comes off.
+    // The aura there: its amount changed on effect 0; absent: added once, then the amount; a sum of 0: taken off.  The custom amount is kept
+    // from the core's recalculation
+    std::map<uint32, int32> amounts;
+    CollectCarrierAmounts(Catalog, effectiveRanks, amounts);
+    uint32 carrierChanges = 0;
+    for (uint32 carrierID : Catalog.CarrierSpellIDs)
+    {
+        auto amountIt = amounts.find(carrierID);
+        int32 amount = amountIt != amounts.end() ? amountIt->second : 0;
+        Aura* aura = player->GetAura(carrierID, player->GetGUID());
+        if (amount == 0)
+        {
+            if (aura != nullptr)
+            {
+                player->RemoveAura(aura);
+                ++carrierChanges;
+            }
+            continue;
+        }
+        if (aura == nullptr)
+        {
+            aura = player->AddAura(carrierID, player);
+            if (aura == nullptr)
+            {
+                LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): carrier {} could not be put on (amount {})", player->GetName(), player->GetGUID().GetCounter(),
+                    carrierID, amount);
+                continue;
+            }
+            ++carrierChanges;
+        }
+        AuraEffect* effect = aura->GetEffect(EFFECT_0);
+        if (effect == nullptr)
+            continue;
+        effect->SetCanBeRecalculated(false);
+        if (effect->GetAmount() != amount)
+        {
+            effect->ChangeAmount(amount);
+            ++carrierChanges;
+        }
+    }
+
+    if (granted != 0 || takenBack != 0 || carrierChanges != 0)
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes", player->GetName(),
+            player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges);
+}
+
+void EverQuestAAMod::ApplyAASpellReuse(Player* player, uint32 spellID)
+{
+    if (Active == false || player == nullptr)
+        return;
+    // C4 review L4: the catalog first, so a cast of any other spell creates no AA state
+    auto reuseIt = Catalog.ActiveSpellReuseSeconds.find(spellID);
+    if (reuseIt == Catalog.ActiveSpellReuseSeconds.end() || reuseIt->second == 0)
+        return;     // No reuse in the catalog: the spell's own cooldown stays
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->GrantedSpellIDs.count(spellID) == 0)
+        return;     // Not this module's grant.  AA spells must not be taught elsewhere (13.H3; .eqaa check reports one that is), so this is a fallback
+    uint32 reuseInMS = std::min<uint32>(reuseIt->second, 0xFFFFFFFFu / IN_MILLISECONDS) * IN_MILLISECONDS;
+    player->AddSpellCooldown(spellID, 0, reuseInMS);
+    if (player->GetSession() != nullptr)
+    {
+        WorldPacket cooldownPacket;
+        player->BuildCooldownPacket(cooldownPacket, SPELL_COOLDOWN_FLAG_NONE, spellID, reuseInMS);
+        player->SendDirectMessage(&cooldownPacket);
+    }
+}
+
+void EverQuestAAMod::AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const
+{
+    if (Active == false)
+        return;
+    spellIDs.insert(Catalog.CarrierSpellIDs.begin(), Catalog.CarrierSpellIDs.end());
+}
+
+void EverQuestAAMod::BuildEffectStateLines(Player* player, std::vector<std::string>& lines)
+{
+    if (Active == false || player == nullptr)
+        return;
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    // 13.H3 (the check before R9): every active spell of the seated classes' slots, known or not, and whether this module granted it
+    std::set<uint32> spellIDs;
+    for (uint8 slot = MW_CLASS_SLOT_PRIMARY; slot < MAX_MW_CLASS_SLOTS; ++slot)
+    {
+        uint8 eqClass = GetSlotEQClass(player, slot);
+        if (eqClass == 0 || eqClass > EQ_AA_HIGHEST_EQCLASS)
+            continue;
+        for (EverQuestAATreeSlot const& slotRow : Catalog.SlotsByClass[eqClass])
+        {
+            EverQuestAAAbility const* ability = Catalog.GetAbility(slotRow.AAID);
+            if (ability == nullptr || IsAAKindWithSpell(ability->Kind) == false)
+                continue;
+            for (uint8 rank = 1; rank <= ability->Ranks; ++rank)
+            {
+                EverQuestAARank const* rankRow = Catalog.GetRank(slotRow.AAID, rank);
+                if (rankRow != nullptr && rankRow->SpellID != 0)
+                    spellIDs.insert(rankRow->SpellID);
+            }
+        }
+    }
+    std::string spellText;
+    for (uint32 spellID : spellIDs)
+        spellText += fmt::format(" {} {}{};", spellID, player->HasSpell(spellID) == true ? "known" : "not known",
+            state->GrantedSpellIDs.count(spellID) != 0 ? " (granted)" : "");
+    lines.push_back(fmt::format("active spells:{}", spellText.empty() == true ? std::string(" none") : spellText));
+    // D1627: each carrier's amount as it is on the character (effect 0), not as worked out
+    std::string carrierText;
+    for (uint32 carrierID : Catalog.CarrierSpellIDs)
+    {
+        Aura* aura = player->GetAura(carrierID, player->GetGUID());
+        AuraEffect* effect = aura != nullptr ? aura->GetEffect(EFFECT_0) : nullptr;
+        carrierText += aura == nullptr ? fmt::format(" {}=none", carrierID) : fmt::format(" {}={}", carrierID, effect != nullptr ? effect->GetAmount() : 0);
+    }
+    lines.push_back(fmt::format("carriers on the character:{}", carrierText.empty() == true ? std::string(" none") : carrierText));
+}

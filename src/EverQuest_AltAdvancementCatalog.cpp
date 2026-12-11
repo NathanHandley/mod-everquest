@@ -23,7 +23,10 @@
 #include "EverQuest.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
+#include "DBCStores.h"
 #include "MWClasses.h"
+#include "ObjectMgr.h"
+#include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Timer.h"
 #include "boost/crc.hpp"
@@ -872,21 +875,39 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
         Catalog.CatalogVersion, treeVersionText, Catalog.Findings.size(), GetMSTimeDiffToNow(oldMSTime));
 }
 
-// OnStartup: the spell store is loaded now.  A sold active rank's spell or an aura effect's carrier that is not in it is a finding (P-D4).  The
-// class spell gate is asked only by .eqaa check, at run time (13.H3)
+// OnStartup: the spell store, trainers and items are loaded now.  A sold active rank's spell or an aura effect's carrier that is not in it is a
+// finding (P-D4).  The class spell gate is asked only by .eqaa check, at run time (13.H3)
 void EverQuestAAMod::ResolveCatalogSpells()
 {
     Catalog.SpellFindings.clear();
+    Catalog.CarrierSpellIDs.clear();
+    Catalog.ActiveSpellReuseSeconds.clear();
+    Catalog.SkippedActiveSpellIDs.clear();
     if (Active == false)
         return;
+    std::map<uint32, std::pair<uint16, uint8>> activeSpells;    // A live active rank's spell -> its first (aa_id, rank), for the teacher scan
     for (auto const& rankPair : Catalog.Ranks)
     {
         EverQuestAARank const& rank = rankPair.second;
         EverQuestAAAbility const* ability = Catalog.GetAbility(rank.AAID);
         if (ability == nullptr || ability->Live == false || IsAAKindActive(ability->Kind) == false || rank.SpellID == 0)
             continue;
-        if (sSpellMgr->GetSpellInfo(rank.SpellID) == nullptr)
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(rank.SpellID);
+        if (spellInfo == nullptr)
             Catalog.SpellFindings.push_back(fmt::format("ability {} rank {}: spell {} is not in the spell store", rank.AAID, uint32(rank.Rank), rank.SpellID));
+        else if (spellInfo->HasEffect(SPELL_EFFECT_LEARN_SPELL) == true)
+        {
+            // C4 review L3: a temporary learn of it would learn its children untracked and not the spell itself, so it is never granted
+            if (Catalog.SkippedActiveSpellIDs.insert(rank.SpellID).second == true)
+                Catalog.SpellFindings.push_back(fmt::format("ability {} rank {}: spell {} has a learn-spell effect (the module never grants it)", rank.AAID, uint32(rank.Rank), rank.SpellID));
+        }
+        else
+        {
+            // C4 (D1631): the reuse a granted spell gets on cast (13.L10)
+            uint32& reuseSeconds = Catalog.ActiveSpellReuseSeconds[rank.SpellID];
+            reuseSeconds = std::max(reuseSeconds, rank.ReuseSeconds);
+            activeSpells.emplace(rank.SpellID, std::make_pair(rank.AAID, rank.Rank));
+        }
     }
     std::set<uint32> carriers;
     for (auto const& effectPair : Catalog.Effects)
@@ -897,10 +918,68 @@ void EverQuestAAMod::ResolveCatalogSpells()
             carriers.insert(effect.Carrier);
     }
     for (uint32 carrier : carriers)
-        if (sSpellMgr->GetSpellInfo(carrier) == nullptr)
+    {
+        SpellInfo const* carrierInfo = sSpellMgr->GetSpellInfo(carrier);
+        if (carrierInfo == nullptr)
             Catalog.SpellFindings.push_back(fmt::format("carrier spell {} is not in the spell store", carrier));
+        else if (carrierInfo->IsPassive() == false)
+            Catalog.SpellFindings.push_back(fmt::format("carrier spell {} is not passive (the module never puts it on)", carrier));    // C4 review L1
+        else
+            Catalog.CarrierSpellIDs.insert(carrier);    // C4 (D1627): the carriers the module puts on and takes off
+    }
+    FindTaughtActiveSpells(activeSpells);
     if (Catalog.SpellFindings.empty() == false)
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} spell findings (.eqaa check)", Catalog.SpellFindings.size());
+}
+
+// C4 review M1 (13.H3): an active rank's spell must not be taught anywhere else.  A real learn of a spell held as a temporary is refused by the
+// core, then a reset or class switch takes the temporary back.  Each teacher is a finding naming the spell and the teacher (the tree still
+// loads).  Startup only, from the stores already in memory: trainers, items (learn trigger), learn-spell effects, autolearn skill lines
+void EverQuestAAMod::FindTaughtActiveSpells(std::map<uint32, std::pair<uint16, uint8>> const& activeSpells)
+{
+    if (activeSpells.empty() == true)
+        return;
+    std::map<uint32, std::map<std::string, std::pair<std::string, uint32>>> teachers;   // spell -> teacher kind -> (first teacher, count)
+    auto addTeacher = [&](uint32 spellID, char const* kind, std::string teacher)
+    {
+        if (activeSpells.count(spellID) == 0)
+            return;
+        auto& entry = teachers[spellID][kind];
+        if (entry.second++ == 0)
+            entry.first = std::move(teacher);
+    };
+    for (auto const& trainerPair : sObjectMgr->GetTrainers())
+    {
+        for (Trainer::Spell const& trainerSpell : trainerPair.second.GetSpells())
+        {
+            addTeacher(trainerSpell.SpellId, "trainer", fmt::format("trainer {}", trainerPair.first));
+            if (SpellInfo const* trainerSpellInfo = sSpellMgr->GetSpellInfo(trainerSpell.SpellId))
+                for (SpellEffectInfo const& effect : trainerSpellInfo->GetEffects())
+                    if (effect.Effect == SPELL_EFFECT_LEARN_SPELL)
+                        addTeacher(effect.TriggerSpell, "trainer", fmt::format("trainer {} (spell {})", trainerPair.first, trainerSpell.SpellId));
+        }
+    }
+    for (auto const& itemPair : *sObjectMgr->GetItemTemplateStore())
+        for (uint8 index = 0; index < MAX_ITEM_PROTO_SPELLS; ++index)
+            if (itemPair.second.Spells[index].SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && itemPair.second.Spells[index].SpellId > 0)
+                addTeacher(uint32(itemPair.second.Spells[index].SpellId), "item", fmt::format("item {}", itemPair.first));
+    for (uint32 spellID = 1; spellID < sSpellMgr->GetSpellInfoStoreSize(); ++spellID)
+        if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID))
+            for (SpellEffectInfo const& effect : spellInfo->GetEffects())
+                if (effect.Effect == SPELL_EFFECT_LEARN_SPELL)
+                    addTeacher(effect.TriggerSpell, "learn-spell effect", fmt::format("spell {}", spellID));
+    for (uint32 entryID = 0; entryID < sSkillLineAbilityStore.GetNumRows(); ++entryID)
+        if (SkillLineAbilityEntry const* ability = sSkillLineAbilityStore.LookupEntry(entryID))
+            if (ability->AcquireMethod == SKILL_LINE_ABILITY_LEARNED_ON_SKILL_VALUE || ability->AcquireMethod == SKILL_LINE_ABILITY_LEARNED_ON_SKILL_LEARN)
+                addTeacher(ability->Spell, "autolearn skill line", fmt::format("skill line {}", ability->SkillLine));
+    for (auto const& spellPair : teachers)
+    {
+        std::pair<uint16, uint8> const& owner = activeSpells.at(spellPair.first);
+        for (auto const& kindPair : spellPair.second)
+            Catalog.SpellFindings.push_back(fmt::format("ability {} rank {}: spell {} is also taught by a {}: {}{} (a real learn of it is refused while the AA holds it)",
+                owner.first, uint32(owner.second), spellPair.first, kindPair.first, kindPair.second.first,
+                kindPair.second.second > 1 ? fmt::format(" and {} more", kindPair.second.second - 1) : std::string()));
+    }
 }
 
 // GM .eqaa check (spec 10.4): the latched state, the counts, the validator's rules, the findings, and every record whose ranks exceed its points

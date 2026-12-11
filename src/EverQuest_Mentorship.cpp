@@ -126,6 +126,63 @@ bool EverQuestMod::TryGetMentorshipRealLevelForPlayer(Player const* player, uint
     return true;
 }
 
+// T799 (the core's OnPlayerGetOwnLevel): a mentor's or an apprentice's unit level and experience are borrowed, and the core must never take them as
+// the Primary's own (its peak, spell gate, record level and experience, and Meta Points).  It always answers both: the real level and the real
+// experience the tether saved when it moved the unit.  The live tether first; else the controller cache's mentorship columns, which hold a tether a
+// crash left on from OnPlayerLoadFromDB (which loads the cache) until RestoreMentorshipStateOnLoginForPlayer puts the real level back.  Memory only:
+// the core asks this often, so the cache is never loaded here, and with no tether anywhere (both counts 0) no lock is taken
+bool EverQuestMod::TryGetMentorshipOwnLevelForPlayer(Player const* player, uint8& outOwnLevel, uint32& outOwnExperience)
+{
+    if (player == nullptr)
+        return false;
+    bool const anyLiveTether = MentorshipStateCount.load() != 0;
+    bool const anyControllerTether = MentorshipControllerRoleCount.load() != 0;
+    if (anyLiveTether == false && anyControllerTether == false)
+        return false;
+
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    if (anyLiveTether == true)
+    {
+        unordered_map<ObjectGuid, EverQuestMentorshipState>::const_iterator stateIterator = MentorshipStatesByPlayerGUID.find(player->GetGUID());
+        if (stateIterator != MentorshipStatesByPlayerGUID.end()
+            && (stateIterator->second.Role == EQ_MENTORSHIP_ROLE_MENTOR || stateIterator->second.Role == EQ_MENTORSHIP_ROLE_APPRENTICE)
+            && stateIterator->second.RealLevel != 0)
+        {
+            outOwnLevel = stateIterator->second.RealLevel;
+            outOwnExperience = stateIterator->second.RealExperience;
+            return true;
+        }
+    }
+    if (anyControllerTether == false)
+        return false;
+
+    unordered_map<ObjectGuid, EverQuestPlayerControllerData>::const_iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
+    if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
+        return false;
+    EverQuestPlayerControllerData const& controllerData = controllerDataIt->second;
+    if (controllerData.MentorshipRole != EQ_MENTORSHIP_ROLE_MENTOR && controllerData.MentorshipRole != EQ_MENTORSHIP_ROLE_APPRENTICE)
+        return false;
+    if (controllerData.MentorshipRealLevel == 0)
+        return false;
+    outOwnLevel = controllerData.MentorshipRealLevel;
+    outOwnExperience = controllerData.MentorshipRealExperience;
+    return true;
+}
+
+// T799: a controller cache entry gaining or losing a mentorship role.  Called before a role is set (on the player's own thread, which is the one that
+// asks TryGetMentorshipOwnLevelForPlayer of it), and with an entry's role as it leaves the cache
+void EverQuestMod::NoteControllerMentorshipRoleChange(uint8 oldRole, uint8 newRole)
+{
+    bool const hadRole = oldRole != EQ_MENTORSHIP_ROLE_NONE;
+    bool const hasRole = newRole != EQ_MENTORSHIP_ROLE_NONE;
+    if (hadRole == hasRole)
+        return;
+    if (hasRole == true)
+        MentorshipControllerRoleCount.fetch_add(1);
+    else if (MentorshipControllerRoleCount.load() != 0)
+        MentorshipControllerRoleCount.fetch_sub(1);
+}
+
 bool EverQuestMod::IsQuestBlockedByMentorshipForPlayer(Player* player, Quest const* quest)
 {
     if (player == nullptr || quest == nullptr)
@@ -398,6 +455,13 @@ void EverQuestMod::ApplyMentorshipLevelForPlayer(Player* player, uint8 newLevel)
 {
     if (player == nullptr || newLevel == 0)
         return;
+    {
+        // Review L1: the level this side stands at, for the anchor's status line (no caller holds the lock here)
+        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+        unordered_map<ObjectGuid, EverQuestMentorshipState>::iterator stateIterator = MentorshipStatesByPlayerGUID.find(player->GetGUID());
+        if (stateIterator != MentorshipStatesByPlayerGUID.end())
+            stateIterator->second.BorrowedLevel = newLevel;
+    }
     if (player->GetLevel() == newLevel)
         return;
 
@@ -553,6 +617,7 @@ bool EverQuestMod::SetMentorshipStateInControllerDataForPlayer(Player* player, u
     EverQuestPlayerControllerData* liveControllerData = GetOrLoadActivePlayerClassControllerData(player);
     if (liveControllerData == nullptr)
         return false;
+    NoteControllerMentorshipRoleChange(liveControllerData->MentorshipRole, role);   // T799
     liveControllerData->MentorshipRole = role;
     liveControllerData->MentorshipRealLevel = realLevel;
     liveControllerData->MentorshipRealExperience = realExperience;
@@ -750,6 +815,7 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
 
     EverQuestMentorshipState state;
     bool haveState = false;
+    uint8 partnerLevel = 0;
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
         unordered_map<ObjectGuid, EverQuestMentorshipState>::const_iterator stateIterator = MentorshipStatesByPlayerGUID.find(player->GetGUID());
@@ -757,6 +823,10 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
         {
             state = stateIterator->second;
             haveState = true;
+            // An anchor's partner stands at the level its tether last set (the partner's Player is another map's, so it is not read)
+            unordered_map<ObjectGuid, EverQuestMentorshipState>::const_iterator partnerIterator = MentorshipStatesByPlayerGUID.find(state.PartnerGUID);
+            if (partnerIterator != MentorshipStatesByPlayerGUID.end() && partnerIterator->second.PartnerGUID == player->GetGUID())
+                partnerLevel = partnerIterator->second.BorrowedLevel;
         }
     }
     if (haveState == false)
@@ -767,7 +837,11 @@ void EverQuestMod::ReportMentorshipStatusToPlayer(Player* player)
 
     if (state.Role == EQ_MENTORSHIP_ROLE_ANCHOR)
     {
-        handler.PSendSysMessage("|cff00FF00{}|r is tethered to you, standing at level |cff00FF00{}|r.", state.PartnerName, player->GetLevel());
+        // The partner's own stored borrowed level (review L1), read under the lock above
+        if (partnerLevel != 0)
+            handler.PSendSysMessage("|cff00FF00{}|r is tethered to you, standing at level |cff00FF00{}|r.", state.PartnerName, uint32(partnerLevel));
+        else
+            handler.PSendSysMessage("|cff00FF00{}|r is tethered to you.", state.PartnerName);
         handler.SendSysMessage("Leaving the group or logging out ends it for both of you.");
         return;
     }
@@ -829,6 +903,12 @@ bool EverQuestMod::RequestMentorshipForPlayer(Player* requester, Player* target,
     if (IsInGameIdentityForm(requester) == true || IsInGameIdentityForm(target) == true)
     {
         handler.SendSysMessage("A mentorship cannot be started in Midgard.");
+        return false;
+    }
+    // T799 (Lane CoH): a world that holds a level down makes GetLevel() its play level, which a tether would save as the real one, so none starts
+    if (requester->IsWorldLevelClamped() == true || target->IsWorldLevelClamped() == true)
+    {
+        handler.SendSysMessage("A mentorship cannot be started while the world you are in holds either of your levels down.");
         return false;
     }
     if (GetMentorshipRoleForPlayerGUID(requester->GetGUID()) != EQ_MENTORSHIP_ROLE_NONE)
@@ -996,6 +1076,13 @@ void EverQuestMod::AcceptMentorshipRequestForPlayer(Player* player)
         handler.SendSysMessage("A mentorship cannot be started in Midgard.");
         return;
     }
+    // T799 (Lane CoH): either of them may have gone into a world that holds their level down since the offer
+    if (player->IsWorldLevelClamped() == true || adjustedPlayer->IsWorldLevelClamped() == true)
+    {
+        handler.SendSysMessage("A mentorship cannot be started while the world you are in holds either of your levels down.");
+        adjustedHandler.SendSysMessage("A mentorship cannot be started while the world you are in holds either of your levels down.");
+        return;
+    }
     if (GetMentorshipRoleForPlayerGUID(player->GetGUID()) != EQ_MENTORSHIP_ROLE_NONE || GetMentorshipRoleForPlayerGUID(adjustedPlayer->GetGUID()) != EQ_MENTORSHIP_ROLE_NONE)
     {
         handler.SendSysMessage("One of you is already in a mentorship.");
@@ -1141,6 +1228,11 @@ void EverQuestMod::EndMentorshipForPlayer(Player* player, const string& reason, 
         player->RemovePlayerFlag(PLAYER_FLAGS_NO_XP_GAIN);
     if (state.RealLevel != 0)
     {
+        // T799: a world clamp that engaged during the tether took the borrowed level as the real one it keeps, and while it holds, the level put back
+        // below would not replace that.  It comes off first (the controller cache still answers OnPlayerGetOwnLevel with the real level meanwhile), and
+        // its own check works the clamp out again from the real level at the next update
+        if (player->IsWorldLevelClamped() == true)
+            player->LiftWorldLevelClamp();
         ApplyMentorshipLevelForPlayer(player, state.RealLevel);
         player->SetUInt32Value(PLAYER_XP, state.RealExperience);
         RebuildLevelDerivedStateAfterMentorshipForPlayer(player);
@@ -1173,11 +1265,13 @@ void EverQuestMod::UpdateMentorshipForPlayer(Player* player, uint32 diffInMS)
     EverQuestMentorshipState state;
     uint32 questStarterItemToReturn = 0;
     bool recheckIsDue = false;
+    bool endRequested = false;
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
         unordered_map<ObjectGuid, EverQuestMentorshipState>::iterator stateIterator = MentorshipStatesByPlayerGUID.find(player->GetGUID());
         if (stateIterator == MentorshipStatesByPlayerGUID.end())
             return;
+        endRequested = stateIterator->second.EndRequested;
         questStarterItemToReturn = stateIterator->second.PendingQuestStarterItemEntry;
         stateIterator->second.PendingQuestStarterItemEntry = 0;
         stateIterator->second.RecheckTimerInMS += diffInMS;
@@ -1192,6 +1286,15 @@ void EverQuestMod::UpdateMentorshipForPlayer(Player* player, uint32 diffInMS)
     // A refused quest that came from an item had that item destroyed out from under it, so it goes back first
     if (questStarterItemToReturn != 0)
         ReturnRefusedQuestStarterItemToPlayer(player, questStarterItemToReturn);
+
+    // T799 (Lane CoH): a world clamp that engaged on this side ends the tether at once (no module hook sees the clamp engage, which the core works out
+    // after OnPlayerUpdate, so this is the next update after it).  Ended through the clean path, which lifts the clamp before the real level goes
+    // back; the partner's side ends at its own next update.  Not when the partner already ended it (their reason is the one shown)
+    if (endRequested == false && player->IsWorldLevelClamped() == true)
+    {
+        EndMentorshipForPlayer(player, "the world you are in holds your level down", true);
+        return;
+    }
 
     if (recheckIsDue == false)
         return;

@@ -488,6 +488,13 @@ void EverQuestMod::LoadConfigurationFile()
     // Alternate Advancement (research 34 section 9.3).  The catalog and AA's on/off are latched at startup (LoadConfigurationAndData)
     ConfigAAEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.Enable", true);
     ConfigAAMaxExpansionID = sConfigMgr->GetOption<int>("EverQuest.AA.MaxExpansionID", -2);
+    ConfigAAExperiencePerPointRate = sConfigMgr->GetOption<float>("EverQuest.AA.ExperiencePerPointRate", 1.0f);
+    if (ConfigAAExperiencePerPointRate <= 0.0f)
+        ConfigAAExperiencePerPointRate = 1.0f;      // A price of 0 would pay a point per experience point; the rule's own rate is used instead
+    ConfigAAMaxUnspentPoints = sConfigMgr->GetOption<uint32>("EverQuest.AA.MaxUnspentPoints", 0);
+    ConfigAABonusSharePercent = sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50);
+    ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
+    ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
 
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);

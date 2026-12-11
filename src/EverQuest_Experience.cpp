@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -527,9 +528,13 @@ void EverQuestMod::GrantZoneWideGroupRewardsForKill(Player* killer, Unit* victim
 
         experience = static_cast<uint32>(experience * member->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT));
 
-        // A max member earns none of it themselves, which also keeps it out of the secondary pool, but their hunter pet takes its share
+        // A max member earns none of it themselves, which also keeps it out of the secondary pool, but their hunter pet takes its share.  Research 34
+        // (34-A3 C2, D1856 2): the member's EverQuest AA takes the same amount (the core never reaches its seam for a parked member)
         if (IsPlayerReportingLevelCap(member) == true)
         {
+            if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(member, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true)
+                EverQuestAA->CreditAAExperience(member, MW_CLASS_SLOT_PRIMARY, EverQuestAA->ApplyOtherModuleXPHooks(member, experience, victim),
+                    "a zone-wide kill at the level cap");   // M2: through the other modules' hooks; the pet keeps today's share
             GiveKillExperienceToPetOfPlayer(member, experience);
             continue;
         }

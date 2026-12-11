@@ -2046,6 +2046,7 @@ struct EverQuestMentorshipState
     // Only the level adjusted side fills these in
     uint8 RealLevel = 0;
     uint32 RealExperience = 0;
+    uint8 BorrowedLevel = 0;    // The level ApplyMentorshipLevelForPlayer last set (the anchor's .mentor status line prints the partner's; 0 until set)
 
     // A hunter pet is dragged down to the borrowed level with its owner, and the core only ever puts it back to within five levels of them, so which pet it was and the level it came in at are kept here
     uint32 PetNumber = 0;
@@ -2259,6 +2260,11 @@ public:
     // (EverQuest_AltAdvancement.h, 13.L8)
     bool ConfigAAEnable = true;
     int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
+    float ConfigAAExperiencePerPointRate = 1.0f;    // D1970: the price of a point past the top is the last level's experience times this
+    uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
+    uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
+    bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
+    bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;
@@ -2507,6 +2513,7 @@ public:
     unordered_map<ObjectGuid, EverQuestMentorshipState> MentorshipStatesByPlayerGUID;
     unordered_map<ObjectGuid, EverQuestMentorshipRequest> MentorshipRequestsByTargetGUID;
     std::atomic<uint32> MentorshipStateCount{ 0 };
+    std::atomic<uint32> MentorshipControllerRoleCount{ 0 }; // T799: controller cache entries with a mentorship role (a live tether's, or one a crash left on until the login restore), so TryGetMentorshipOwnLevelForPlayer costs nothing while there are none
     std::atomic<uint32> HarmonyAuraCreatureCount{ 0 }; // Lull auras on creatures anywhere, so the assist checks cost nothing while there are none
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitHasteAuraEffect>>> EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitAttackPowerAuraEffect>>> EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
@@ -3424,8 +3431,9 @@ public:
     uint32 GetSecondaryExpPoolForPlayer(Player* player);
     uint32 AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp);
     // The pool feeds the Secondary class's own record (stage 3b-1, D13: Player::GiveClassXP); refusalOut says why nothing was spent
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut);
+    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut = nullptr);   // toAAOut: the part that went to EverQuest AA (34-A3 C2)
     void SaveSecondaryExpPoolForPlayer(Player* player);
+    void AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans);   // The same row, in the caller's transaction (34-A3 C2, M1)
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
@@ -3525,6 +3533,8 @@ public:
     uint8 GetMentorshipRoleForPlayerGUID(ObjectGuid playerGUID);
     bool IsPlayerMentorshipLevelAdjusted(Player* player);
     bool TryGetMentorshipRealLevelForPlayer(Player const* player, uint8& outRealLevel);
+    bool TryGetMentorshipOwnLevelForPlayer(Player const* player, uint8& outOwnLevel, uint32& outOwnExperience); // T799: the core's OnPlayerGetOwnLevel
+    void NoteControllerMentorshipRoleChange(uint8 oldRole, uint8 newRole); // T799: keeps MentorshipControllerRoleCount
     void AdjustTalentPointsForHeldLevel(Player const* player, uint32& talentPointsForLevel);
     void AdjustPetTalentPointsForHeldLevel(Pet* pet, uint8 level, uint8& talentPointsForLevel);
     bool IsQuestBlockedByMentorshipForPlayer(Player* player, Quest const* quest);

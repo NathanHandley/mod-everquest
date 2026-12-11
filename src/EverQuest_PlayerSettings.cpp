@@ -195,6 +195,26 @@ uint32 EverQuestMod::AddToSecondaryExpPoolForPlayer(Player* player, uint32 grant
     return gain;
 }
 
+// 34-A3 C2 (review M1): the pool's row in the caller's transaction, beside the AA row its credit changed
+void EverQuestMod::AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans)
+{
+    EverQuestPlayerControllerData controllerData;
+    {
+        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+        auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
+        if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
+            return;
+        controllerData = controllerDataIt->second;
+    }
+
+    trans->Append("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`) VALUES ({}, {}, {}, {}) ON DUPLICATE KEY UPDATE `secondaryExpPool` = {}",
+        player->GetGUID().GetCounter(),
+        controllerData.CurrentSecondClass,
+        controllerData.NextSecondClass,
+        controllerData.SecondaryExpPool,
+        controllerData.SecondaryExpPool);
+}
+
 void EverQuestMod::SaveSecondaryExpPoolForPlayer(Player* player)
 {
     EverQuestPlayerControllerData controllerData;

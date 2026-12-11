@@ -235,6 +235,16 @@ void EverQuestAAMod::BuildStateLines(Player* player, std::vector<std::string>& l
             classState.AAXP, classState.Flags, classState.Dirty == true ? " (not saved yet)" : ""));
         lines.push_back(fmt::format("  paid resets {} (last cost {} copper at {}); catalog_version {:08X}, tree_version {:08X}", uint32(classState.ResetCount), classState.ResetCost,
             classState.ResetTime, classState.CatalogVersion, classState.TreeVersion));
+        // C3 (D1982): the ranks in effect in the class's slot (none when it is not seated as the Primary, the Secondary or the Bonus)
+        uint8 buyingSlot = GetBuyingSlotForEQClass(player, eqClass);
+        std::map<uint16, uint8> liveRanks;
+        uint16 budget = 0;
+        ComputeRanksInEffect(player, classState, buyingSlot, liveRanks, budget);
+        std::string liveText;
+        for (auto const& livePair : liveRanks)
+            liveText += fmt::format(" {}:{}", livePair.first, uint32(livePair.second));
+        lines.push_back(fmt::format("  in effect (budget {}):{}", buyingSlot == MAX_MW_CLASS_SLOTS ? std::string("not seated") :
+            (budget == EQ_AA_BUDGET_ALL ? std::string("all") : std::to_string(budget)), liveText.empty() == true ? std::string(" none") : liveText));
         for (EverQuestAARankRow const& rankRow : classState.Ranks)
         {
             EverQuestAAAbility const* ability = EverQuestAA->GetCatalog().GetAbility(rankRow.AAID);
@@ -242,4 +252,6 @@ void EverQuestAAMod::BuildStateLines(Player* player, std::vector<std::string>& l
                 ability != nullptr && ability->HasText == true ? ability->Name : std::string("not in the catalog"), uint32(rankRow.Rank), uint32(rankRow.LevelTaken)));
         }
     }
+    // C4 (13.H3, D1627): the active spells and the carriers on the character
+    BuildEffectStateLines(player, lines);
 }

@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -430,6 +431,15 @@ bool EverQuestMod::HandleGossipHello(Player* player, Creature* creature)
             CloseGossipMenuFor(player);
             return true;
         }
+        // Research 34 (34-A3 C3, 13.M8): a scripted EverQuest guildmaster with no reaction options shows the core's menu with the paid AA reset
+        uint8 guildmasterEQClass = EverQuestAAMod::GetGuildmasterEQClass(creature);
+        if (guildmasterEQClass != 0 && EverQuestAA->CanOfferPaidReset(player, guildmasterEQClass) == true)
+        {
+            player->PrepareGossipMenu(creature, creature->GetGossipMenuId(), true);
+            EverQuestAA->AddPaidResetGossipItem(player, creature);
+            player->SendPreparedGossip(creature);
+            return true;
+        }
         return false;
     }
 
@@ -454,6 +464,8 @@ bool EverQuestMod::HandleGossipHello(Player* player, Creature* creature)
     // This menu replaces the one the core would have built, which is where a merchant's shop line normally comes from
     if (creature->IsVendor() == true)
         AddGossipItemFor(player, GOSSIP_ICON_VENDOR, "I want to browse your goods.", EQ_GOSSIP_SENDER_VENDOR, 0);
+    // Research 34 (34-A3 C3, 13.M8): a scripted EverQuest guildmaster's paid AA reset (the select is handled by the all-creature hook)
+    EverQuestAA->AddPaidResetGossipItem(player, creature);
     SendGossipMenuFor(player, npcTextID, creature->GetGUID());
     return true;
 }
