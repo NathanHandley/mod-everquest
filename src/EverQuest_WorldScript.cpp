@@ -89,6 +89,7 @@ public:
         EverQuest->LoadPetSilentDisplayData();
         EverQuest->LoadWarderLookData();
         EverQuest->LoadEQRaceStartData();
+        EverQuest->LoadEQRaceAlignmentData();
         EverQuest->LoadDisciplineData();
         EverQuest->LoadTrapData();
         EverQuest->LoadForbiddenAreaData();

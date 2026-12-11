@@ -363,7 +363,7 @@ bool EverQuestMod::IsIllusionFaceValid(EverQuestIllusionCharacter const* illusio
 // The skin byte is the eye color, which the EQ races' skin rows carry for the Luclin models' eyes
 void EverQuestMod::GetIllusionLookBytesForPlayer(Player* player, uint8 chrRaceID, uint8& hairStyleOut, uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut)
 {
-    GetIllusionLookBytes(GetPlayerOriginState(player), player->GetNativeGender(), chrRaceID, GetIllusionHelmHairStyleForPlayer(player), hairStyleOut, hairColorOut,
+    GetIllusionLookBytes(GetPlayerOriginState(player), GetEQIdentityGender(player), chrRaceID, GetIllusionHelmHairStyleForPlayer(player), hairStyleOut, hairColorOut,
         facialHairOut, skinOut);
 }
 
@@ -457,7 +457,7 @@ bool EverQuestMod::TryResolveEQIdentityForApparition(Player* player, uint8 class
 
     if (TryGetCachedPlayerOriginState(player, identityOut.OriginState) == false)
         return refuse("origin state not cached (not logged in yet)");
-    identityOut.NativeGender = player->GetNativeGender();
+    identityOut.NativeGender = GetEQIdentityGender(player);     // Research 18 chunk 18.5: the EverQuest identity's gender (world 5's)
     identityOut.EQRaceID = GetEQIdentityRaceIDForPlayer(player, identityOut.OriginState, &identityOut.GuiseItemID, &identityOut.GuiseFormSpellID);
     identityOut.FromGuise = identityOut.OriginState.EQRaceID == 0;
     if (identityOut.EQRaceID == 0)
@@ -653,8 +653,8 @@ void EverQuestMod::ApplyIllusionGearDisplayOnFormAuraApply(Player* player, uint3
 
     // Forms whose EQ race has a character model version render dressed through the mirror image packet
     // MergedWorlds (Nathan 2026-11-22): the character's own sex: a male tagged druid form loaded ahead of the guise on login dressed a female
-    // character's guise as the male model
-    illusionState->CharacterEntry = GetIllusionCharacterForRaceAndGender(GetSpellDataForSpellID(formSpellID).IllusionFormEQRaceID, player->GetNativeGender());
+    // character's guise as the male model.  Research 18 chunk 18.5: the EverQuest identity's gender (world 5's), the native one for an older character
+    illusionState->CharacterEntry = GetIllusionCharacterForRaceAndGender(GetSpellDataForSpellID(formSpellID).IllusionFormEQRaceID, GetEQIdentityGender(player));
     illusionState->CharacterUsingAltDisplay = false;
     illusionState->CharacterGearSignature = 0;
 

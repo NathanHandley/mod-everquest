@@ -527,7 +527,18 @@ void EverQuestMod::HandleNorrathClassActivatedForPlayer(Player* player, uint8 sl
     // switch's refresh (RefreshPlayerAfterSecondaryClassChange), through the class list
     if (firstTime == true && (slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_PRIMARY)
         && PlayerClassStartItemWOWIDsByEQClassID.find(uint8(cls.id)) != PlayerClassStartItemWOWIDsByEQClassID.end())
+    {
+        // Research 18 chunk 18.5 (design check F1): the first login of a set made at creation already gave this class its start items (OnPlayerLogin's
+        // first-login block, just before the core's Player::ActivateClassesMadeAtCreate), so nothing is owed: a pending class would give an item the player
+        // used, sold or destroyed back at the next login
+        if (WereFirstLoginStartItemsGivenForPlayer(player, uint8(cls.id)) == true)
+        {
+            LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}): EQ class {} activated at the first login, its start items already given this login",
+                player->GetName(), player->GetGUID().GetCounter(), uint32(cls.id));
+            return;
+        }
         SetPendingStartItemEQClassForPlayer(player, uint8(cls.id));
+    }
 }
 
 // The switch engine is done (MWClassSwitchOutcome): the controller cache follows the record; a switch that went through gets the module's share of a
