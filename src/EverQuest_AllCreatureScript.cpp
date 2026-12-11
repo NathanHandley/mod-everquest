@@ -49,32 +49,29 @@ public:
         EverQuest->ProcessHailKillSpawnsForCreature(creature, player);
 
         // Research 34 (34-A3 C3, D1861, 13.M8): an EverQuest guildmaster with no ScriptName gets the paid AA reset on the core's own menu.  A
-        // scripted guildmaster gets it from HandleGossipHello.  Otherwise the core's menu is unchanged
-        if (creature->GetScriptId() == 0 && EverQuestAAMod::GetGuildmasterEQClass(creature) != 0)
-        {
-            uint8 eqClass = EverQuestAAMod::GetGuildmasterEQClass(creature);
-            if (EverQuestAA->CanOfferPaidReset(player, eqClass) == true)
-            {
-                player->PrepareGossipMenu(creature, creature->GetGossipMenuId(), true);
-                EverQuestAA->AddPaidResetGossipItem(player, creature);
-                player->SendPreparedGossip(creature);
-                return true;
-            }
-        }
-        return false;
+        // scripted guildmaster gets it from HandleGossipHello.  Otherwise the core's menu is unchanged.  AA active is tested before the trainer
+        // lookup (review L5), and true is returned only when this menu showed the reset, so later modules' hello hooks run otherwise (L7)
+        if (EverQuestAA->IsActive() == false || creature->GetScriptId() != 0)
+            return false;
+        uint8 eqClass = EverQuestAAMod::GetGuildmasterEQClass(creature);
+        if (eqClass == 0 || EverQuestAA->CanOfferPaidReset(player, eqClass) == false)
+            return false;
+        player->PrepareGossipMenu(creature, creature->GetGossipMenuId(), true);
+        if (EverQuestAA->AddPaidResetGossipItem(player, creature) == false)
+            return false;
+        player->SendPreparedGossip(creature);
+        return true;
     }
 
-    // Research 34 (34-A3 C3, 13.M8): the paid AA reset item, from any creature (scripted or not); the sender alone marks it.  Always handled
-    // here, refused or not, so the core never acts on an item that carries box money
+    // Research 34 (34-A3 C3, 13.M8): the paid AA reset item, from any creature (scripted or not); the sender alone marks it.  With AA active
+    // it is always handled here, refused or not, so the core never acts on an item that carries box money.  With AA off the item can't exist,
+    // so the hook does nothing and leaves sender 1002 to anyone else (review L3)
     bool CanCreatureGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
     {
-        if (sender != EQ_AA_GOSSIP_SENDER_RESET || player == nullptr)
+        if (EverQuest->IsEnabled == false || EverQuestAA->IsActive() == false || player == nullptr)
             return false;
-        if (EverQuest->IsEnabled == false)
-        {
-            CloseGossipMenuFor(player);
-            return true;
-        }
+        if (sender != EQ_AA_GOSSIP_SENDER_RESET)
+            return false;
         EverQuestAA->PerformPaidReset(player, creature, uint8(std::min<uint32>(action, 255)));
         return true;
     }

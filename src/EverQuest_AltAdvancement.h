@@ -234,6 +234,8 @@ public:
     bool ClientAsked = false;                       // 13.M6: the client sent a 0x57A this session (C5 pushes nothing before)
     bool CapLineShown = false;                      // D1971: the unspent-cap line, once a login (C2)
     bool HeldLineShown = false;                     // D1982: the "held until" lines, once a login (C3)
+    uint8 ShownResetEQClass = 0;                    // Review L4: the paid reset last put in a gossip menu (0 none) and the price it showed;
+    uint32 ShownResetPrice = 0;                     // the select charges exactly that, or refuses and shows the menu again
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
 };

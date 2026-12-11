@@ -34,6 +34,7 @@
 #include "WorldSession.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace
 {
@@ -88,36 +89,25 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
     }
     std::string className = GetEQClassStringFromID(eqClass);
     uint8 slot = GetBuyingSlotForEQClass(player, eqClass);
-    if (slot == MAX_MW_CLASS_SLOTS)
-    {
-        message = fmt::format("Your {} is not seated as your Primary, Secondary or Bonus class.", className);
-        return EQ_AA_APPLY_NOT_SEATED;
-    }
-    if (force == false)
-    {
-        if (player->IsAlive() == false || player->IsInCombat() == true || player->InBattleground() == true || player->InArena() == true)
-        {
-            message = "You can only learn alternate abilities while alive, out of combat, and outside battlegrounds and arenas.";
-            return EQ_AA_APPLY_COMBAT;
-        }
-    }
     SyncAALevelPoints(player, "buy");
     EverQuestAAPlayerState* state = GetPlayerState(player);
     auto classIt = state->Classes.find(uint32(eqClass));
-    if (state->Loaded == false || classIt == state->Classes.end())
-    {
-        message = fmt::format("Your {} has no ability points yet.", className);
-        return EQ_AA_APPLY_POINTS;
-    }
-    EverQuestAAClassState& classState = classIt->second;
+    bool hasRecord = state->Loaded == true && classIt != state->Classes.end();
 
-    // The scratch copy: every bought rank counts for tiers and prerequisites, held or not (D1982)
-    std::vector<EverQuestAARankRow> scratch = classState.Ranks;
-    int64 unspent = classState.GetUnspentPoints();
+    // D1981's staged order (review L1): the per-rank tests (live with a slot, next rank, tier, prerequisite, points) first, then alive and out
+    // of combat, then seated, so the result code is the spec's.  The scratch copy: every bought rank counts for tiers and prerequisites, held
+    // or not (D1982).  With no record the set is checked against no ranks and no points
+    std::vector<EverQuestAARankRow> scratch;
+    int64 unspent = 0;
+    if (hasRecord == true)
+    {
+        scratch = classIt->second.Ranks;
+        unspent = classIt->second.GetUnspentPoints();
+    }
     uint32 nextSeq = 1;
     for (EverQuestAARankRow const& row : scratch)
         nextSeq = std::max(nextSeq, row.Seq + 1);
-    uint8 levelTaken = player->GetClassSpellGateLevel(slot);
+    uint8 levelTaken = slot != MAX_MW_CLASS_SLOTS ? player->GetClassSpellGateLevel(slot) : 0;
     uint32 now = uint32(GameTime::GetGameTime().count());
     std::vector<EverQuestAARankRow> added;
 
@@ -178,7 +168,10 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
             }
             if (unspent < 1)
             {
-                message = fmt::format("You do not have enough ability points for {} (rank {}).", abilityName, uint32(request.Rank));
+                if (hasRecord == false)
+                    message = fmt::format("Your {} has no ability points yet.", className);
+                else
+                    message = fmt::format("You do not have enough ability points for {} (rank {}).", abilityName, uint32(request.Rank));
                 return EQ_AA_APPLY_POINTS;
             }
         }
@@ -192,6 +185,29 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
         added.push_back(row);
         --unspent;
     }
+    if (force == false)
+    {
+        if (player->IsAlive() == false || player->IsInCombat() == true || player->InBattleground() == true || player->InArena() == true)
+        {
+            message = "You can only learn alternate abilities while alive, out of combat, and outside battlegrounds and arenas.";
+            return EQ_AA_APPLY_COMBAT;
+        }
+    }
+    if (slot == MAX_MW_CLASS_SLOTS)
+    {
+        message = fmt::format("Your {} is not seated as your Primary, Secondary or Bonus class.", className);
+        return EQ_AA_APPLY_NOT_SEATED;
+    }
+    if (hasRecord == false)
+    {
+        message = fmt::format("Your {} has no ability points yet.", className);
+        return EQ_AA_APPLY_POINTS;
+    }
+    EverQuestAAClassState& classState = classIt->second;
+    // Review L6: a GM's force never drives unspent below 0.  The shortfall is added to gm_points (the same whole-row upsert below), so the
+    // forced ranks carry their own points
+    if (unspent < 0)
+        classState.GMPoints = int32(std::min<int64>(int64(classState.GMPoints) - unspent, int64(std::numeric_limits<int32>::max())));
 
     // Applied: memory first, then one transaction (the rank rows and the whole state row, 13.M3)
     if (classState.Ranks.empty() == true)
@@ -244,7 +260,7 @@ void EverQuestAAMod::ComputeRanksInEffect(Player* player, EverQuestAAClassState 
         if (budget != EQ_AA_BUDGET_ALL && counted > budget)
         {
             if (heldRows != nullptr)
-                heldRows->push_back(std::make_pair(row, uint8(std::min<uint32>(counted + 1, 255))));
+                heldRows->push_back(std::make_pair(row, uint8(std::min<uint32>(std::min<uint32>(counted + 1, uint32(classState.LevelSeen)), 255))));
             continue;
         }
         uint8& live = liveRanks[row.AAID];
