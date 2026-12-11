@@ -831,7 +831,12 @@ void EverQuestMod::HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vect
     // The settings row is cached from the character's last time in the world, and these change it underneath
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        ActivePlayerClassControllerDataByGUID.erase(guid);
+        unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
+        if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
+        {
+            NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
+            ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
+        }
     }
     CharacterCacheEntry const* characterEntry = sCharacterCache->GetCharacterCacheByGuid(guid);
     if (characterEntry == nullptr)
@@ -938,7 +943,12 @@ void EverQuestMod::HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, ui
     // The settings row is cached from the character's last time in the world, and this changes it underneath
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        ActivePlayerClassControllerDataByGUID.erase(guid);
+        unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
+        if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
+        {
+            NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
+            ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
+        }
     }
     uint32 lowGuid = guid.GetCounter();
     QueryResult queryResult = CharacterDatabase.Query("SELECT eqRace, issuedIllusionItemId, illusionFaceId FROM mod_everquest_character_settings WHERE guid = {}", lowGuid);

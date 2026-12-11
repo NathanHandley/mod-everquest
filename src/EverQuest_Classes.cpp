@@ -171,7 +171,10 @@ EverQuestPlayerControllerData* EverQuestMod::GetOrLoadActivePlayerClassControlle
     LoadDeathPetTalentLevelsForPlayerGUID(player->GetGUID().GetCounter());
 
     std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-    return &ActivePlayerClassControllerDataByGUID.emplace(player->GetGUID(), loadedControllerData).first->second;
+    std::pair<unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator, bool> emplaced = ActivePlayerClassControllerDataByGUID.emplace(player->GetGUID(), loadedControllerData);
+    if (emplaced.second == true)
+        NoteControllerMentorshipRoleChange(EQ_MENTORSHIP_ROLE_NONE, loadedControllerData.MentorshipRole);   // T799: a tether a crash left on
+    return &emplaced.first->second;
 }
 
 // The core's class record is the truth for the secondary EQ class (DESIGN.md B.0, stage 3a-2): its Secondary if that is a Norrath class, else None.
@@ -742,7 +745,12 @@ bool EverQuestMod::PerformPlayerDelete(ObjectGuid guid)
 {
     {
         std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        ActivePlayerClassControllerDataByGUID.erase(guid);
+        unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
+        if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
+        {
+            NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
+            ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
+        }
         MentorshipStatesByPlayerGUID.erase(guid);
         MentorshipRequestsByTargetGUID.erase(guid);
         MentorshipStateCount.store(static_cast<uint32>(MentorshipStatesByPlayerGUID.size()));

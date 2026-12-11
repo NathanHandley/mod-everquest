@@ -1090,6 +1090,15 @@ public:
         EverQuestAA->LoadPlayerState(player);
     }
 
+    // T799: a mentorship lends the unit a level and its experience (the apprentice's up, the mentor's down); the core takes the own level and
+    // experience for the Primary's class record, peak and spell gate from this, while the character still plays at the borrowed one.  Answers both
+    bool OnPlayerGetOwnLevel(Player const* player, uint8& ownLevel, uint32& ownXP) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return false;
+        return EverQuest->TryGetMentorshipOwnLevelForPlayer(player, ownLevel, ownXP);
+    }
+
     // Research 34 (34-A3, 13.M3): each changed EverQuest AA state row, as a whole-row upsert, in the transaction the core hands over (the character
     // save, or any SaveGoldToDB's)
     void OnPlayerSaveCharacterValues(Player* player, CharacterDatabaseTransaction trans, PlayerSaveValues& /*values*/) override

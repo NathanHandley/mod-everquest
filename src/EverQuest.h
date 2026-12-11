@@ -2511,6 +2511,7 @@ public:
     unordered_map<ObjectGuid, EverQuestMentorshipState> MentorshipStatesByPlayerGUID;
     unordered_map<ObjectGuid, EverQuestMentorshipRequest> MentorshipRequestsByTargetGUID;
     std::atomic<uint32> MentorshipStateCount{ 0 };
+    std::atomic<uint32> MentorshipControllerRoleCount{ 0 }; // T799: controller cache entries with a mentorship role (a live tether's, or one a crash left on until the login restore), so TryGetMentorshipOwnLevelForPlayer costs nothing while there are none
     std::atomic<uint32> HarmonyAuraCreatureCount{ 0 }; // Lull auras on creatures anywhere, so the assist checks cost nothing while there are none
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitHasteAuraEffect>>> EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitAttackPowerAuraEffect>>> EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
@@ -3530,6 +3531,8 @@ public:
     uint8 GetMentorshipRoleForPlayerGUID(ObjectGuid playerGUID);
     bool IsPlayerMentorshipLevelAdjusted(Player* player);
     bool TryGetMentorshipRealLevelForPlayer(Player const* player, uint8& outRealLevel);
+    bool TryGetMentorshipOwnLevelForPlayer(Player const* player, uint8& outOwnLevel, uint32& outOwnExperience); // T799: the core's OnPlayerGetOwnLevel
+    void NoteControllerMentorshipRoleChange(uint8 oldRole, uint8 newRole); // T799: keeps MentorshipControllerRoleCount
     void AdjustTalentPointsForHeldLevel(Player const* player, uint32& talentPointsForLevel);
     void AdjustPetTalentPointsForHeldLevel(Pet* pet, uint8 level, uint8& talentPointsForLevel);
     bool IsQuestBlockedByMentorshipForPlayer(Player* player, Quest const* quest);
