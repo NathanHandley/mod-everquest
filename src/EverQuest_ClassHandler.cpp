@@ -33,7 +33,9 @@
 using namespace std;
 
 // Norrath's class rules for the core's class system (MWClasses.h MWClassWorldHandler; MWDevNotes\DESIGN.md appendix B.2).  An EQ class owns:
-// - the spells of its rows in mod_everquest_playerautolearnspells (whatever their race and WoW class filters, which only say who learns them);
+// - the spells of its rows in mod_everquest_playerautolearnspells (whatever their race, WoW class and reqspell filters, which only say who learns them);
+//   since 27-T2/27-T3 (research 27) the abilities its guildmaster sells are not autolearn rows: the core owns those through the type-4 trainer's rows
+//   (MWClassMgr::BuildWorldClassTrainerOwnership, TRAINER level rows), so nothing here adds them;
 // - the spells it learns from a class scroll (ScrollLearnLevelByEQClassIDBySpellID: the scroll items limited to that class, AllowedEQClassMask);
 // - its disciplines (mod_everquest_discipline.EQClassID);
 // - its class aura spells (the EQ_CLASSAURA_* spell types named for the class: its passive, its aura and the procs and toggles of it);
@@ -352,7 +354,7 @@ public:
             {
                 autoLearnRaces.insert(autoLearnSpell.RaceID);
                 autoLearnRacesByClassSpell[make_pair(classPair.first, autoLearnSpell.SpellID)].insert(autoLearnSpell.RaceID);
-                if (autoLearnSpell.WOWClassID != 0)
+                if (autoLearnSpell.WOWClassID != 0 || autoLearnSpell.ReqSpellID != 0)   // a WoW class or a required spell (27-T3): conditional
                     autoLearnByWowClass.insert(make_pair(classPair.first, autoLearnSpell.SpellID));
             }
         for (auto const& classPair : everQuest->PlayerAutoLearnSpellsByClassID)
