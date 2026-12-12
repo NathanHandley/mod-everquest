@@ -402,13 +402,16 @@ bool EverQuestMod::DoesPlayerMeetGossipRequirements(Player* player, Creature* cr
 }
 
 // 27-T3 (FC1 review B M1): whether the core's menu would offer this creature's trainer to the player (PlayerGossip.cpp GOSSIP_OPTION_TRAINER):
-// a trainer row exists and is valid for the player, which for a world-class trainer (27-T1, type 4) means its class is seated
+// a trainer row exists and is valid for the player, which for a world-class trainer (27-T1, type 4) means its class is seated; and (FC1, Integrator
+// T993, as the core) a world-class trainer with no spells is not offered, so the guildmaster shows its hail text and not an empty trainer window
 static bool IsTrainerOfferedTo(Player const* player, Creature const* creature)
 {
     if (creature->IsTrainer() == false)
         return false;
     Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(creature->GetEntry());
-    return trainer != nullptr && trainer->IsTrainerValidForPlayer(player) == true;
+    if (trainer == nullptr || trainer->IsTrainerValidForPlayer(player) == false)
+        return false;
+    return trainer->IsWorldClass() == false || trainer->GetSpells().empty() == false;
 }
 
 bool EverQuestMod::HandleGossipHello(Player* player, Creature* creature)
