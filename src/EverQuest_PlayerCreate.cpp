@@ -236,7 +236,9 @@ const list<uint32>& EverQuestMod::GetAutoLearnSkillsForClass(uint8 classID)
 void EverQuestMod::LoadAutoLearnSpellsData()
 {
     PlayerAutoLearnSpellsByClassID.clear();
-    QueryResult queryResult = WorldDatabase.Query("SELECT eqclass, race, wowclass, spell, level FROM mod_everquest_playerautolearnspells;");
+    PlayerAutoLearnReqSpellIDs.clear();
+    // reqspell (27-T3): the converter's CREATE has the column since mod version 153 (the table is converter-generated, so no module ALTER)
+    QueryResult queryResult = WorldDatabase.Query("SELECT eqclass, race, wowclass, spell, level, reqspell FROM mod_everquest_playerautolearnspells;");
     if (queryResult)
     {
         do
@@ -248,6 +250,9 @@ void EverQuestMod::LoadAutoLearnSpellsData()
             autoLearnSpell.WOWClassID = fields[2].Get<uint8>();
             autoLearnSpell.SpellID = fields[3].Get<uint32>();
             autoLearnSpell.Level = fields[4].Get<uint8>();
+            autoLearnSpell.ReqSpellID = fields[5].Get<uint32>();
+            if (autoLearnSpell.ReqSpellID != 0)
+                PlayerAutoLearnReqSpellIDs.insert(autoLearnSpell.ReqSpellID);
             PlayerAutoLearnSpellsByClassID[autoLearnSpell.EQClassID].push_back(autoLearnSpell);
         } while (queryResult->NextRow());
     }
@@ -374,6 +379,10 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
                 continue;
             // Only learn once the player has reached the spell's required level
             if (autoLearnLevel < autoLearnSpell.Level)
+                continue;
+            // A row with a required spell (27-T3, D1067) waits until that spell is learned: in the learned record (a gated spell, even while locked) or
+            // the spell map.  Buying it at a trainer re-runs this (OnPlayerLearnSpell), so the follower comes at once
+            if (autoLearnSpell.ReqSpellID != 0 && player->HasLearnedClassSpell(autoLearnSpell.ReqSpellID) == false && player->HasSpell(autoLearnSpell.ReqSpellID) == false)
                 continue;
             if (ConfigSpellDisciplinesEnabled == false && IsDisciplineSpell(autoLearnSpell.SpellID) == true)
                 continue;
