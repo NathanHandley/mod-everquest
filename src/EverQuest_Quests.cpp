@@ -72,6 +72,8 @@
 #include "GridNotifiersImpl.h"
 #include "WorldSessionMgr.h"
 #include "World.h"
+#include "Trainer.h"
+#include "WorldSession.h"
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
@@ -399,6 +401,16 @@ bool EverQuestMod::DoesPlayerMeetGossipRequirements(Player* player, Creature* cr
     return true;
 }
 
+// 27-T3 (FC1 review B M1): whether the core's menu would offer this creature's trainer to the player (PlayerGossip.cpp GOSSIP_OPTION_TRAINER):
+// a trainer row exists and is valid for the player, which for a world-class trainer (27-T1, type 4) means its class is seated
+static bool IsTrainerOfferedTo(Player const* player, Creature const* creature)
+{
+    if (creature->IsTrainer() == false)
+        return false;
+    Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(creature->GetEntry());
+    return trainer != nullptr && trainer->IsTrainerValidForPlayer(player) == true;
+}
+
 bool EverQuestMod::HandleGossipHello(Player* player, Creature* creature)
 {
     if (IsEnabled == false)
@@ -464,6 +476,9 @@ bool EverQuestMod::HandleGossipHello(Player* player, Creature* creature)
     // This menu replaces the one the core would have built, which is where a merchant's shop line normally comes from
     if (creature->IsVendor() == true)
         AddGossipItemFor(player, GOSSIP_ICON_VENDOR, "I want to browse your goods.", EQ_GOSSIP_SENDER_VENDOR, 0);
+    // 27-T3 (FC1 review B M1): ... and a guildmaster's train line, shown only when the core would show it (a world-class trainer needs its class seated)
+    if (IsTrainerOfferedTo(player, creature) == true)
+        AddGossipItemFor(player, GOSSIP_ICON_TRAINER, "I would like to train.", EQ_GOSSIP_SENDER_TRAINER, 0);
     // Research 34 (34-A3 C3, 13.M8): a scripted EverQuest guildmaster's paid AA reset (the select is handled by the all-creature hook)
     EverQuestAA->AddPaidResetGossipItem(player, creature);
     SendGossipMenuFor(player, npcTextID, creature->GetGUID());
@@ -478,6 +493,15 @@ bool EverQuestMod::HandleGossipSelect(Player* player, Creature* creature, uint32
     {
         if (creature->IsVendor() == true)
             player->GetSession()->SendListInventory(creature->GetGUID());
+        else
+            CloseGossipMenuFor(player);
+        return true;
+    }
+    if (sender == EQ_GOSSIP_SENDER_TRAINER)
+    {
+        // Asked again: the menu can be stale by the time the player clicks
+        if (IsTrainerOfferedTo(player, creature) == true)
+            player->GetSession()->SendTrainerList(creature);
         else
             CloseGossipMenuFor(player);
         return true;

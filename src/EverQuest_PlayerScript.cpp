@@ -1416,7 +1416,14 @@ public:
 
     void OnPlayerLearnSpell(Player* player, uint32 spellID) override
     {
-        if (EverQuest->IsEnabled == false || EverQuest->IsDisciplineSpell(spellID) == false)
+        if (EverQuest->IsEnabled == false)
+            return;
+        // 27-T3 (D1067): a spell some autolearn row requires (Piercing Backstab, bought at the Rogue guildmaster) brings its followers now, not at the
+        // next login.  The rows learned here are never required spells themselves, so this does not recurse.  Thread safety: the player's own thread
+        // (the trainer purchase); reads the module's startup tables and the player's own spells, as at the autolearn's other callers
+        if (EverQuest->PlayerAutoLearnReqSpellIDs.count(spellID) != 0)
+            EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
+        if (EverQuest->IsDisciplineSpell(spellID) == false)
             return;
         // A discipline learned in the world joins the tooltips' reuse list
         EverQuest->SendDisciplineReusesToPlayer(player);

@@ -58,7 +58,7 @@ class CharacterCreateInfo;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              152
+#define EQ_MOD_VERSION                              153
 
 // Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8), the core's world numbering (MWWorlds.h).  Its bank and
 // carried set are world 0's (MWWorlds::GetBankWorld)
@@ -414,6 +414,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_QUEST_REACTION_GIVEITEM                  15  // Gossip only, the player is handed an item
 
 #define EQ_GOSSIP_SENDER_VENDOR                     1001 // Marks the 'browse goods' line on a reaction menu, which shares its action numbers with the option IDs
+#define EQ_GOSSIP_SENDER_TRAINER                    1003 // 27-T3 (FC1 review B M1): the 'train' line on a reaction menu (1002 is the AA paid reset)
 
 #define EQ_KILLSPAWN_ACTION_SPAWN                   0
 #define EQ_KILLSPAWN_ACTION_DESPAWN                 1
@@ -1828,6 +1829,7 @@ public:
     uint8 WOWClassID = 0;
     uint32 SpellID = 0;
     uint8 Level = 1;
+    uint32 ReqSpellID = 0;                                  // Learned only once this spell is learned, 0 = none (research 27, 27-T3, D1067: Piercing Backstab (Feral) needs 86922)
 };
 
 class EverQuestForageZoneItem
@@ -2512,6 +2514,7 @@ public:
     bool EQRaceAlignmentTableLoaded = false;
     unordered_map<uint8, list<uint32>> PlayerAutoLearnSkillsByEQClassID;
     unordered_map<uint8, list<EverQuestAutoLearnSpell>> PlayerAutoLearnSpellsByClassID;
+    unordered_set<uint32> PlayerAutoLearnReqSpellIDs;       // Every autolearn row's reqspell: learning one of these re-runs the autolearn (27-T3)
     unordered_map<uint8, vector<uint32>> PlayerClassStartItemWOWIDsByEQClassID;
     unordered_map<uint64, unordered_map<int, vector<Creature*>>> AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID;
     unordered_map<uint32, EverQuestCreatureSpawnPoint> CreatureSpawnPointsByCreatureGUID;
