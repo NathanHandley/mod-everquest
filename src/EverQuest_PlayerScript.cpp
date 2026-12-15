@@ -34,7 +34,6 @@
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
 
-#include <cmath>
 #include <list>
 #include <map>
 #include <vector>
@@ -1126,7 +1125,10 @@ public:
         // EverQuest.AA.BonusSharePercent of it.  The Primary's and the Secondary's amounts are already theirs (the top branch, the 50% feed's rest)
         if (slot == MW_CLASS_SLOT_BONUS)
         {
-            xp = uint32(std::llround(double(xp) * double(EverQuest->ConfigAABonusSharePercent) / 100.0));
+            // Rounded as the core's 50% feed (MWExperience::RoundCredit: nearest, at least 1 while the share is above 0)
+            if (EverQuest->ConfigAABonusSharePercent == 0)
+                return;
+            xp = uint32(std::min<uint64>(MWExperience::RoundCredit(double(xp) * double(EverQuest->ConfigAABonusSharePercent) / 100.0, true), 0xFFFFFFFFu));
             if (xp == 0)
                 return;
         }
