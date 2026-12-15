@@ -834,12 +834,14 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
         levelByEQClassID[currentSecondClass] = player->GetUnclampedLevel();
 
     // Format (after the "EQCLASS\t" prefix the 3.3.5 client strips):
-    //   H|<baseId>|<baseName>|<currentSecondId>|<nextSecondId>|<expPoolCurrent>|<expPoolMax>
+    //   H|<baseId>|<baseName>|<currentSecondId>|<nextSecondId>|<owed>|<owed>
+    //   (feed50: the pool no longer fills; the two old pool fields stay for a client from before research 37 D1967, both the balance still owed to the
+    //   Secondary, 0 once spent.  Today's client reads only the first five)
     //   ~R|<id>|<name>|<level>|<changecmd>   (one per row: None first, then each eligible secondary class)
     std::ostringstream payload;
     payload << "H|" << uint32(displayPrimaryEQClassID) << "|" << GetEQClassStringFromID(displayPrimaryEQClassID)
             << "|" << uint32(currentSecondClass) << "|" << uint32(nextSecondClass)
-            << "|" << GetSecondaryExpPoolForPlayer(player) << "|" << ConfigSecondaryExpPoolMaxPooled;
+            << "|" << GetSecondaryExpPoolForPlayer(player) << "|" << GetSecondaryExpPoolForPlayer(player);
 
     for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {
@@ -866,21 +868,6 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
     }
 
     std::string addonMessage = "EQCLASS\t" + payload.str();
-    WorldPacket data;
-    ChatHandler::BuildChatPacket(data, CHAT_MSG_SYSTEM, LANG_ADDON, nullptr, nullptr, addonMessage);
-    player->SendDirectMessage(&data);
-}
-
-// Pushes a live secondary-experience-pool update to the client "(+X exp added to exp pool)"
-// Payload (after the "EQEXPPOOL\t" prefix): <gainedExp>|<poolCurrent>|<poolMax>
-void EverQuestMod::SendExpPoolAddonMessageToPlayer(Player* player, uint32 gainedExp)
-{
-    if (player == nullptr)
-        return;
-
-    std::string addonMessage = "EQEXPPOOL\t" + std::to_string(gainedExp) + "|"
-        + std::to_string(GetSecondaryExpPoolForPlayer(player)) + "|"
-        + std::to_string(ConfigSecondaryExpPoolMaxPooled);
     WorldPacket data;
     ChatHandler::BuildChatPacket(data, CHAT_MSG_SYSTEM, LANG_ADDON, nullptr, nullptr, addonMessage);
     player->SendDirectMessage(&data);

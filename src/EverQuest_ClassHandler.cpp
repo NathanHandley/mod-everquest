@@ -727,19 +727,26 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
     MWActiveClass const& secondary = player->GetSecondaryClass();
     if (player->GetClassSet().loaded == false || secondary.IsSet() == false)
     {
-        refusalOut = "You have no secondary class for your secondary bonus experience pool to go to.";
+        refusalOut = "no Secondary seated";
         return 0;
     }
     if (controllerData.SecondaryExpPool == 0)
     {
-        refusalOut = "Your secondary bonus experience pool is empty.";
+        refusalOut = "nothing owed";
+        return 0;
+    }
+    // feed50: the pool was filled from a stock (EverQuest or WoW) Primary's kills, so it goes to a Secondary on the stock curve only (Norrath or
+    // Azeroth); while another world's set is seated (Midgard, Primal Earth) it waits
+    if (secondary.cls.world != MW_WORLD_NORRATH && secondary.cls.world != MW_WORLD_AZEROTH)
+    {
+        refusalOut = "the Secondary seated is another game's";
         return 0;
     }
     std::string className = sMWClassMgr->GetClassName(secondary.cls);
     uint8 maxLevel = Player::GetClassMaxLevel(secondary.cls);
     if (player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) >= maxLevel)
     {
-        // Research 34 (34-A3 C2, D1856 3): at its top the whole pool goes to the Secondary's EverQuest AA, when it earns AA now; else today's refusal
+        // Research 34 (34-A3 C2, D1856 3): at its top the whole pool goes to the Secondary's EverQuest AA, when it earns AA now; else it waits
         if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, nullptr, nullptr, true) == true)
         {
             uint32 pooled = controllerData.SecondaryExpPool;
@@ -754,25 +761,35 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
                 *toAAOut = pooled;
             return pooled;
         }
-        refusalOut = Acore::StringFormat("Your {} is already level {}, the highest it can reach.", className, uint32(maxLevel));
+        refusalOut = Acore::StringFormat("the {} is at level {} and earns no AA now", className, uint32(maxLevel));
         return 0;
     }
 
     // MW-DEV chunk 10.12's fix batch (review N2): the core gives no class experience while the set does not fit the place stood on; the pool keeps it
     if (player->DoesClassSetFitHere() == false)
     {
-        refusalOut = Acore::StringFormat("Your {} cannot take experience until your classes fit this place, so your secondary bonus experience pool keeps it for later.", className);
+        refusalOut = "the class set does not fit this place";
+        return 0;
+    }
+    // feed50 (Lane Core's AppendClassRecordSave contract): the Secondary's new level and experience are written with the lowered pool in one
+    // transaction, through an upsert of the record's progress columns only, so its record row must already be in the database (a Secondary loaded
+    // at login has one; one seated for the first time this session gets it at its first save, and the spend waits for then)
+    if (QueryResult saved = CharacterDatabase.Query("SELECT 1 FROM `mw_character_class` WHERE `guid` = {} AND `world` = {} AND `class_key` = {}",
+        player->GetGUID().GetCounter(), uint32(secondary.cls.world), uint32(secondary.cls.id)); !saved)
+    {
+        refusalOut = "the Secondary's record is not saved yet";
         return 0;
     }
     uint32 spent = player->GiveClassXP(MW_CLASS_SLOT_SECONDARY, controllerData.SecondaryExpPool);
     if (spent == 0)
     {
-        refusalOut = Acore::StringFormat("Your {} could not take any experience from your secondary bonus experience pool.", className);
+        refusalOut = Acore::StringFormat("the {} took none", className);
         return 0;
     }
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
     controllerData.SecondaryExpPool -= std::min(spent, controllerData.SecondaryExpPool);
     // Research 34 (34-A3 C2, D1856 3): GiveClassXP took less because the Secondary reached its top: the rest goes to its EverQuest AA.  Its level
-    // points were paid by the level change (HandleNorrathClassLevelChangedForPlayer).  Any other reason leaves the rest in the pool
+    // points were paid by the level change (HandleNorrathClassLevelChangedForPlayer).  Any other reason leaves the rest owed
     if (controllerData.SecondaryExpPool > 0 && EverQuestAA->IsActive() == true && player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) >= maxLevel &&
         EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, nullptr, nullptr, true) == true)
     {
@@ -782,15 +799,70 @@ uint32 EverQuestMod::SpendSecondaryExpPoolForPlayer(Player* player, std::string&
         spent += rest;
         if (toAAOut != nullptr)
             *toAAOut = rest;
-        // Review M1: the AA row and the emptied pool in one transaction
-        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
         EverQuestAA->AppendSlotClassStateWrite(player, MW_CLASS_SLOT_SECONDARY, trans);
-        AppendSecondaryExpPoolSaveForPlayer(player, trans);
-        CharacterDatabase.CommitTransaction(trans);
-        return spent;
     }
-    SaveSecondaryExpPoolForPlayer(player);
+    // The record, the AA row and the lowered pool in one commit: a crash keeps all or none.  Should the core refuse the record (a switch pending),
+    // the record waits for the character save as before feed50, and the pool still goes down with what the record holds in memory
+    if (player->AppendClassRecordSave(MW_CLASS_SLOT_SECONDARY, trans) == false)
+        LOG_WARN("module.EverQuest", "Secondary pool spend: {} ({}): the core did not write the {}'s record in the spend's transaction; it waits for the character save",
+            player->GetName(), player->GetGUID().GetCounter(), className);
+    AppendSecondaryExpPoolSaveForPlayer(player, trans);
+    CharacterDatabase.CommitTransaction(trans);
     return spent;
+}
+
+// feed50: what the retired pool still owes is spent quietly at login, at an identity login's seat and at a class set change; the character is told what
+// moved.  Every refusal keeps the balance for a later try, and it stops at 0
+void EverQuestMod::SpendOwedSecondaryExpPoolForPlayer(Player* player, char const* when)
+{
+    if (IsEnabled == false || player == nullptr || player->IsInWorld() == false || GetSecondaryExpPoolForPlayer(player) == 0)
+        return;
+    std::string refusal;
+    uint32 toAA = 0;
+    uint32 owed = GetSecondaryExpPoolForPlayer(player);
+    uint32 spent = SpendSecondaryExpPoolForPlayer(player, refusal, &toAA);
+    if (spent == 0)
+    {
+        LOG_DEBUG("module.EverQuest", "Secondary pool spend ({}): {} ({}) still owed {}: {}", when, player->GetName(), player->GetGUID().GetCounter(), owed, refusal);
+        return;
+    }
+    std::string className = sMWClassMgr->GetClassName(player->GetSecondaryClass().cls);
+    LOG_INFO("module.EverQuest", "Secondary pool spend ({}): {} ({}): {} of {} owed went to the {} ({} of it to its AA); {} still owed", when, player->GetName(),
+        player->GetGUID().GetCounter(), spent, owed, className, toAA, GetSecondaryExpPoolForPlayer(player));
+    ChatHandler handler(player->GetSession());
+    if (toAA >= spent)
+        handler.PSendSysMessage("Your secondary bonus experience pool is retired: its |cff4CFF00{}|r experience went to your |cff4CFF00{}|r's Alternate Advancement.", spent, className);
+    else if (toAA > 0)
+        handler.PSendSysMessage("Your secondary bonus experience pool is retired: its |cff4CFF00{}|r experience went to your |cff4CFF00{}|r, |cff4CFF00{}|r of it to its Alternate Advancement.",
+            spent, className, toAA);
+    else
+        handler.PSendSysMessage("Your secondary bonus experience pool is retired: its |cff4CFF00{}|r experience went to your |cff4CFF00{}|r.", spent, className);
+    SendClassInfoAddonMessageToPlayer(player);
+}
+
+// O-315 (T957/T958; Lane Core's note section 2): a seated EverQuest Secondary below its level top, or a seated EverQuest Secondary or Bonus at its level top
+// and below its AA top (AA on), can still use experience.  A mentorship's level adjustment shares nothing (the veto), so it answers no.  A query only
+bool EverQuestMod::CanUseExperienceAtMaxForPlayer(Player const* constPlayer)
+{
+    if (IsEnabled == false || constPlayer == nullptr || constPlayer->GetClassSet().loaded == false)
+        return false;
+    Player* player = const_cast<Player*>(constPlayer);   // the AA and mentorship reads take Player*; nothing is written
+    if (IsPlayerMentorshipLevelAdjusted(player) == true)
+        return false;
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    if (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH)
+    {
+        if (player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) < Player::GetClassMaxLevel(secondary.cls))
+            return true;
+        if (EverQuestAA->IsActive() == true && EverQuestAA->IsClassAtAATop(player, MW_CLASS_SLOT_SECONDARY) == false)
+            return true;
+    }
+    // The Bonus has no level of its own: it earns AA only (O-210), while the Primary is at its top, which is the case asked about
+    MWActiveClass const& bonus = player->GetBonusClass();
+    if (bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && EverQuestAA->IsActive() == true &&
+        EverQuestAA->IsClassAtAATop(player, MW_CLASS_SLOT_BONUS) == false)
+        return true;
+    return false;
 }
 
 // MergedWorlds class system (stage 3b-1, TODO T29): the death-held talent level is the Primary's, on its class record (Player::GetClassTalentHoldLevel),

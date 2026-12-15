@@ -111,7 +111,6 @@ public:
             { "change",      HandleMultiClassChangeClass,       SEC_PLAYER, Console::No },
             { "info",        HandleMultiClassInfo,              SEC_PLAYER, Console::No },
             { "uiinfo",      HandleMultiClassUIInfo,            SEC_PLAYER, Console::No },
-            { "poolspend",   HandleSecondaryExpPoolSpend,       SEC_PLAYER, Console::No },
         };
 
         static ChatCommandTable adventurerCommandTable =
@@ -1485,39 +1484,6 @@ public:
 
         // Pushes the current EQ class state to the client UI (the EQ Class character tab) as an addon message
         EverQuest->SendClassInfoAddonMessageToPlayer(handler->GetPlayer());
-        return true;
-    }
-
-    static bool HandleSecondaryExpPoolSpend(ChatHandler* handler, const char* /*args*/)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        if (EverQuest->IsInGameIdentityForm(player) == true)
-        {
-            handler->PSendSysMessage("Your secondary bonus experience pool can't be used while you are in another world's form.");
-            return true;
-        }
-        // The pool goes to the secondary class's own level (MW-DEV stage 3b-1), never to the character's
-        std::string refusal;
-        uint32 toAA = 0;
-        uint32 spent = EverQuest->SpendSecondaryExpPoolForPlayer(player, refusal, &toAA);
-        // Research 34 (34-A3 C2, review L8): what went to the class's Alternate Advancement is named as such
-        if (spent > 0 && toAA >= spent)
-            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool to your |cff4CFF00{}|r's Alternate Advancement.", spent,
-                sMWClassMgr->GetClassName(player->GetSecondaryClass().cls));
-        else if (spent > 0 && toAA > 0)
-            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool to your |cff4CFF00{}|r, |cff4CFF00{}|r of it to its Alternate Advancement.",
-                spent, sMWClassMgr->GetClassName(player->GetSecondaryClass().cls), toAA);
-        else if (spent > 0)
-            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool to your |cff4CFF00{}|r.", spent,
-                sMWClassMgr->GetClassName(player->GetSecondaryClass().cls));
-        else
-            handler->PSendSysMessage("{}", refusal.empty() == true ? std::string("No experience could be applied from your secondary bonus experience pool.") : refusal);
-
-        // Refresh the EQ Class UI so the pool readout (and the experience bar) reflect the spend
-        EverQuest->SendClassInfoAddonMessageToPlayer(player);
         return true;
     }
 

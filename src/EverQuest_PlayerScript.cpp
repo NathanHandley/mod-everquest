@@ -16,6 +16,7 @@
 
 #include "Chat.h"
 #include "Group.h"
+#include "MWExperience.h"
 #include "ObjectAccessor.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
@@ -446,8 +447,6 @@ public:
         if (experienceBarCapped == true)
             EverQuest->AddCappedAnchorExperienceForPlayer(player, amount);
 
-        AddSecondaryExpPoolForKill(player, amount, victim, xpSource);
-
         // Nothing is left for Player::GiveXP to apply to a capped bar, and handing it the real amount would only print an experience line for nothing
         if (experienceBarCapped == true)
         {
@@ -457,35 +456,17 @@ public:
             if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true)
                 return;
 
+            // feed50 (Nathan 2026-12-15, design item 6): a Primary at its cap still feeds its Secondary 50%.  Player::GiveXP returns at "xp < 1" before
+            // the core's entry once this is zeroed, so the award is reported here, before the zero; primaryTakes false (the Primary is not paid it).
+            // The core's guards (dead, no XP, set not fitting, the vetoes: the mentorship one below) still run there
+            if (amount > 0)
+                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim, false });
+
             // The core feeds a hunter pet out of this same amount once the hook returns, so the pet's share is handed over before it is zeroed
             if (xpSource == PlayerXPSource::XPSOURCE_KILL)
                 EverQuest->GiveKillExperienceToPetOfPlayer(player, amount);
             amount = 0;
         }
-    }
-
-    void AddSecondaryExpPoolForKill(Player* player, uint32 amount, Unit* victim, uint8 xpSource)
-    {
-        if (EverQuest->ConfigSecondaryExpPoolGainPercent <= 0.0f)
-            return;
-
-        // Pool only fills from creature kills
-        if (xpSource != PlayerXPSource::XPSOURCE_KILL)
-            return;
-        if (victim == nullptr || victim->IsCreature() == false)
-            return;
-
-        // A mentor or an apprentice keeps none of this, so none of it fills the secondary class pool either
-        if (EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
-            return;
-
-        // Nor does another game's character (the Ragnarok Online form), whose kills aren't the EQ classes'
-        if (EverQuest->IsInGameIdentityForm(player) == true)
-            return;
-
-        uint32 added = EverQuest->AddToSecondaryExpPoolForPlayer(player, amount);
-        if (added > 0)
-            EverQuest->SendExpPoolAddonMessageToPlayer(player, added);
     }
 
     void OnPlayerBeforeGetLevelForXPGain(Player const* player, uint8& level) override
@@ -1169,6 +1150,36 @@ public:
         // player's own spells, skills and auras and reads the module config and create data, loaded at startup and never written after: no lock
         EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
         EverQuest->GrantDeathKnightStarterAbilitiesIfNeeded(player);
+
+        // feed50: a Secondary seated by the change takes what the retired pool still owes it (waits while its record isn't saved yet)
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "class set change");
+    }
+
+    // feed50 (design item 8, D1956): a mentor or an apprentice (level adjusted by the mentorship) shares nothing with its Secondary or Bonus, as the
+    // pool's mentorship skip did
+    bool OnPlayerCanEarnClassShare(Player* player, uint8 slot, MWXPAward const& /*award*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+        if ((slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_BONUS) && EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
+            return false;
+        return true;
+    }
+
+    // O-315 (T957/T958): a maxed Primary's quest pays experience, not money, while a seated EverQuest Secondary or Bonus can still use it
+    bool OnPlayerCanUseExperienceAtMax(Player const* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return false;
+        return EverQuest->CanUseExperienceAtMaxForPlayer(player);
+    }
+
+    // feed50: an identity login's seat is settled (its set fits the place entered): what the pool still owes the Secondary is spent
+    void OnPlayerLoginIdentitySeated(Player* player, uint8 /*world*/, WorldLocation& /*spot*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "identity login");
     }
 
     void OnPlayerLogin(Player* player) override
@@ -1198,6 +1209,9 @@ public:
 
         // Put the right light source aura on (or take a stale saved one off) before anyone sees the character
         EverQuest->RefreshCarriedLightForPlayer(player);
+
+        // feed50 (Nathan 2026-12-15): what the retired Secondary experience pool still owes goes to the Secondary (the rest to its AA, as the old spend)
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "login");
 
         // Pick up a character that logged out inside a raid instance
         EverQuest->UpdateRaidLowInstanceStateForPlayer(player);
