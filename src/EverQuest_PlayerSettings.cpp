@@ -172,29 +172,6 @@ uint32 EverQuestMod::GetSecondaryExpPoolForPlayer(Player* player)
     return GetOrLoadActivePlayerClassControllerData(player)->SecondaryExpPool;
 }
 
-uint32 EverQuestMod::AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp)
-{
-    if (ConfigSecondaryExpPoolGainPercent <= 0.0f)
-        return 0;
-
-    EverQuestPlayerControllerData& controllerData = *GetOrLoadActivePlayerClassControllerData(player);
-
-    uint32 gain = static_cast<uint32>(static_cast<float>(grantedExp) * (ConfigSecondaryExpPoolGainPercent * 0.01f));
-    if (gain == 0)
-        return 0;
-
-    // Clamp to the configured maximum pool size
-    if (controllerData.SecondaryExpPool >= ConfigSecondaryExpPoolMaxPooled)
-        return 0;
-    uint32 room = ConfigSecondaryExpPoolMaxPooled - controllerData.SecondaryExpPool;
-    if (gain > room)
-        gain = room;
-
-    controllerData.SecondaryExpPool += gain;
-    SaveSecondaryExpPoolForPlayer(player);
-    return gain;
-}
-
 // 34-A3 C2 (review M1): the pool's row in the caller's transaction, beside the AA row its credit changed
 void EverQuestMod::AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans)
 {

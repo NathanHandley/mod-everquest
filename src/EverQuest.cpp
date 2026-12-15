@@ -178,8 +178,6 @@ EverQuestMod::EverQuestMod() :
     ConfigCreatureWorldBossKillAnnouncementEnabled(true),
     ConfigIllusionGearRefreshTimeInMS(1000),
     ConfigShowClassMessageOnLogin(true),
-    ConfigSecondaryExpPoolGainPercent(25.0f),
-    ConfigSecondaryExpPoolMaxPooled(1000000),
     ConfigPlayerLevelCap(0),
     ConfigExperienceBurningCrusadeBaseCreatureLevel(0),
     ConfigExperienceNorthrendBaseCreatureLevel(0),
@@ -628,8 +626,6 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigShowClassMessageOnLogin = sConfigMgr->GetOption<bool>("EverQuest.ShowClassMessageOnLogin", true);
 
     // Secondary Experience Pool
-    ConfigSecondaryExpPoolGainPercent = sConfigMgr->GetOption<float>("EverQuest.SecondaryExpPool.GainPercent", 25);
-    ConfigSecondaryExpPoolMaxPooled = sConfigMgr->GetOption<uint32>("EverQuest.SecondaryExpPool.MaxPooled", 1000000);
 
     // Player Level Cap
     ConfigPlayerLevelCap = sConfigMgr->GetOption<uint32>("EverQuest.Player.LevelCap", 0);
