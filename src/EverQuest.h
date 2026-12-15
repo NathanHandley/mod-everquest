@@ -2290,7 +2290,7 @@ public:
     int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
     float ConfigAAExperiencePerPointRate = 1.0f;    // D1970: the price of a point past the top is the last level's experience times this
     uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
-    uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
+    uint32 ConfigAABonusSharePercent = 50;          // D1999: the Bonus's AA share of the raw award at the Primary's top (OnPlayerGiveXPToProgression)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;

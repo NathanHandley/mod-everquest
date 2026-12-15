@@ -957,7 +957,7 @@ EverQuest.ShowClassMessageOnLogin = True
 #
 # 	EverQuest.AA.BonusSharePercent
 #		The Bonus class's share of the character's experience gains, as AA experience once its played
-#       level is at its class's top.  Not used yet: it waits for the Bonus share call (research 37).
+#       level is at its class's top, of each award the Primary takes while it is at its own top (0 to 100).
 #	Default: 50
 #
 # 	EverQuest.AA.GrantReachedLevelsAtFirstLogin

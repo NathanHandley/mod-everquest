@@ -34,6 +34,7 @@
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
 
+#include <cmath>
 #include <list>
 #include <map>
 #include <vector>
@@ -1121,8 +1122,16 @@ public:
         if (EverQuest->IsEnabled == false || EverQuestAA->IsActive() == false)
             return;
 
+        // The Bonus (D1999, answer 7): the core hands it the award's raw amount while the Primary is at its top; its AA takes
+        // EverQuest.AA.BonusSharePercent of it.  The Primary's and the Secondary's amounts are already theirs (the top branch, the 50% feed's rest)
+        if (slot == MW_CLASS_SLOT_BONUS)
+        {
+            xp = uint32(std::llround(double(xp) * double(EverQuest->ConfigAABonusSharePercent) / 100.0));
+            if (xp == 0)
+                return;
+        }
         if (EverQuestAA->WillCreditAA(player, slot, victim, nullptr, true) == true)
-            EverQuestAA->CreditAAExperience(player, slot, xp, "experience at the top");
+            EverQuestAA->CreditAAExperience(player, slot, xp, slot == MW_CLASS_SLOT_BONUS ? "the Bonus's share at the top" : "experience at the top");
     }
 
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
