@@ -37,6 +37,7 @@
 #include "LootMgr.h"
 #include "Mail.h"
 #include "MWClasses.h"
+#include "MapWorlds.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -638,6 +639,12 @@ void EverQuestMod::EnforceWorldDomainAtLogin(Player* player)
 
     // Landing in Norrath is the whole point, so there is nothing to undo
     if (IsMapIDAnEverQuestMap(arrivalMapID) == true)
+        return;
+
+    // Only a landing in Azeroth (the core's fallback: a home bind or a start) is undone.  A landing in another world (Midgard, Primal Earth, any
+    // later one) is a login by that world's identity (MW-DEV 18.19), and the core put the character there on purpose: pulling it back to Norrath
+    // would cut that login short.  Keyed on the arrival map's world, not the identity asked for, so no world needs listing (Lane CoH's review)
+    if (MapWorlds::GetWorldOfMap(arrivalMapID) != MAP_WORLD_AZEROTH)
         return;
 
     // A ghost is handled off its corpse, which needs no lookup at all, and everything else off the row the character was saved in
