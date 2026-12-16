@@ -457,10 +457,14 @@ public:
                 return;
 
             // feed50 (Nathan 2026-12-15, design item 6): a Primary at its cap still feeds its Secondary 50%.  Player::GiveXP returns at "xp < 1" before
+            // The Integrator's ruling (a), 2026-12-15 (EQ Bonus AA): at the Primary's REAL top (never the LevelCap park, the world clamp or a trial cap)
+            // the award is reported as taken (primaryTakes true), as Player::GiveXP's own entry would have, so the core's Bonus branch hands the Bonus
+            // its top seam; below that real top it stays false.  The Secondary's 50% is the same either way.
             // the core's entry once this is zeroed, so the award is reported here, before the zero; primaryTakes false (the Primary is not paid it).
             // The core's guards (dead, no XP, set not fitting, the vetoes: the mentorship one below) still run there
             if (amount > 0)
-                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim, false });
+                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim,
+                    EverQuest->IsPrimaryAtRealTopForPlayer(player) });
 
             // The core feeds a hunter pet out of this same amount once the hook returns, so the pet's share is handed over before it is zeroed
             if (xpSource == PlayerXPSource::XPSOURCE_KILL)

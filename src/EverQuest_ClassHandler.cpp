@@ -25,7 +25,9 @@
 #include "QueryResult.h"
 #include "SpellMgr.h"
 #include "StringFormat.h"
+#include "World.h"
 #include "WorldPacket.h"
+#include "WorldSession.h"
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
@@ -741,6 +743,19 @@ bool EverQuestMod::CanUseExperienceAtMaxForPlayer(Player const* constPlayer)
         EverQuestAA->IsClassAtAATop(player, MW_CLASS_SLOT_BONUS) == false)
         return true;
     return false;
+}
+
+bool EverQuestMod::IsPrimaryAtRealTopForPlayer(Player* player)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false || player->GetPrimaryClass().IsSet() == false)
+        return false;
+    if (player->IsWorldLevelClamped() == true || IsPlayerReportingLevelCap(player) == true)
+        return false;
+    uint32 top = std::min<uint32>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL), Player::GetClassMaxLevel(player->GetPrimaryClass().cls));
+    if (uint32 trialLevelCap = sWorld->getIntConfig(CONFIG_TRIAL_LEVEL_CAP))
+        if (player->GetSession() != nullptr && player->GetSession()->IsTrialAccount() == true && trialLevelCap < top)
+            return false;
+    return player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY) >= top;
 }
 
 // MergedWorlds class system (stage 3b-1, TODO T29): the death-held talent level is the Primary's, on its class record (Player::GetClassTalentHoldLevel),
