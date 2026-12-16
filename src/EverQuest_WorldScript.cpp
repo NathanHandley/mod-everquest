@@ -16,10 +16,12 @@
 
 #include "Configuration/Config.h"
 #include "MapWorlds.h"
+#include "MWExperience.h"
 #include "MWStandby.h"      // MergedWorlds devops
 #include "ScriptMgr.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
 using namespace std;
@@ -32,6 +34,11 @@ public:
     void OnAfterConfigLoad(bool reload) override
     {
         LoadConfigurationAndData(reload);
+
+        // feed50 (Nathan 2026-12-15; research 37 D1965): the Secondary experience pool is retired in this build (it no longer fills; Live's balances are
+        // spent into the Secondary), so the core's 50% Secondary feed may run.  Whether or not the module is on: with it off nothing fills a pool either.
+        // The first declaration wins; a .reload config repeats it harmlessly
+        sMWExperience->DeclareSecondaryPoolRetired("mod-everquest");
 
         // Last, since it depends on whether the module came up
         EverQuest->UpdateRequiredClientDataVersion();
@@ -73,6 +80,7 @@ public:
         EverQuest->LoadItemFocusDataFromDB();
         EverQuest->LoadItemWoWToEQSwapData();
         EverQuest->LoadSpellData();
+        EverQuest->LoadSkillCapData();
         EverQuest->LoadSpellMovementCastSnareData();
         EverQuest->LoadIllusionObjectData();
         EverQuest->LoadIllusionCharacterData();
@@ -87,6 +95,7 @@ public:
         EverQuest->LoadPetSilentDisplayData();
         EverQuest->LoadWarderLookData();
         EverQuest->LoadEQRaceStartData();
+        EverQuest->LoadEQRaceAlignmentData();
         EverQuest->LoadDisciplineData();
         EverQuest->LoadTrapData();
         EverQuest->LoadForbiddenAreaData();
@@ -107,6 +116,14 @@ public:
         MW_STANDBY_DEFER("mod-everquest: AlignRaidInstanceResetTimes", EverQuest->AlignRaidInstanceResetTimes());
         EverQuest->LoadZoneTeleportDestinationData();
         EverQuest->LoadFactionData();
+
+        // Research 34 (34-A3): the EverQuest AA catalog, at startup only (13.L8), before the class ownership data below (P-D11: the Norrath handler
+        // names the AA carriers).  Without its tables AA is off with one INFO line; Live has none today
+        EverQuestAA->LoadCatalog(EverQuest->ConfigAAEnable, EverQuest->ConfigAAMaxExpansionID, EverQuest->ConfigMapMaxExpansionID);
+
+        // MergedWorlds class ownership: the Norrath class handler and what the legacy class switch keeps on the character, from the tables above.  The core
+        // freezes them later in this startup (MWClassMgr::BuildClassOwnership), so a reload never comes here
+        EverQuest->RegisterClassOwnershipData();
     }
 
     // The restricted map sweep runs here rather than on a map thread, since it has to look at every online
@@ -161,8 +178,15 @@ public:
         // What a song chains into comes from spell_linked_spell, which the core loads well after the module config does
         EverQuest->LoadBardSongEffectSpellIDs();
 
+        // The EverQuest AA catalog's spells and carriers are checked against the spell store, which is loaded now (findings only, P-D4)
+        EverQuestAA->ResolveCatalogSpells();
+
         // Which spells keep a damage over time copy per caster depends on the spells they chain and on every one's finished spell attributes
         EverQuest->BuildPerCasterDoTSpells();
+
+        // Research 38-B, O-278: how many EQ melee and ranged abilities (Bash, Slam, Piercing Backstab...) the item focus switch covers
+        LOG_INFO("module.EverQuest", ">> EverQuest item focus: {} EQ melee or ranged abilities (Bash, Slam, Piercing Backstab...; not the research 38 skills), which {} take an item focus (EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities)",
+            EverQuest->ItemFocusMeleeAbilityCount, EverQuest->ConfigCombatSkillsItemFocusExcludesMeleeAbilities == true ? "don't" : "still");
 
         // Gate spells are found by their spell effects, so the spell store has to be loaded first
         EverQuest->LoadGateSpellIDs();

@@ -29,7 +29,9 @@
 #include "Player.h"
 #include "Chat.h"
 #include "MoveSplineInitArgs.h"
+#include "MWWorlds.h"
 
+#include <array>
 #include <string>
 #include <list>
 #include <map>
@@ -52,13 +54,15 @@ class AuraApplication;
 class WorldPacket;
 class ByteBuffer;
 class EQZoneMap;
+class CharacterCreateInfo;
 struct AreaTrigger;
 struct BuildValuesCachePosPointers;
 
-#define EQ_MOD_VERSION                              151
+#define EQ_MOD_VERSION                              153
 
-// Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8).  A map world only: its bank and carried set are world 0's
-#define EVERQUEST_MAP_WORLD                         5
+// Norrath's world id in the core's map worlds (MapWorlds.h; E:\MW\SHARED.md section 8), the core's world numbering (MWWorlds.h).  Its bank and
+// carried set are world 0's (MWWorlds::GetBankWorld)
+#define EVERQUEST_MAP_WORLD                         MW_WORLD_NORRATH
 
 #define EQ_CLIENT_DATA_VERSION_MASK                 0x00FFFFFF // The client data version CMSG_AUTH_SESSION carries; its high byte is the client's optional content (mod-rowow)
 
@@ -107,6 +111,7 @@ struct BuildValuesCachePosPointers;
 
 // The converter writes no expansion setting, so a Shadows of Luclin server is told apart by its zones: the converter leaves out every zone past its expansion
 #define EQ_EXPANSION_ID_SHADOWS_OF_LUCLIN           3
+#define EQ_EXPANSION_ID_PLANES_OF_POWER             4   // The converter's GENERATE_EQ_EXPANSION_ID numbering (0 Classic ... 4 Planes of Power)
 
 #define EQ_MOVEMENT_CAST_SNARE_DURATION_BUFFER_IN_MS 2000 // How much longer than the remaining cast time the casting slow is given, so a pushed-back cast keeps it
 
@@ -173,26 +178,47 @@ struct BuildValuesCachePosPointers;
 #define EQ_EQCLASS_ENCHANTER                        14
 #define EQ_EQCLASS_BEASTLORD                        15
 #define EQ_EQCLASS_HIGHEST_ID                       15 // used by eqadvrestore, needed because "None" is an actual slot
+#define EQ_EQCLASS_ALL_MASK                         ((1u << EQ_EQCLASS_HIGHEST_ID) - 1) // An AllowedEQClassMask naming every EverQuest class (32767)
 
 #define EQ_BASHKICKSTUN_BASE_CHANCE                 45
 #define EQ_BASHKICKSTUN_BASE_CHANCE_ABOVE_LEVEL_60  40
 #define EQ_BASHKICKSTUN_MIN_CHANCE                  2
 #define EQ_BASHKICKSTUN_NPC_IMMUNE_ABOVE_LEVEL      55
+// TAKP Mob::TryBashKickStun (zone/special_attacks.cpp): a Kick stuns only when the kicker is a Warrior of this level or more (research 38-K, Hard Kick)
+#define EQ_KICKSTUN_WARRIOR_MIN_LEVEL               55
+
+// EverQuest combat skills (research 38).  The skill IDs are TAKP's (common/skills.h), as the converter writes them to mod_everquest_spell.EQSkill and
+// mod_everquest_skillcap.skill
+#define EQ_SKILL_ID_DISARM                          16
+#define EQ_SKILL_ID_DRAGON_PUNCH                    21
+#define EQ_SKILL_ID_EAGLE_STRIKE                    23
+#define EQ_SKILL_ID_FLYING_KICK                     26
+#define EQ_SKILL_ID_KICK                            30
+#define EQ_SKILL_ID_ROUND_KICK                      38
+#define EQ_SKILL_ID_TIGER_CLAW                      52
+#define EQ_SKILL_CAP_MAX_LEVEL                      65  // TAKP's skill cap table stops at 65
+#define EQ_SKILL_CAP_LUCLIN_MAX_LEVEL               60  // TAKP's Luclin characters stopped at 60, so a Luclin server holds the caps there (D3806a)
+// TAKP's Disarm chance: skill / (max(target offense, 5) x 3) (zone/client_packet.cpp Handle_OP_Disarm)
+#define EQ_DISARM_MIN_TARGET_OFFENSE                5
+#define EQ_DISARM_TARGET_OFFENSE_MULTIPLIER         3
+// TAKP's Flying Kick floor min_dmg = level * 4 / 5 (zone/special_attacks.cpp DoMonkSpecialAttack), in EQ base damage units.  Only used while systemconfigs
+// CombatSkillFlyingKickLevelFloorEnabled is on.  The divisor is Flying Kick's EQ base at full skill (25, +4 at skill 175, common/skills.cpp).
+// DEBT (research 38-B review S2): EQ_FLYINGKICK_FLOOR_EQ_BASE_DAMAGE copies converter config (COMBATSKILL_FLYINGKICK_EQ_BASE_DAMAGE 25 + COMBATSKILL_MONKATTACK_EQ_CAP_BONUS
+// 4).  It must move to a systemconfigs value (a later converter row, mod version 153) before anyone turns the floor on; until then the floor stays off
+#define EQ_FLYINGKICK_FLOOR_LEVEL_NUMERATOR         4
+#define EQ_FLYINGKICK_FLOOR_LEVEL_DENOMINATOR       5
+#define EQ_FLYINGKICK_FLOOR_EQ_BASE_DAMAGE          29
 
 #define EQ_STUN_NPC_IMMUNE_ABOVE_LEVEL              55 // TODO: Consider changing this for 61+ content
 
 // Pre-defined by the WoW core
 #define EQ_DAZE_SPELL_ID                            1604
-#define EQ_DEATHKNIGHT_DEATHGATE_SPELL_ID           50977
-#define EQ_DEATHKNIGHT_RUNEFORGING_SPELL_ID         53428
-#define EQ_DEATHKNIGHT_RUNEFORGING_SKILL_ID         776
 #define EQ_DEATHKNIGHT_GLYPH_REQUIRED_LEVEL         15
 #define EQ_DEATHKNIGHT_BLOODSTRIKE_SPELL_ID         45902
+// MW-DEV stage 5b (chunk 5b.2, coordinator point 4): the player's own Secondary switch under a Primary of another world with roles and alignment unset
+#define EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT        "The classes of this character are set by a game master until its roles and alignment are chosen."
 #define EQ_DEATHKNIGHT_FINAL_QUEST_ALLIANCE_ID      13188 // Where Kings Walk, which LFGMgr requires before a death knight can use the dungeon finder
 #define EQ_DEATHKNIGHT_FINAL_QUEST_HORDE_ID         13189 // Warchief's Blessing, the horde version of the same
-#define EQ_DEATHKNIGHT_SKILL_ID_BLOOD               770
-#define EQ_DEATHKNIGHT_SKILL_ID_FROST               771
-#define EQ_DEATHKNIGHT_SKILL_ID_UNHOLY              772
 #define EQ_RACIAL_SKILL_ID_DWARF                    101
 #define EQ_RACIAL_SKILL_ID_TAUREN                   124
 #define EQ_RACIAL_SKILL_ID_ORC                      125
@@ -388,6 +414,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_QUEST_REACTION_GIVEITEM                  15  // Gossip only, the player is handed an item
 
 #define EQ_GOSSIP_SENDER_VENDOR                     1001 // Marks the 'browse goods' line on a reaction menu, which shares its action numbers with the option IDs
+#define EQ_GOSSIP_SENDER_TRAINER                    1003 // 27-T3 (FC1 review B M1): the 'train' line on a reaction menu (1002 is the AA paid reset)
 
 #define EQ_KILLSPAWN_ACTION_SPAWN                   0
 #define EQ_KILLSPAWN_ACTION_DESPAWN                 1
@@ -579,6 +606,7 @@ enum EverQuestLossOfControlCategory
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
+#define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
 #define EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA           "EQMountInertia"
@@ -596,6 +624,14 @@ enum EverQuestLossOfControlCategory
 #define EQ_SPELL_ID_BLOCK                           107     // The WoW passive that grants the block skill (the only spell with SPELL_EFFECT_BLOCK)
 
 #define EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT             11      // Visible equipment slots carried by SMSG_MIRRORIMAGE_DATA, in packet order
+// 18.15c-L (MWDevNotes research 18-15f-PLAN.md section 2): the Norrath look on the character list (world 5's identity entry), packed little endian:
+// u8 version, u8 ChrRaceID, u16 scale x1000, u8 sex, skin (eye color), face, hair style, hair color, facial hair, u8 slotCount, u8 slotStride, then
+// per slot u8 INVSLOT + u32 display id.  The client's copies are in MWCharSelectLook.h: a change changes both
+#define EQ_ENUM_LOOK_VERSION                        1
+#define EQ_ENUM_LOOK_HEADER_SIZE                    12
+#define EQ_ENUM_LOOK_SLOT_STRIDE                    5
+#define EQ_ENUM_LOOK_FIRST_MIRROR_SLOT              2       // v1 sends the mirror slots from body (index 2) to tabard (index 10): no head, no shoulders
+#define EQ_ENUM_LOOK_SLOT_COUNT                     (EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT - EQ_ENUM_LOOK_FIRST_MIRROR_SLOT)
 
 // Vulak`Aerr (Temple of Veeshan) spawns perma-rooted and "locked" (unattackable, non-aggro) until every required dragon is dead, matching Velious-era EQ
 #define EQ_VULAK_CREATURE_TEMPLATE_ID               55045
@@ -649,6 +685,7 @@ public:
     uint8 EQResistType = 0; // EQ resist type (1 Magic, 2 Fire, 3 Cold, 4 Poison, 5 Disease) whose resist the target rolls against, 0 = no EQ resist roll
     uint32 LearnLevel = 0; // The level a player learns it at, which BaseLevel doesn't hold for a spell whose growth is anchored at level 60
     uint32 EQSpellID = 0;
+    uint16 EQSkill = 0; // Research 38: the TAKP skill ID of an EverQuest combat skill spell (the buttons and the passives), 0 = none
     uint32 FocusTraits = 0; // What item focus limits ask about the EQ spell, set by the converter's SpellFocusTraits
     uint32 IdentityTraitSpellID = 0; // On a racial guise's form spell: the hidden aura with the vision and regeneration that race's illusion has, for the identity look
     bool IsCreatureDamageBaked = false; // A creature's copy with its spell damage multiplier already in the amounts, so only the world boss multiplier is added
@@ -1176,6 +1213,24 @@ public:
     uint32 CorpseDisplayID = 0;
 };
 
+// 18.15c-L: one character's row of the character list's EverQuest read (AddCharacterOriginsToEnumPacket's query), kept for OnPlayerCharEnumLooks
+class EverQuestEnumLookRow
+{
+public:
+    uint32 EQRaceID = 0;            // mod_everquest_character_settings.eqRace as stored (0 for a character that goes by its guise)
+    uint32 FaceID = 0;
+    uint8 HairStyle = 0;
+    uint8 HairColor = 0;
+    uint8 FacialHair = 0;
+    uint8 EyeColor = 0;
+    uint8 StartOption = 0;
+    uint8 Race = 0;                 // characters.race and class: the guise chain's create info, as in the world
+    uint8 Class = 0;
+    uint8 Gender = 0;               // World 5's identity gender, else characters.gender (Player::GetIdentityGender's offline rule)
+    uint32 PlayerFlags = 0;
+    std::string EquipmentCache;
+};
+
 class EverQuestPlayerIllusionState
 {
 public:
@@ -1348,6 +1403,42 @@ public:
     uint8 EQHairColor = 0;
     uint8 EQFacialHair = 0;
     uint8 EQEyeColor = 0;
+    // Research 18 chunk 18.5: the EQ class of the start row (eqRace, EQStartClass, EQStartChoice), stored at a creation with the core create block
+    // (mod_everquest_character_settings.eqStartClass).  0 (every older character): the class byte's class map base class, as before
+    uint8 EQStartClass = 0;
+};
+
+// Research 18 chunk 18.5 (design check F1): the EQ classes whose start items the first login of a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE)
+// just gave, so the core's first activation of them (Player::ActivateClassesMadeAtCreate, right after OnPlayerLogin) does not also owe them through
+// pendingStartItemEQClass.  Memory only, on the player; set in OnPlayerLogin's first-login block and erased in OnPlayerFirstLogin, so a class taken on
+// later in the session is owed its items as before.  The world thread (the login)
+class EverQuestFirstLoginStartItemsState : public DataMap::Base
+{
+public:
+    std::set<uint8> GivenEQClassIDs;
+};
+
+// Research 18 chunk 18.5: one row of the converter's mod_everquest_eqrace_alignment (PlayerEQRaceAlignments.csv): the alignments the EQ race may be
+// created with, by MW alignment (MWClassAlignment: 1 Good, 2 Neutral, 3 Evil), and whether its start rows are filtered by their own alignment (Erudite)
+class EverQuestEQRaceAlignment
+{
+public:
+    bool AllowedByMWAlignment[MAX_MW_ALIGNMENTS] = { };
+    bool TownsByAlignment = false;
+};
+
+// 29-E2c (research 29 spec D1226): the character's own EverQuest identity as the Ability Link apparition wears it, resolved once by
+// EverQuestMod::TryResolveEQIdentityForApparition for both of the Norrath handler's apparition answers, so they always agree
+class EverQuestApparitionIdentity
+{
+public:
+    EverQuestIllusionCharacter const* Character = nullptr;  // The character model of the identity's EQ race at the native gender
+    EverQuestPlayerStartOptionState OriginState;            // The creation page's picks (their look bytes count only for their own EQ race)
+    uint32 EQRaceID = 0;
+    uint8 NativeGender = 0;
+    bool FromGuise = false;         // False: OriginState.EQRaceID (the creation page); true: the guise chain below
+    uint32 GuiseItemID = 0;
+    uint32 GuiseFormSpellID = 0;
 };
 
 // What the EverQuest character creation page adds to the end of the create, race change and faction change packets
@@ -1738,6 +1829,7 @@ public:
     uint8 WOWClassID = 0;
     uint32 SpellID = 0;
     uint8 Level = 1;
+    uint32 ReqSpellID = 0;                                  // Learned only once this spell is learned, 0 = none (research 27, 27-T3, D1067: Piercing Backstab (Feral) needs 86922)
 };
 
 class EverQuestForageZoneItem
@@ -1763,11 +1855,24 @@ class EverQuestAdventurerRestoreReport
 public:
     bool Succeeded = false;
     std::string FailureReason;
+    // Set when the restore's commit failed after the live items were taken off: the caller logs the character out WITHOUT a save, so the
+    // in-memory state (items gone) is never written over what the database still holds
+    bool NeedsLogoutWithoutSave = false;
     bool HadLevelSnapshot = false;
     uint32 ItemsMailed = 0;
     uint32 MailsSent = 0;
     uint32 ClassLevelsChanged = 0;
     vector<std::string> Notes;
+};
+
+// MW-DEV stage 8 chunk 8.7: what the Adventurer restore does with one Norrath class's recorded level (EverQuestMod::GetAdventurerRestoreLevelActionForPlayer)
+enum EverQuestAdventurerLevelAction : uint8
+{
+    EQ_ADVENTURER_LEVEL_SAME        = 0,    // at the recorded level already
+    EQ_ADVENTURER_LEVEL_PRIMARY     = 1,    // the active Primary: the character's level (GiveLevel)
+    EQ_ADVENTURER_LEVEL_SECONDARY   = 2,    // the active Secondary: its own level (Player::SetClassRealLevel)
+    EQ_ADVENTURER_LEVEL_HELD        = 3,    // held and not active: its record (Player::SetHeldClassLevel)
+    EQ_ADVENTURER_LEVEL_NOTE        = 4     // nothing changed, said why (None, the Bonus, a class no longer held or never brought over)
 };
 
 class EverQuestAdventurerStrippedItem
@@ -1937,8 +2042,15 @@ struct EverQuestPlayerControllerData
     uint32 DeathExpLost = 0;
     uint32 DeathExpRestGranted = 0;
     uint8 DeathExpLostSecondaryClass = 0;
-    uint8 DeathTalentLevel = 0;
     uint8 PendingStartItemEQClass = 0;
+    // MW-DEV stage 5b (chunk 5b.2): the Primary's EverQuest class when the Primary is a Norrath class, else EQ_EQCLASS_NONE.  A copy of the class set's
+    // Primary for the visible gear patch, which runs while ANOTHER player's update is built: written by SyncControllerFromClassRecordForPlayer on this
+    // player's own thread and read by TryGetGearSwapPlayerState, both under RuntimeStateMutex
+    uint8 PrimaryNorrathEQClass = 0;
+    // MW-DEV stage 8 chunk 8.2: the same copy of the class set's Secondary and Bonus when they are Norrath classes (else EQ_EQCLASS_NONE), so the
+    // stand-ins take the wearer's EverQuest classes from its class set (CacheClassSetEQClassesForPlayer writes all three, under RuntimeStateMutex)
+    uint8 SecondaryNorrathEQClass = 0;
+    uint8 BonusNorrathEQClass = 0;
     uint8 DruidFormBear = EQ_DRUID_FORM_BEAR_FACTION_DEFAULT;
     uint8 DruidFormCat = EQ_DRUID_FORM_CAT_FACTION_DEFAULT;
     uint8 DruidFormTravel = EQ_DRUID_FORM_TRAVEL_AZEROTH_CHEETAH;
@@ -1962,6 +2074,7 @@ struct EverQuestMentorshipState
     // Only the level adjusted side fills these in
     uint8 RealLevel = 0;
     uint32 RealExperience = 0;
+    uint8 BorrowedLevel = 0;    // The level ApplyMentorshipLevelForPlayer last set (the anchor's .mentor status line prints the partner's; 0 until set)
 
     // A hunter pet is dragged down to the borrowed level with its owner, and the core only ever puts it back to within five levels of them, so which pet it was and the level it came in at are kept here
     uint32 PetNumber = 0;
@@ -2145,6 +2258,17 @@ public:
     uint32 ConfigSystemRaidMiniBossRespawnVarianceInSec = 0;
     uint32 ConfigSystemIntenseHealingExhaustionSpellID = 0;
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
+    // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
+    uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    // The converter always writes these from its configuration (research 38-T); the defaults here match its accepted defaults (T444)
+    uint32 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = 50; // Scales TAKP's 0-499 double attack roll value
+    uint32 ConfigSystemCombatSkillRiposteChanceScalePercent = 100;
+    uint32 ConfigSystemCombatSkillBlockBodyChanceScalePercent = 100;
+    uint32 ConfigSystemCombatSkillDisarmMinChancePercent = 15;
+    uint32 ConfigSystemCombatSkillDisarmMaxChancePercent = 95;
+    uint32 ConfigSystemCombatSkillDisarmCreatureDamagePercent = 50;
+    float ConfigSystemCombatSkillSafeFallYardsPerPoint = 0.2f;
+    bool ConfigSystemCombatSkillFlyingKickLevelFloorEnabled = false;
     uint32 ConfigSystemIntenseHealingExhaustionManaCostPercentPerStack = 0;
     float ConfigSystemIllusionObjectMaxDistance = 0;
     float ConfigSystemIllusionObjectTreeMaxDistance = 0;
@@ -2160,6 +2284,15 @@ public:
     // Configs (from server file)
     bool ConfigMapRestrictPlayersToNorrath;
     int ConfigMapMaxExpansionID;
+    // Research 34 section 9.3 (34-A3): EverQuest Alternate Advancement.  Re-read by .reload config, but AA's on/off and its era are latched at startup
+    // (EverQuest_AltAdvancement.h, 13.L8)
+    bool ConfigAAEnable = true;
+    int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
+    float ConfigAAExperiencePerPointRate = 1.0f;    // D1970: the price of a point past the top is the last level's experience times this
+    uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
+    uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
+    bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
+    bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;
@@ -2209,6 +2342,7 @@ public:
     bool ConfigSpellClassAurasEnabled = true;
     bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
+    bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = true; // O-278 (Nathan: on, as EverQuest): no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
     bool ConfigCombatSkillsDisabledBashKickStunInterruptsPlayerCast;
     bool ConfigCombatSkillsRangedAttackEnabled;
     float ConfigCombatSkillsRangedAttackDefaultMinRange;
@@ -2250,8 +2384,6 @@ public:
     bool ConfigCreatureWorldBossKillAnnouncementEnabled;
     uint32 ConfigIllusionGearRefreshTimeInMS;
     bool ConfigShowClassMessageOnLogin;
-    float ConfigSecondaryExpPoolGainPercent;
-    uint32 ConfigSecondaryExpPoolMaxPooled;
     uint32 ConfigPlayerLevelCap;
     uint32 ConfigExperienceBurningCrusadeBaseCreatureLevel;
     uint32 ConfigExperienceNorthrendBaseCreatureLevel;
@@ -2273,13 +2405,6 @@ public:
     uint32 ConfigTrackingPulseIntervalInMS;
     bool ConfigSpellSummonPlayerAcrossZones;
     bool ConfigGroupZoneWideLootAndExperienceEnabled;
-
-    unordered_set<uint32> CrossClassExemptSpellIDs;
-    unordered_set<uint32> RacialSpellIDs;
-    unordered_set<uint32> DeathKnightSpellIDs;
-    unordered_map<uint32, uint8> DeathKnightSpellMinLevelBySpellID;
-    bool CrossClassExemptSpellIDsBuilt;
-    std::mutex CrossClassExemptSpellIDsMutex;
 
     // Guards the runtime state containers (the trackers keyed by creature/player GUID below). Maps update on parallel
     // worker threads, so any insert/erase/find on these must hold this lock. Never hold it across engine calls
@@ -2343,6 +2468,10 @@ public:
     unordered_map<uint32, SpellInfo*> LoadedEQSpellInfosBySpellID;
     unordered_set<uint32> PerCasterDoTSpellIDs; // Every converted spell that keeps one copy per caster so each caster's damage over time lands, built once at startup, read-only after
     unordered_map<uint32, EverQuestSpell> SpellDataBySpellID;
+    // Research 38 (38-B): filled at startup, read-only after
+    unordered_map<uint16, uint32> CombatSkillButtonSpellIDsByEQSkill;      // The pressed combat skills (not passives) by their TAKP skill ID
+    unordered_map<uint32, std::array<uint16, EQ_SKILL_CAP_MAX_LEVEL + 1>> SkillCapsBySkillAndEQClass; // (skill << 8 | EQ class), cap by level 1-65, 0 = none
+    uint32 ItemFocusMeleeAbilityCount = 0;                                  // EQ melee/ranged abilities the O-278 switch covers, counted at spell load for the log
     unordered_set<uint32> BardSongTickSpellIDs;
     unordered_set<uint32> BardSongEffectSpellIDs;
     vector<uint32> GateSpellIDs; // Every converted spell that gates to the EQ bind point, built once at startup, read-only after
@@ -2364,12 +2493,26 @@ public:
     unordered_map<uint32, EverQuestQuestFactionRequirement> QuestFactionRequirementByQuestTemplateID;
     unordered_map<uint32, vector<EverQuestGossipReaction>> GossipReactionsByGossipCreatureTemplateID;
     unordered_map<uint32, EverQuestPet> PetDataByCreatureTemplateID;
+    // MW-DEV chunk 24-P2a (T306, T312): the EQ classes that own a pet, for the Norrath class handler's GetPetOwnerClass (bit eqclass - 1, as AllowedEQClassMask).
+    // Filled at startup by LoadPetData (before the class handler's Build) and only read after, lock free, by every thread.  With no mod_everquest_pet
+    // EQOwnerClassMask column (a world database from an older conversion) only the learners' masks are missing: the items' still load
+    unordered_map<uint32, uint32> PetEQOwnerClassMaskBySpellID;         // CreatingSpellID -> the classes that learn the spell (mod_everquest_pet.EQOwnerClassMask)
+    unordered_map<uint32, uint32> PetItemEQClassMaskBySpellID;          // CreatingSpellID -> OR of AllowedEQClassMask of the items that cast it on use or on hit
+    unordered_map<uint32, uint32> PetEQOwnerClassMaskByCreatureTemplateID; // CreatureTemplateID -> OR of both masks over every pet spell that summons it
     unordered_map<uint8, unordered_map<uint8, EverQuestPlayerCreateInfo>> PlayerCreateInfoByRaceIDThenClassID;
     unordered_map<uint32, EverQuestPlayerCreateInfo> PlayerCreateInfoStartOptionsByKey;
     unordered_map<uint32, EverQuestPlayerCreateInfo> EQRaceStartsByKey; // (EQ race, EQ class, start choice), filled at startup and only read after
     unordered_map<uint32, uint32> EQRaceIDsByGuiseItemID; // Filled at startup and only read after
+    // Research 18 chunk 18.5 (review L4): mod_everquest_character_settings.eqStartClass exists (ProbeEQStartClassColumn, startup only).  False until probed,
+    // and without the column: every reader goes by the class byte, as before 18.5
+    bool EQStartClassColumnPresent = false;
+    // Research 18 chunk 18.5: mod_everquest_eqrace_alignment by EQ race, filled at startup and only read after.  Loaded false: the table is absent (a world
+    // database not converted since, or Live): no creation is checked for its race's alignment
+    unordered_map<uint32, EverQuestEQRaceAlignment> EQRaceAlignmentsByRace;
+    bool EQRaceAlignmentTableLoaded = false;
     unordered_map<uint8, list<uint32>> PlayerAutoLearnSkillsByEQClassID;
     unordered_map<uint8, list<EverQuestAutoLearnSpell>> PlayerAutoLearnSpellsByClassID;
+    unordered_set<uint32> PlayerAutoLearnReqSpellIDs;       // Every autolearn row's reqspell: learning one of these re-runs the autolearn (27-T3)
     unordered_map<uint8, vector<uint32>> PlayerClassStartItemWOWIDsByEQClassID;
     unordered_map<uint64, unordered_map<int, vector<Creature*>>> AllLoadedCreaturesByMapInstanceKeyThenCreatureEntryID;
     unordered_map<uint32, EverQuestCreatureSpawnPoint> CreatureSpawnPointsByCreatureGUID;
@@ -2394,11 +2537,10 @@ public:
     unordered_set<ObjectGuid> PlayersLastDeathWasNotPlayerKill;
     unordered_map<uint32, uint8> DeathPetTalentLevelsByPetNumber;
     unordered_set<ObjectGuid> PlayersPendingLevelCapExperiencePark;
-    unordered_map<ObjectGuid, bool> SecondaryClassChangeCastCompleteByPlayerGUID; // Characters with a secondary class change under way, and whether its cast has finished
-    std::atomic<uint32> SecondaryClassChangeCount{ 0 }; // So the per-update check costs nothing while there are none
     unordered_map<ObjectGuid, EverQuestMentorshipState> MentorshipStatesByPlayerGUID;
     unordered_map<ObjectGuid, EverQuestMentorshipRequest> MentorshipRequestsByTargetGUID;
     std::atomic<uint32> MentorshipStateCount{ 0 };
+    std::atomic<uint32> MentorshipControllerRoleCount{ 0 }; // T799: controller cache entries with a mentorship role (a live tether's, or one a crash left on until the login restore), so TryGetMentorshipOwnLevelForPlayer costs nothing while there are none
     std::atomic<uint32> HarmonyAuraCreatureCount{ 0 }; // Lull auras on creatures anywhere, so the assist checks cost nothing while there are none
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitHasteAuraEffect>>> EQHasteAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
     unordered_map<uint64, unordered_map<ObjectGuid, vector<EverQuestUnitAttackPowerAuraEffect>>> EQAttackPowerAuraEffectsByMapInstanceKeyThenUnitGUID; // Map-instance keyed since creature GUIDs repeat across instance copies of a map
@@ -2514,8 +2656,12 @@ public:
     uint32 GetWornEffectSpellIDForItemTemplate(uint32 itemTemplateID);
     bool IsItemEQClassAllowedForPlayer(Player* player, uint32 itemTemplateID);
     bool IsItemTemplateIDAnEQItemTemplateID(uint32 itemTemplateID);
+    bool IsSpellIDAnEQSpellID(uint32 spellID); // In Norrath by ID (the core's world), whether or not the module has a row for it (IsSpellAnEQSpell)
     void LoadItemWoWToEQSwapData();
-    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID);
+    // The wearer's EverQuest classes from the controller cache's copy of its class set (MW-DEV stage 8 chunk 8.2): secondEQClassID the Secondary's
+    // (SecondaryNorrathEQClass), primaryNorrathEQClassID (when given) the Primary's (PrimaryNorrathEQClass, stage 5b), bonusEQClassID (when given) the
+    // Bonus's (BonusNorrathEQClass); EQ_EQCLASS_NONE for a slot that is empty or holds a class of another world
+    bool TryGetGearSwapPlayerState(Player* player, bool& hideWoWGear, uint8& secondEQClassID, uint8* primaryNorrathEQClassID = nullptr, uint8* bonusEQClassID = nullptr);
     uint32 GetGearSwapItemTemplateIDForWornItem(uint32 wearingPlayerGUIDCounter, uint8 rolledEQClassID, uint8 fallbackEQClassID, uint8 equipSlot, uint32 itemTemplateID);
     void PatchVisibleGearFieldsInValuesUpdate(Player* wearingPlayer, ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPointers& posPointers);
     void SetAuctionUsableFilterActiveForPlayer(ObjectGuid playerGUID, bool active);
@@ -2588,11 +2734,20 @@ public:
     uint32 GetIllusionGenericItemDisplayID(uint8 chrRaceID, uint8 gender, uint8 inventoryType, uint8 armorSubClass);
     uint64 GetIllusionNativeItemDisplayLookupKey(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     uint8 GetIllusionHelmHairStyleForPlayer(Player* player);
+    uint8 GetIllusionHelmHairStyleForHeadItem(Item const* headItem);
+    uint8 GetIllusionHelmHairStyleForHeadItem(ItemTemplate const* headItemTemplate);
     uint32 GetIllusionNativeItemDisplayID(uint32 itemDisplayID, uint8 chrRaceID, uint8 gender);
     const EverQuestIllusionCharacter* GetIllusionCharacterForRaceAndGender(uint32 eqRaceID, uint8 gender);
     void GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 chrRaceID, uint32* itemDisplayIDsOut);
+    void GetMirrorImageItemDisplayIDs(Item const* const* lookItems, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut);
+    void GetMirrorImageItemDisplayIDs(ItemTemplate const* const* lookItemTemplates, uint8 chrRaceID, uint8 gender, uint32* itemDisplayIDsOut);
+    bool BuildCharacterEnumLook(uint32 lowGuid, EverQuestEnumLookRow const& row, std::vector<uint8>& lookOut);
     uint64 CalculateIllusionCharacterGearSignature(Player* player, uint8 chrRaceID, uint8 faceByte);
     void BuildMirrorImageDataPacketForPlayer(Player* subject, uint8 chrRaceID, uint8 eqFaceByte, WorldPacket& dataOut);
+    void BuildMirrorImageDataPacket(ObjectGuid guid, uint32 displayID, uint8 chrRaceID, uint8 gender, uint8 classID, uint8 skin, uint8 eqFaceByte, uint8 hairStyle,
+        uint8 hairColor, uint8 facialHair, uint32 guildID, uint32 const* itemDisplayIDs, WorldPacket& dataOut);
+    bool TryResolveEQIdentityForApparition(Player* player, uint8 classSlot, EverQuestApparitionIdentity& identityOut, std::string* reasonOut = nullptr);
+    void BuildApparitionMirrorDataPacket(Player* player, ObjectGuid apparitionGUID, uint8 classSlot, EverQuestApparitionIdentity const& identity, WorldPacket& dataOut);
     void SendMirrorImageDataToNearbyPlayers(Player* player, EverQuestPlayerIllusionState* illusionState);
     bool TryGetIllusionCharacterMirrorDataForPlayer(Player* subject, uint8& chrRaceIDOut, uint8& eqFaceByteOut);
     void ApplyIllusionCharacterDisplayIfChanged(Player* player, EverQuestPlayerIllusionState* illusionState);
@@ -2711,6 +2866,8 @@ public:
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
     uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
+    void AddModOwnedClassAuraSpellIDs(std::unordered_set<uint32>& spellIDs); // MW-DEV stage 6 chunk 6.5: the class switch's derived auras
+    uint8 GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType);
     bool IsClassAuraSpell(uint32 spellID);
     bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
     EverQuestPlayerClassAuraState* GetClassAuraStateForPlayer(Player* player);
@@ -2784,13 +2941,15 @@ public:
     bool HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCastResult& result);
     void HandleCrouchAuraApply(Unit* unit, Aura* aura);
     void HandleCrouchAuraRemove(Unit* unit, Aura* aura);
+    bool IsCrouchHoldingUnitFlags(Unit const* unit);
+    bool SyncCrouchFlags(Player* player);
     void RemoveCrouchAtLogin(Player* player);
+    void RemoveCrouchOnDeathOrResurrect(Player* player);
     bool HandleCrouchCancelAuraPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool HandleCrouchAttackSwingPacketReceive(WorldSession* session, WorldPacket const& packet);
     bool IsCarriedLightSpell(uint32 spellID);
     void ValidateCarriedLightSpells();
     uint8 GetCarriedLightTypeForItemTemplateID(uint32 itemTemplateID);
-    bool CanItemGoIntoStorageSlot(ItemTemplate const* itemTemplate, uint8 equipSlot);
     uint8 GetCarriedLightLevelForLightType(uint8 lightType);
     uint8 CalculateCarriedLightTypeForPlayer(Player* player);
     uint8 CalculateCarriedLightTypeForItemTemplateIDs(const vector<uint32>& itemTemplateIDs);
@@ -2834,9 +2993,12 @@ public:
     bool HandleGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action);
     string FormatGossipTextForPlayer(Player* player, const string& text);
     void LoadPetData();
+    void LoadPetOwnerClassData();
     void LoadPetSilentDisplayData();
     void LoadWarderLookData();
     void LoadEQRaceStartData();
+    void ProbeEQStartClassColumn();
+    void LoadEQRaceAlignmentData();
     void ApplyWarderLookToPet(Pet* pet);
     void RefreshPetScalingFromOwner(Pet* pet);
     bool ShouldPetLoadAtOwnerWhenPositionInvalid(Pet const* pet);
@@ -2849,8 +3011,6 @@ public:
     void UpdatePetFidgetSilence(Creature* creature);
     bool HasPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     const EverQuestPet& GetPetDataForCreatureTemplateID(uint32 creatureTemplateID);
-    bool DoesPlayerHaveActiveEQPet(Player* player);
-    uint32 GetActiveEQPetCreatureTypeForPlayer(Player* player);
     void TryResummonTemporaryUnsummonedEQPet(Player* player);
     void FixInvalidCharacterPetModelIDs();
     void RemoveStaleSavedPetSpells();
@@ -2863,7 +3023,16 @@ public:
     uint32 GetPlayerCreateInfoStartOptionKey(uint8 raceID, uint8 classID, uint8 startOption);
     uint8 GetPlayerStartOption(Player* player);
     EverQuestPlayerStartOptionState GetPlayerOriginState(Player* player);
+    bool TryGetCachedPlayerOriginState(Player* player, EverQuestPlayerStartOptionState& stateOut);
+    uint32 GetEQIdentityRaceIDForPlayer(Player* player, EverQuestPlayerStartOptionState const& originState, uint32* guiseItemIDOut = nullptr, uint32* guiseFormSpellIDOut = nullptr);
     uint32 GetEQRaceStartKey(uint32 eqRaceID, uint8 eqClassID, uint8 startChoice) const;
+    // Research 18 chunk 18.5: the gender of the character's EverQuest identity (world 5's, Player::GetIdentityGender; the native gender with no
+    // identity row, so every older character is unchanged).  Read on the thread that owns the player
+    uint8 GetEQIdentityGender(Player* player) const;
+    // Review L3: the same for a character that is not in the world (the race change): its world 5 identity row's gender, else nativeGender
+    uint8 GetEQIdentityGenderForCharacter(uint32 lowGuid, uint8 nativeGender);
+    // The EverQuest page's start row actually found for the character (eqStartClass, else the class byte's base class); null for none
+    EverQuestPlayerCreateInfo const* FindEQRaceStartForPlayer(Player* player);
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
@@ -2872,11 +3041,16 @@ public:
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
+    void AddCharacterLooksToEnum(std::vector<ObjectGuid> const& guids, std::unordered_map<uint32, std::map<uint8, std::vector<uint8>>>& looks);
+    void ClearCharacterEnumLookRows();
+    uint32 GetEQIdentityRaceIDForCharacter(EverQuestEnumLookRow const& row);
     uint32 GetEQRaceIDForGuiseItem(uint32 guiseItemID) const;
     uint32 GetRaceMaskForAlignment(uint8 alignment) const;
     int32 GetBaseReputationForMasks(FactionEntry const* factionEntry, uint32 raceMask, uint32 classMask) const;
     void ApplyEQOriginFactionStandingForPlayer(Player* player);
     void GetIllusionLookBytesForPlayer(Player* player, uint8 chrRaceID, uint8& hairStyleOut, uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut);
+    void GetIllusionLookBytes(EverQuestPlayerStartOptionState const& originState, uint8 nativeGender, uint8 chrRaceID, uint8 helmHairStyle, uint8& hairStyleOut,
+        uint8& hairColorOut, uint8& facialHairOut, uint8& skinOut);
     bool IsIllusionFaceValid(EverQuestIllusionCharacter const* illusionCharacter, uint32 faceID) const;
     void LoadAutoLearnSkillsData();
     const list<uint32>& GetAutoLearnSkillsForClass(uint8 classID);
@@ -2938,8 +3112,24 @@ public:
     void SaveAdventurerLevelSnapshotForPlayer(Player* player);
     bool TryGetAdventurerLevelSnapshotForPlayerGUID(uint32 playerGUIDCounter, EverQuestAdventurerLossSnapshot& snapshotOut);
     bool RestoreAdventurerForPlayer(Player* targetPlayer, Player* gmPlayer, EverQuestAdventurerRestoreReport& reportOut);
-    void CollectNonEverQuestItemsFromLiveInventory(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report);
-    void CollectNonEverQuestItemsFromClassStorage(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, CharacterDatabaseTransaction& transaction);
+    // MW-DEV stage 8 chunk 8.7: the restore on the class sets (the stock slots and class containers, the stored sets of the classes that are not
+    // active, the bags), its notes of what it leaves, and the level half's rule for one class (shared with .eqadventurer info)
+    void CollectNonEverQuestItemsFromLiveInventory(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    bool CollectNonEverQuestItemsFromStoredClassSets(Player* player, Player* gmPlayer, std::vector<std::pair<uint8, uint32>> const& storedClasses,
+        vector<MWClassEquipmentMailPlan>& plans, EverQuestAdventurerRestoreReport& report, std::string& refusal);
+    // MW-DEV stage 9 chunk 9.7 (EverQuest_AdventurerRestoreBags.cpp): the restore over the four carried inventories (every loaded one, contents before
+    // bags; a stored class inventory's lines and kept bags), and the refusals of the bags
+    void CollectNonEverQuestItemsFromCarriedContents(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    void CollectNonEverQuestBagsFromCarriedInventories(Player* player, vector<EverQuestAdventurerStrippedItem>& strippedItems, EverQuestAdventurerRestoreReport& report,
+        CharacterDatabaseTransaction& transaction);
+    std::string GetAdventurerRestoreCarriedPlaceText(Player* player, Item* item, uint8 inventory);
+    std::string GetAdventurerRestoreStoredInventoryPlaceText(MWClassMailItemSource const& source);
+    void AddAdventurerRestoreKeptStoredBagNotes(MWClassEquipmentMailPlan const& plan, std::string const& className, EverQuestAdventurerRestoreReport& report);
+    bool GetAdventurerRestoreCarriedRefusal(Player* player, std::string& refusal);
+    void AddAdventurerRestoreNotTakenNotes(Player* player, EverQuestAdventurerRestoreReport& report);
+    EverQuestAdventurerLevelAction GetAdventurerRestoreLevelActionForPlayer(Player* player, uint8 eqClassID, uint8 snapshotLevel, uint8& currentLevelOut, std::string& reasonOut);
     void GrantAdventurerAchievementIfAccountEarned(Player* player);
     void ProcessAdventurerStateOnLevelChange(Player* player);
     void LoadCreatureLootData();
@@ -2970,6 +3160,7 @@ public:
     void DoCreatureRampage(Creature* creature, Unit* victim, float range, uint32 damagePct);
     void DoCreatureWildRampage(Creature* creature, Unit* victim, uint32 maxTargets, uint32 damagePct);
     bool IsCreatureAreaSwingRoundInProgress();
+    bool IsCreatureOffHandRoundInProgress();
     bool IsCreatureEnragedForRiposte(Unit const* unit, Unit const* attacker);
     void TryDoCreatureEnrageRiposteCounter(Unit* victim, Unit* attacker);
     bool IsSpellRipostedByCreatureEnrage(Spell* spell, Unit* target, SpellMissInfo missCondition);
@@ -3025,6 +3216,26 @@ public:
     void UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS);
     bool IsDisciplineSpell(uint32 spellID);
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+    // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
+    void LoadSkillCapData();
+    uint16 GetEQSkillForSpell(uint32 spellID);
+    bool IsEQCombatSkillButton(uint32 spellID);
+    bool IsEQMonkAttackSkill(uint16 eqSkill);
+    uint16 GetEQSkillCap(uint16 eqSkill, uint8 eqClassID, uint8 level);
+    uint8 GetEQSkillLevelForEQClass(Player* player, uint8 eqClassID);
+    uint16 GetEQSkillValue(Player* player, uint16 eqSkill);
+    bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);
+    bool IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill);
+    bool IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster);
+    bool IsEQCombatSkillStunBlockedOnTarget(SpellInfo const* spellInfo, Unit* target);
+    uint32 GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spellInfo, Unit* caster, Unit* target);
+    void PrepareEQCombatSkillSpellInfoOnLoad(SpellInfo* spellInfo);
+    uint32 GetEQNPCOffenseForDisarm(Unit* creature, uint8 eqLevel);
+    void HandleCombatSkillDisarmOnDummyEffect(WorldObject* caster, uint32 spellID, Creature* target);
+    void ApplyCombatSkillDisarmMeleeDamageCut(Unit* attacker, WeaponAttackType attackType, uint32& damage);
+    void ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+    void OnEQMonkAttackLanded(Player* player, Unit* target, uint16 eqSkill);
+    bool IsSpellExcludedFromItemFocus(SpellInfo const* spellInfo, EverQuestSpell const& spellData);
     void HandleDisciplineCast(Player* player, SpellInfo const* spellInfo);
     uint32 GetDisciplineReuseInSecondsForPlayer(Player* player, uint32 spellID);
     void SendDisciplineReusesToPlayer(Player* player);
@@ -3136,6 +3347,30 @@ public:
     const EverQuestClassMap& GetClassMapForWOWClassID(uint8 wowClassID);
     bool IsEQClassABaseEQClass(uint8 eqClassID);
     bool DoesPlayerHaveEQClassOfWOWClass(Player* player, uint8 wowClassID);
+    // MW-DEV stage 5b (chunk 5b.2, research 10 section 7.6, D80; EverQuest_ClassHandler.cpp): THE character's EverQuest classes.  The Norrath classes of
+    // the core's class set in slot order (Primary, Secondary, Bonus), each with its slot (MW_CLASS_SLOT_*), so a caller can ask the level it plays at.
+    // forPermission (what the character may wear, use, learn from a scroll, the level a spell or a discipline is had at, tracking, the auction filter,
+    // "has the EQ class of a WoW class"): for a WoW Primary only, that class's class map base EQ class is added when it is not in the list already
+    // (Slot = MAX_MW_CLASS_SLOTS): the pre-rewrite rule kept until stage 8 (D17, TODO T64c), so a character with no Norrath class still may use its
+    // base class's things.  Without it (what GRANTS: autolearn): only the classes the character holds.  For a Norrath Primary the class byte is a
+    // stand-in and its class map base is never consulted.  A character whose class set is not loaded (being created, the first lines of a login):
+    // the class byte's class map base and the settings' secondary class, as every site read them before.  Reads the player's own class set on the
+    // thread that runs the player (no lock); never call it for ANOTHER player (the visible gear site keeps its cached copy)
+    struct EverQuestPlayerEQClass
+    {
+        uint8 EQClassID = 0;
+        uint8 Slot = 0;
+    };
+    std::vector<EverQuestPlayerEQClass> GetEQClassesForPlayer(Player* player, bool forPermission);
+    // The EQ class shown as the character's EverQuest Primary in texts (the class page's header, .class info, the login text, $C in emotes, GM
+    // .mwclass info): the Primary itself when it is a Norrath class, else the class map base of the WoW Primary (the class byte before the set loads)
+    uint8 GetDisplayPrimaryEQClassForPlayer(Player* player);
+    // MW-DEV stage 5b (chunk 5b.2, coordinator point 4, D76): a character whose Primary is not a WoW class and whose roles and alignment are not all
+    // set has no pre-rewrite secondary list: its classes are set by a game master (GM .mwclass) and the player's own Secondary switch is refused
+    bool IsSecondaryClassSetByGameMasterOnlyForPlayer(Player* player);
+    // The WoW class whose pre-rewrite eligible secondary list applies to this character: its WoW Primary's (the class byte before the set loads);
+    // 0 for a Primary of another world, which has none (D76)
+    uint8 GetSecondaryListWOWClassIDForPlayer(Player* player);
 
     const char* GetTetherColumnPrefix(uint8 tetherType);
     const char* GetTetherDisplayName(uint8 tetherType);
@@ -3223,19 +3458,22 @@ public:
 
     uint8 GetCurrentSecondEQClassForPlayer(Player* player);
     uint8 GetNextSecondEQClassForPlayer(Player* player);
-    bool CanPlayerChangeSecondaryClassNow(Player* player, std::string& reasonOut);
-    Spell* GetActiveSecondaryClassChangeCastForPlayer(Player* player);
     void BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqClassID);
     void AbandonSecondaryClassChangeForPlayer(Player* player, bool interruptCast);
-    void HandleSecondaryClassChangeCastComplete(Player* player);
-    void UpdateSecondaryClassChangeForPlayer(Player* player);
-    void ClearSecondaryClassChangeForPlayerGUID(ObjectGuid playerGUID);
     void SendClassInfoAddonMessageToPlayer(Player* player);
     uint32 GetSecondaryExpPoolForPlayer(Player* player);
-    uint32 AddToSecondaryExpPoolForPlayer(Player* player, uint32 grantedExp);
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player);
+    // feed50 (Nathan 2026-12-15): the pool no longer fills (the core's 50% Secondary feed replaced it); what a character still holds is owed to its
+    // Secondary and spent at login, at an identity login's seat and at every class set change, until it is 0 (Nathan: spent, the rest to AA as today).
+    // The Secondary class's own record takes it (Player::GiveClassXP), written with the lowered pool in one transaction; refusalOut says why it waits
+    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut = nullptr);   // toAAOut: the part that went to EverQuest AA (34-A3 C2)
+    void SpendOwedSecondaryExpPoolForPlayer(Player* player, char const* when);
+    // feed50 / O-315 (T957): a seated EverQuest Secondary or Bonus can still use experience while the Primary is at its maximum (below its level top, or at
+    // it and below its AA top), so a quest pays experience, not money (the core's OnPlayerCanUseExperienceAtMax).  A query only
+    bool CanUseExperienceAtMaxForPlayer(Player const* player);
     void SaveSecondaryExpPoolForPlayer(Player* player);
+    void AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans);   // The same row, in the caller's transaction (34-A3 C2, M1)
     uint32 GetIllusionFaceIDForPlayer(Player* player);
+    uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
     void SaveIllusionFaceIDForPlayer(Player* player);
     bool GetShowBardPulseForPlayer(Player* player);
@@ -3308,7 +3546,9 @@ public:
     void RestoreDeathExpLossOnResurrectForPlayer(Player* player);
     void ClearDeathExpLossForPlayer(Player* player);
     void SaveDeathExpLossForPlayer(Player* player);
+    // The pre-rewrite death-held talent level, read only: carried onto the Primary's class record once (stage 3b-1, TODO T29)
     uint8 LoadDeathTalentLevelForPlayerGUIDAndEQClass(uint32 playerGUIDCounter, uint8 eqClassID);
+    void CarryLegacyDeathTalentLevelForPlayer(Player* player);
     void LoadDeathPetTalentLevelsForPlayerGUID(uint32 playerGUIDCounter);
     uint8 GetDeathPetTalentLevelForPetNumber(uint32 petNumber);
     void RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLevel);
@@ -3331,6 +3571,8 @@ public:
     uint8 GetMentorshipRoleForPlayerGUID(ObjectGuid playerGUID);
     bool IsPlayerMentorshipLevelAdjusted(Player* player);
     bool TryGetMentorshipRealLevelForPlayer(Player const* player, uint8& outRealLevel);
+    bool TryGetMentorshipOwnLevelForPlayer(Player const* player, uint8& outOwnLevel, uint32& outOwnExperience); // T799: the core's OnPlayerGetOwnLevel
+    void NoteControllerMentorshipRoleChange(uint8 oldRole, uint8 newRole); // T799: keeps MentorshipControllerRoleCount
     void AdjustTalentPointsForHeldLevel(Player const* player, uint32& talentPointsForLevel);
     void AdjustPetTalentPointsForHeldLevel(Pet* pet, uint8 level, uint8& talentPointsForLevel);
     bool IsQuestBlockedByMentorshipForPlayer(Player* player, Quest const* quest);
@@ -3353,6 +3595,13 @@ public:
     void RestoreMentorshipStateOnLoginForPlayer(Player* player);
     bool HasPendingMentorshipLevelRestoreForPlayer(Player* player);
     uint8 GetEarnedLevelForPlayer(Player* player);
+    // The level an EQ class of the character is measured at for what it has (autolearn, class scrolls, discipline use levels; stage 3b-1): the
+    // Secondary at min(its own level, the earned level), the Bonus and the class map's base class at the earned level, any other class it has a
+    // record or a pre-rewrite profile of at min(that level, the earned level), and one it never had at the start level
+    uint8 GetEarnedLevelForPlayerEQClass(Player* player, uint8 eqClassID);
+    // A class scroll (an EQ item limited to EQ classes that teaches a spell): met when one of the character's EQ classes it is for has reached
+    // its required level (GetEarnedLevelForPlayerEQClass); levelOut and eqClassOut name the best of them
+    bool IsClassScrollRequiredLevelMetForPlayer(Player* player, ItemTemplate const* itemTemplate, uint8& levelOut, uint8& eqClassOut);
     void RebuildLevelDerivedStateAfterMentorshipForPlayer(Player* player);
     void ReportMentorshipStatusToPlayer(Player* player);
     void SendMentorshipStateToPlayer(Player* player);
@@ -3367,67 +3616,99 @@ public:
     void SaveMentorshipStateForPlayer(Player* player, uint8 role, uint8 realLevel, uint32 realExperience, float bankedProgress, uint32 petNumber, uint8 petRealLevel, CharacterDatabaseTransaction transaction = nullptr);
     void SaveCharacterAfterMentorshipForPlayer(Player* player);
 
-    void SendExpPoolAddonMessageToPlayer(Player* player, uint32 gainedExp);
     void SetInitialEQClassesForPlayer(Player* player);
+    // MergedWorlds class system (stage 3a-2, DESIGN.md B.0): the core's class record is the truth for the secondary EQ class, and
+    // mod_everquest_character_settings.currentSecondaryClass a mirror this module writes from it.  SyncClassRecordSecondaryForPlayer pushes the
+    // settings' class onto the record only for a character that had no mw_character row (the stage 2 bootstrap at login) and for the first
+    // login's initial classes; SyncControllerFromClassRecordForPlayer puts the record's class in the controller cache and the mirror
+    void SyncClassRecordSecondaryForPlayer(Player* player);
+    void SyncControllerFromClassRecordForPlayer(Player* player, bool atLogin);
+    // MW-DEV stage 8 chunk 8.2: the class set's Norrath Primary, Secondary and Bonus into the controller cache for the visible gear stand-ins (on the
+    // player's own thread; written under RuntimeStateMutex).  Called by both functions above
+    void CacheClassSetEQClassesForPlayer(Player* player);
+    void WriteSecondaryClassMirrorForPlayer(Player* player);
+    // The Norrath world handler's switch work (EverQuest_ClassHandler.cpp calls these; the core's class switch engine calls the handler).
+    // CanSwitchNorrathClassForPlayer is in EverQuest_ClassHandler.cpp (stage 4, step 0a: the slot and the whole request)
+    bool CanSwitchNorrathClassForPlayer(Player* player, uint8 slot, MWClassId from, MWClassId to, MWClassSwitchRequest const& request, std::string& reasonOut);
+    // Whether an EQ class may be this character's Secondary under a Primary of that WoW class (EverQuest_ClassHandler.cpp; MW-DEV stage 2b, D42).  For a
+    // character whose two roles and alignment are set (Player::HasClassMatrixAttributes) the core's class matrix alone decides (Player::IsClassOpen) and the
+    // class map's eligible list is not asked; for every other character the class map's eligible list, as before.  None and an id past the EQ classes: false
+    // MW-DEV stage 5b (chunk 5b.2): primaryWOWClassID 0 (a Primary of another world, GetSecondaryListWOWClassIDForPlayer) has no list: false unless the
+    // matrix is in force; with the matrix, a Norrath Primary's own class is never eligible (a class sits in one slot only, D61)
+    bool IsEQClassEligibleSecondaryForPlayer(Player* player, uint8 primaryWOWClassID, uint8 eqClassID);
+    // MW-DEV stage 2c: the same for a class switch, judged by the roles and alignment the switch is judged by (the new ones for a switch that lands a change
+    // of them; else exactly the above).  The Norrath handler's CanSwitch asks it
+    bool IsEQClassEligibleSecondaryForSwitch(Player* player, MWClassSwitchRequest const& request, uint8 primaryWOWClassID, uint8 eqClassID);
+    // The EQ class this character gets its WoW class's base EQ class abilities as (stage 4, step 0e, D17; EverQuest_ClassHandler.cpp): the class set's
+    // Bonus when that is a Norrath class, else none (no Secondary, or the Secondary is that class itself).  For a character whose class set is not
+    // loaded (being created) the class map's base EQ class of its WoW class, as before.  MW-DEV stage 5b (chunk 5b.2): no site asks it any more; the
+    // grants and the permissions ask the class list (GetEQClassesForPlayer)
+    uint8 GetBonusEQClassForPlayer(Player* player);
+    bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut);
+    // The refusal when a pre-rewrite profile (eqClassID, EQ_EQCLASS_NONE for having no Secondary) was made under another WoW class than the
+    // current Primary (stage 4, step 0i, TODO T40; EverQuest_ClassHandler.cpp)
+    std::string GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID);
+    void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
+    void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
+    void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
+    // A character that became a Death Knight by a class switch gets the first-login Death Knight extras (stage 4 chunk 4.4; EverQuest_ClassHandler.cpp)
+    void GrantDeathKnightStartAfterClassSwitchForPlayer(Player* player);
+    void HandleNorrathClassLevelChangedForPlayer(Player* player, uint8 slot, MWClassId cls, uint8 oldRealLevel);
     void SetInitialCreatePositionForPlayer(Player* player);
+    // Research 18 chunk 18.5 (EverQuest_PlayerCreate.cpp): a creation with the core create block.  ValidateCreateBlockForEQ: the hook
+    // CanCreateCharacterWithSections (world thread, startup data only).  AppendCreateBlockRows: the hook OnPlayerCreateSave, the module's rows in the
+    // creation's transaction.  IsClassSetMadeAtCreate: MW_CHARACTER_FLAG_SET_AT_CREATE in memory.  GetEQStartGateClassForPlayer: the WoW class the
+    // module's start data goes by (a set made at creation: its seated Azeroth class, never an EverQuest Primary's stand-in byte; else the class byte).
+    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it)
+    bool ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason);
+    void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
+    bool IsClassSetMadeAtCreate(Player* player) const;
+    uint8 GetEQStartGateClassForPlayer(Player* player) const;
+    // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at
+    // creation: HasCreatePlayerData by the class byte, as before)
+    bool HasStartDataForPlayer(Player* player, uint8 raceID);
+    uint8 GetMWAlignmentForEQAlignment(uint8 eqAlignment) const;
+    void MarkFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID);
+    bool WereFirstLoginStartItemsGivenForPlayer(Player* player, uint8 eqClassID) const;
+    void ClearFirstLoginStartItemsForPlayer(Player* player);
     EverQuestPlayerControllerData GetPlayerControllerData(Player* player);
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);
     std::map<std::string, EverQuestPlayerClassInfoItem> GetPlayerClassInfoByClassNameForPlayer(Player* player);
     std::map<uint8, uint8> GetClassLevelsByClassForPlayer(Player* player);
 
-    bool DoesSavedClassDataExistForPlayer(Player* player, uint8 lookupClass);
-    void CopyCharacterDataIntoModCharacterTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveTalentsToModTalentsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveClassSpellsToModSpellsTable(Player* player, CharacterDatabaseTransaction& transaction, uint8 nextClassLevel);
-    void EnsureCrossClassExemptSpellIDsBuilt();
-    bool IsRacialSkillID(uint32 skillID);
-    bool IsDeathKnightSkillID(uint32 skillID);
-    void BuildDeathKnightSpellMinLevels(const unordered_set<uint32>& autoGrantedSpellIDs);
-    bool IsSpellExemptFromClassMove(uint32 spellID, uint8 nextClassLevel);
-    bool IsSkillExemptFromClassMove(uint32 skillID);
-    bool IsCrossClassSkillID(uint32 skillID);
-    bool IsProfessionOrRidingSpellID(uint32 spellID);
-    void RestoreStoredProfessions(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveClassSkillsToModSkillsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void ReplaceModClassActionCopy(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveGlyphsToModGlyhpsTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveAuraToModAuraTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveEquipToModInventoryTable(Player* player, CharacterDatabaseTransaction& transaction);
-    void MoveQuestDataToModQuestTables(Player* player, CharacterDatabaseTransaction& transaction);
-
-    void UpdateCharacterFromModCharacterRow(Player* player, QueryResult const& modCharacterRow, CharacterDatabaseTransaction& transaction);
-    void CopyModSpellTableIntoCharacterSpells(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModActionTableIntoCharacterAction(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModSkillTableIntoCharacterSkills(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void CopyModQuestTablesIntoCharacterQuests(Player* player, uint8 pullEQClassID, CharacterDatabaseTransaction& transaction);
-    void UpdatePlayerControllerForClassChange(Player* player, uint8 newEQClassID, CharacterDatabaseTransaction& transaction);
     std::unordered_set<uint32> GetAuraSpellIDsKeptOnSecondaryClassSwitch();
+    // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.
+    // At startup only, after the module's tables load
+    void RegisterClassOwnershipData();
 
-    bool IsEQClassValidEquipmentStorageTargetForPlayer(Player* player, uint8 eqClassID);
+    // The pending equipment storage commit (a transaction queued by the Adventurer restore, which chunk 8.7 rebuilds; CanSwitch waits for it).  The
+    // Secondary Class Equipment window that also used it was removed in MW-DEV stage 8 chunk 8.2 with its five .class commands and its storage
+    // functions: each class's equipment is the core's now (Player::CanClassWearItem; research 12)
     bool IsEquipmentStorageCommitPendingForPlayer(Player* player);
     void SetEquipmentStorageCommitPendingForPlayerGUID(ObjectGuid playerGUID, bool pending);
     void QueuePendingEquipmentStorageTransaction(Player* player, uint8 eqClassID, CharacterDatabaseTransaction& transaction);
     void ProcessPendingEquipmentStorageTransactions();
     void WaitForPendingEquipmentStorageCommitForPlayer(ObjectGuid playerGUID);
-    bool IsItemEQClassAllowedForPlayerSecondaryClass(Player* player, uint8 eqClassID, uint32 itemTemplateID);
-    uint8 GetLevelForPlayerSecondaryEQClass(Player* player, uint8 eqClassID);
-    bool IsItemRequiredLevelMetByPlayerSecondaryClass(Player* player, uint8 eqClassID, ItemTemplate const* itemTemplate, uint8& classLevelOut);
     void AppendCharacterRowLockAnchor(CharacterDatabaseTransaction& transaction, uint32 playerGUIDCounter);
     Item* LoadDetachedItemForPlayer(uint32 itemGUIDCounter, Player* player);
-    bool EquipItemIntoSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 clientBagID, uint8 clientSlotID, uint8 equipSlot, uint32 expectedItemTemplateID, std::string& errorTextOut);
-    bool RemoveItemFromSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 equipSlot, uint8 clientBagID, uint8 clientSlotID, bool useSpecificBagPosition, std::string& errorTextOut);
-    bool MoveItemWithinSecondaryClassStorage(Player* player, uint8 eqClassID, uint8 fromEquipSlot, uint8 toEquipSlot, std::string& errorTextOut);
-    bool SwapSecondaryClassStorageItemWithLiveEquipment(Player* player, uint8 eqClassID, uint8 storageEquipSlot, uint8 liveEquipSlot, std::string& errorTextOut);
-    void SendClassEquipmentAddonMessageToPlayer(Player* player, uint8 eqClassID);
-    void AppendClassSwitchToTransaction(Player* player, uint8 nextSecondaryEQClass, bool isNew, uint8 nextClassLevel, QueryResult const& nextClassCharacterRow, CharacterDatabaseTransaction& transaction);
-    bool PerformLiveClassSwitch(Player* player);
     void RefreshPlayerAfterSecondaryClassChange(Player* player);
     bool PerformPlayerDelete(ObjectGuid guid);
+    void AppendPlayerDeleteStatements(CharacterDatabaseTransaction transaction, uint32 playerGUID);
 };
 
 std::string GetEQClassStringFromID(uint8 classID);
 std::string GetEQClassCommandNameFromID(uint8 classID);
 std::set<uint32> GetSetFromConfigString(string configStringName);
+// Helpers that more than one of the module's source files use (they were file-private while all of it was in EverQuest.cpp)
+void ReplaceAllInString(string& subject, const string& token, const string& replacement);
+string GetRaceNameForPlayerRaceID(uint8 raceID);
+uint32 GetStretchedLevelForEQLevel(uint32 eqLevel);
+
+// For other modules (mod-rowow calls it behind its __has_include("EverQuest.h") guard): whether mod-everquest holds this unit flag on the unit, so another
+// module's clear must leave it.  True when flag includes UNIT_FLAG_PACIFIED or UNIT_FLAG_SILENCED and the unit is a living player with the Crouch aura
+// applied.  mod-rowow's reciprocal is ROWOWHoldsUnitFlag, which SyncCrouchFlags asks before clearing either flag
+bool EverQuestHoldsUnitFlag(Unit const* unit, uint32 flag);
+#define EVERQUEST_HAS_HOLDS_UNIT_FLAG 1
 
 #define EverQuest EverQuestMod::instance()
 

@@ -16,6 +16,7 @@
 
 #include "Chat.h"
 #include "Group.h"
+#include "MWExperience.h"
 #include "ObjectAccessor.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
@@ -31,6 +32,7 @@
 #include "WorldSession.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <list>
 #include <map>
@@ -48,25 +50,12 @@ public:
         if (EverQuest->IsEnabled == false)
             return std::nullopt;
 
-        // Pet::IsPermanentPetFor only counts a summoned pet as permanent when its creature type matches the owner's class (warlock pairs with demon, death knight pairs with undead)
-        // and that permanence is what keeps the pet spellbook tab, the owner's pet auras and the saved pet number working.  EQ pet spells reach every wow class, and EQ pets are
-        // demons except for the undead skeleton line, so report whichever of those two classes matches the pet that is out.
-        if (context == CLASS_CONTEXT_PET)
-        {
-            uint32 activeEQPetCreatureType = EverQuest->GetActiveEQPetCreatureTypeForPlayer(const_cast<Player*>(player));
-            if (activeEQPetCreatureType == CREATURE_TYPE_UNDEAD)
-            {
-                // Claiming warlock here would make Pet::IsPermanentPetFor demand a demon and drop the pet to non-permanent
-                if (playerClass == CLASS_DEATH_KNIGHT)
-                    return true;
-                if (playerClass == CLASS_WARLOCK)
-                    return false;
-            }
-            else if (activeEQPetCreatureType != 0 && playerClass == CLASS_WARLOCK)
-                return true;
-        }
+        // MW-DEV chunk 24-P2a (T306): no answer for CLASS_CONTEXT_PET any more.  An EQ pet is permanent through the class that owns it (the core's
+        // Pet::ResolveMWClassOwner stamp: a seated class's spell, or the Norrath class handler's GetPetOwnerClass), not through a Warlock or Death Knight
+        // answer to every owner
 
-        // Allows for non-rogues to pick pocket
+        // Allows for non-rogues to pick pocket.  MW-DEV stage 5b (chunk 5b.2): by the class list and the active WoW classes, never the class byte (a Monk on
+        // the Rogue's stand-in byte does not have the EverQuest Rogue).  IsClass is asked on the thread that runs the player: its own set, no lock
         if (context == CLASS_CONTEXT_ABILITY && playerClass == CLASS_ROGUE && EverQuest->DoesPlayerHaveEQClassOfWOWClass(const_cast<Player*>(player), CLASS_ROGUE) == true)
             return true;
 
@@ -83,12 +72,6 @@ public:
             petType = SUMMON_PET;
     }
 
-    bool OnPlayerHasActivePowerType(Player const* /*player*/, Powers /*power*/) override
-    {
-        // Enable all powers for all classes
-        return true;
-    }
-
     void OnPlayerAfterUpdateMaxHealth(Player* /*player*/, float& value) override
     {
         // EQ items can carry negative HP, and the core casts this straight to uint32, so a total below zero would wrap to ~4 billion max health
@@ -98,7 +81,8 @@ public:
 
     void OnPlayerAfterUpdateMaxPower(Player* /*player*/, Powers& /*power*/, float& value) override
     {
-        // Same wrap as health, reachable by classes with no base mana wearing negative mana items (all powers are active for all classes)
+        // Same wrap as health, reachable by a character with little base mana wearing negative mana items (a power no active class uses never
+        // gets here: the core gives it maximum 0, power step P4)
         if (value < 0.0f)
             value = 0.0f;
     }
@@ -138,13 +122,26 @@ public:
         }
 
         // A lore item can't be worn in two slots at once by having another of its slotshift versions on too
-        uint8 replacedEquipSlot = (swap == true && pItem->GetTemplate() != nullptr) ? player->FindEquipSlot(pItem->GetTemplate(), slot, true) : uint8(NULL_SLOT);
+        // MW-DEV stage 8 chunk 8.5b: a Face or Arms item going into its group's place (19, 20: no stock slot) replaces the item in effect there
+        uint8 replacedEquipSlot = NULL_SLOT;
+        if (swap == true && pItem->GetTemplate() != nullptr)
+        {
+            if (slot >= EQUIPMENT_SLOT_END && slot < MW_EQUIP_GROUP_COUNT && (Player::GetEquipGroupMaskOfItem(pItem->GetTemplate()) & (1u << slot)) != 0)
+                replacedEquipSlot = slot;
+            else
+                replacedEquipSlot = player->FindEquipSlot(pItem->GetTemplate(), slot, true);
+        }
         if (EverQuest->IsOtherSlotshiftVersionOfUniqueItemEquippedForPlayer(player, pItem, replacedEquipSlot) == true)
         {
             ChatHandler(player->GetSession()).PSendSysMessage("You are already wearing another version of that lore item.");
             return false;
         }
 
+        // MW-DEV stage 8 chunk 8.2 (research 12 section 4.1): an item worn in a class's slot (one whose world has a class handler and whose inventory
+        // type maps to a group) is judged by the core, by the class that owns the slot (Player::CanClassWearItem, which asks Norrath's ClassMayWearItem
+        // for an EverQuest class).  The module's own class test is left for what goes in no class's slot (a bag in a bag slot)
+        if (player->IsItemJudgedByClass(pItem->GetTemplate()) == true)
+            return true;
         if (EverQuest->IsItemEQClassAllowedForPlayer(player, pItem->GetEntry()) == true)
             return true;
 
@@ -170,6 +167,19 @@ public:
             if (player->GetSession() != nullptr)
                 ChatHandler(player->GetSession()).PSendSysMessage("You cannot use that while tethered. Your own level is {}, and it needs level {}.", mentorshipRealLevel, proto->RequiredLevel);
             return false;
+        }
+
+        // A class scroll is learned by the EQ class it is for, at that class's own level (MW-DEV stage 3b-1: the secondary class's is held to the
+        // Primary's and can be below the character's, which the core checked).  Not while a class switch puts a combination's own gear back on
+        if (player->IsEquipLevelCheckSuspended() == false)
+        {
+            uint8 classLevel = 0;
+            uint8 classEQClassID = 0;
+            if (EverQuest->IsClassScrollRequiredLevelMetForPlayer(player, proto, classLevel, classEQClassID) == false)
+            {
+                result = EQUIP_ERR_CANT_EQUIP_LEVEL_I;
+                return false;
+            }
         }
 
         if (EverQuest->IsItemEQClassAllowedForPlayer(player, proto->ItemId) == true)
@@ -423,45 +433,40 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // Research 34 (34-A3 C2, M2): the AA park credit re-running the other modules' hooks; the pool and the anchor's bank are not this gain's
+        if (EverQuestAAMod::IsRefiringOtherModuleXPHooks() == true)
+            return;
+
+        // MW-DEV chunk 10.12's fix batch (review S4): no experience while the class set does not fit the place stood on (an arrival the core's repair has
+        // not seated a set for yet: Player::GiveXP and GiveClassXP give none either), so neither the pool nor a capped anchor's bank takes any
+        if (player->DoesClassSetFitHere() == false)
+            return;
+
         // At cap, no bar to move.  A capped anchor still reaches here with a real amount (they are exempt from the level cap sentinel while tethered), which the apprentice banks
         bool experienceBarCapped = EverQuest->IsPlayerExperienceBarCapped(player);
         if (experienceBarCapped == true)
             EverQuest->AddCappedAnchorExperienceForPlayer(player, amount);
 
-        AddSecondaryExpPoolForKill(player, amount, victim, xpSource);
-
         // Nothing is left for Player::GiveXP to apply to a capped bar, and handing it the real amount would only print an experience line for nothing
         if (experienceBarCapped == true)
         {
+            // Research 34 (34-A3 C2, D1856 1): when the Primary earns EverQuest AA, the amount is left whole.  Player::GiveXP's guards then run and
+            // its top branch hands it to the seam (OnPlayerGiveXPToProgression), and the core feeds the hunter pet from it, so the pet's share is the
+            // same as below and is given once.  WillCreditAA is false for a mentorship anchor (13.H2), with AA off, and below the top: today's path
+            if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true)
+                return;
+
+            // feed50 (Nathan 2026-12-15, design item 6): a Primary at its cap still feeds its Secondary 50%.  Player::GiveXP returns at "xp < 1" before
+            // the core's entry once this is zeroed, so the award is reported here, before the zero; primaryTakes false (the Primary is not paid it).
+            // The core's guards (dead, no XP, set not fitting, the vetoes: the mentorship one below) still run there
+            if (amount > 0)
+                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim, false });
+
             // The core feeds a hunter pet out of this same amount once the hook returns, so the pet's share is handed over before it is zeroed
             if (xpSource == PlayerXPSource::XPSOURCE_KILL)
                 EverQuest->GiveKillExperienceToPetOfPlayer(player, amount);
             amount = 0;
         }
-    }
-
-    void AddSecondaryExpPoolForKill(Player* player, uint32 amount, Unit* victim, uint8 xpSource)
-    {
-        if (EverQuest->ConfigSecondaryExpPoolGainPercent <= 0.0f)
-            return;
-
-        // Pool only fills from creature kills
-        if (xpSource != PlayerXPSource::XPSOURCE_KILL)
-            return;
-        if (victim == nullptr || victim->IsCreature() == false)
-            return;
-
-        // A mentor or an apprentice keeps none of this, so none of it fills the secondary class pool either
-        if (EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
-            return;
-
-        // Nor does another game's character (the Ragnarok Online form), whose kills aren't the EQ classes'
-        if (EverQuest->IsInGameIdentityForm(player) == true)
-            return;
-
-        uint32 added = EverQuest->AddToSecondaryExpPoolForPlayer(player, amount);
-        if (added > 0)
-            EverQuest->SendExpPoolAddonMessageToPlayer(player, added);
     }
 
     void OnPlayerBeforeGetLevelForXPGain(Player const* player, uint8& level) override
@@ -596,6 +601,7 @@ public:
         EverQuest->TeachPetOverflowTemplateSpells(player);
         if (EverQuest->ConfigSpellSummonPlayerAcrossZones == true)
             EverQuest->ConsumePendingSummonRequest(player);
+        EverQuestAA->UpdateAAStateSends(player);   // 34-A3 C5: the pending 0x578 push (only after the client's first 0x57A, 13.M6)
 
         // Bring back an EQ pet the core declined to resummon after a zone change, dismount or vehicle exit (not to a game identity form, which
         // has none of the character's pets)
@@ -611,8 +617,7 @@ public:
         if (currentForm == FORM_BEAR || currentForm == FORM_DIREBEAR)
             EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
-        // A secondary class change whose cast has finished is carried out here, last, so nothing above runs half way through it
-        EverQuest->UpdateSecondaryClassChangeForPlayer(player);
+        // A secondary class change whose cast has finished is carried out by the core's class switch engine, right after this hook (Player::Update)
     }
 
     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank /*newRank*/, ReputationRank /*oldRank*/, bool /*increased*/) override
@@ -747,9 +752,23 @@ public:
         float shareRate = rate;
         rate *= EverQuest->GetGroupExperienceCorrectionForKill(zoneWideKiller, zoneWideVictim);
 
-        // A max character reports level 255, so the core pays them nothing and their hunter pet nothing along with them.  The pet is still owed its share of what they would have earned
-        if (EverQuest->IsPlayerReportingLevelCap(player) == true && EverQuest->CanPetGainExperienceFromOwner(player) == true)
-            EverQuest->GiveKillExperienceToPetOfPlayer(player, EverQuest->GetKillExperienceForLevelCappedPlayer(player, zoneWideKiller, zoneWideVictim, shareRate));
+        // A max character reports level 255, so the core pays them nothing and their hunter pet nothing along with them.  The pet is still owed its share of what they would have earned,
+        // and (research 34, 34-A3 C2, D1856 2) the Primary's EverQuest AA takes the same amount.  Worked out once; with AA off this is today's test exactly
+        if (EverQuest->IsPlayerReportingLevelCap(player) == true)
+        {
+            bool petCanGain = EverQuest->CanPetGainExperienceFromOwner(player);
+            bool creditAA = EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, zoneWideVictim, nullptr, true) == true;
+            if (petCanGain == true || creditAA == true)
+            {
+                uint32 parkedExperience = EverQuest->GetKillExperienceForLevelCappedPlayer(player, zoneWideKiller, zoneWideVictim, shareRate);
+                // M2 (Integrator T799): the AA credit passes through the other modules' experience hooks, as at the core max; the pet keeps today's share
+                if (creditAA == true)
+                    EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_PRIMARY, EverQuestAA->ApplyOtherModuleXPHooks(player, parkedExperience, zoneWideVictim),
+                        "a kill at the level cap");
+                if (petCanGain == true)
+                    EverQuest->GiveKillExperienceToPetOfPlayer(player, parkedExperience);
+            }
+        }
 
         // Kill credit for a non-EQ creature outside of an EQ zone permanently costs the player the adventurer aura, but only when the kill was worth experience or reputation to them
         if (EverQuest->IsCreatureKillDisqualifyingForAdventurer(player, rewarder->GetVictim()) == true)
@@ -801,7 +820,7 @@ public:
             return;
         }
 
-        if (spell->m_spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spell->m_spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spell->m_spellInfo->World != MW_WORLD_NORRATH)
             return;
 
         for (uint8 effectIndex = EFFECT_0; effectIndex < MAX_SPELL_EFFECTS; effectIndex++)
@@ -919,8 +938,39 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->DeletePlayerBindHome(guid);
+        // The rows go at the final delete (OnPlayerDeleteFromDB), so a CharDelete.Method 1 unlink keeps them for a restore; here only the
+        // runtime state is dropped
         EverQuest->PerformPlayerDelete(guid);
+    }
+
+    void OnPlayerDeleteFromDB(CharacterDatabaseTransaction trans, uint32 guid) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendPlayerDeleteStatements(trans, guid);
+        EverQuest->PerformPlayerDelete(ObjectGuid::Create<HighGuid::Player>(guid));
+    }
+
+    // Research 18 chunk 18.5: a creation with the core create block is checked by world 5's choices (ValidateCreateBlockForEQ, startup data only) and
+    // writes its rows in the creation's own transaction (AppendCreateBlockRows).  Neither hook is called without a block.  The world thread
+    bool CanCreateCharacterWithSections(WorldSession* /*session*/, CharacterCreateInfo const& info, std::string& reason) override
+    {
+        if (EverQuest->IsEnabled == false)
+        {
+            if (info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr)
+                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character creation {}", info.GetName());
+            return true;
+        }
+        return EverQuest->ValidateCreateBlockForEQ(info, reason);
+    }
+
+    void OnPlayerCreateSave(Player* player, CharacterDatabaseTransaction trans) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCreateBlockRows(player, trans);
     }
 
     void OnPlayerCreate(Player* player) override
@@ -928,7 +978,22 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
+        // Research 18 chunk 18.5 (design check F8): a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE, in memory on this Player since
+        // InitClassSetAtCreate) had its rows written by OnPlayerCreateSave in the creation's transaction.  Without the block: today's start, unchanged
+        if (EverQuest->IsClassSetMadeAtCreate(player) == true)
+            return;
+
         EverQuest->SetInitialCreatePositionForPlayer(player);
+    }
+
+    // Research 18 chunk 18.5 (design check F1): the core calls this right after Player::ActivateClassesMadeAtCreate, so the first login's start items marker
+    // ends here, and a class taken on later in the session is owed its start items as before
+    void OnPlayerFirstLogin(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->ClearFirstLoginStartItemsForPlayer(player);
     }
 
     void OnPlayerCharFactionOrRaceChange(ObjectGuid guid, bool /*factionChange*/, std::vector<uint8> const& modData) override
@@ -953,6 +1018,19 @@ public:
             return;
 
         EverQuest->AddCharacterOriginsToEnumPacket(guids, data);
+    }
+
+    // 18.15c-L: the Norrath look of world 5's identity entry on the framed character list, from the rows AddCharacterOriginsToEnumPacket read just
+    // before in the same AppendBlock (no read of its own)
+    void OnPlayerCharEnumLooks(MWEnumQueryHolder const& /*holder*/, std::vector<ObjectGuid> const& guids, MWEnumLooks& looks) override
+    {
+        if (EverQuest->IsEnabled == false)
+        {
+            EverQuest->ClearCharacterEnumLookRows();
+            return;
+        }
+
+        EverQuest->AddCharacterLooksToEnum(guids, looks);
     }
 
     bool OnPlayerCheckItemInSlotAtLoadInventory(Player* player, Item* item, uint8 slot, uint8& err, uint16& dest) override
@@ -987,10 +1065,132 @@ public:
         return EverQuest->HandleCombinerItemUse(player, item, targets, castCount, glyphIndex) == false;
     }
 
+    // Runs inside Player::LoadFromDB, after the core read the class set and before the skills, spells and inventory load.  The record is the
+    // truth for the secondary EQ class (stage 3a-2, DESIGN.md B.0): the controller cache and the settings mirror follow it.  Only a character that
+    // had no mw_character row (the stage 2 bootstrap) takes its legacy secondary class from the settings onto the record, so the class set sent
+    // with the login packets has it.  Then, once per character (stage 3b-1, TODO T29), its pre-rewrite death-held talent level goes onto the
+    // Primary's class record, before the talent points are worked out
+    void OnPlayerLoadFromDB(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        if (player->GetClassSet().rowLoaded == false)
+            EverQuest->SyncClassRecordSecondaryForPlayer(player);
+        else
+            EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
+        EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
+
+        // Research 34 (34-A3): the EverQuest AA state of every class record, after the class set (only while AA is on)
+        EverQuestAA->LoadPlayerState(player);
+    }
+
+    // T799: a mentorship lends the unit a level and its experience (the apprentice's up, the mentor's down); the core takes the own level and
+    // experience for the Primary's class record, peak and spell gate from this, while the character still plays at the borrowed one.  Answers both
+    bool OnPlayerGetOwnLevel(Player const* player, uint8& ownLevel, uint32& ownXP) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return false;
+        return EverQuest->TryGetMentorshipOwnLevelForPlayer(player, ownLevel, ownXP);
+    }
+
+    // Research 34 (34-A3, 13.M3): each changed EverQuest AA state row, as a whole-row upsert, in the transaction the core hands over (the character
+    // save, or any SaveGoldToDB's)
+    void OnPlayerSaveCharacterValues(Player* player, CharacterDatabaseTransaction trans, PlayerSaveValues& /*values*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuestAA->AppendPlayerStateSave(player, trans);
+    }
+
+    // Research 34 (34-A3 C2, L6): before the character's full save, every AA state earned this session is marked dirty again, so the save writes
+    // it even when a money-only transaction (SaveGoldToDB) carried it first and never committed
+    void OnPlayerSave(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuestAA->MarkChangedStatesDirty(player);
+    }
+
+    // Research 34 (34-A3 C2, D1855): the Primary's experience at its top, after every guard of Player::GiveXP.  Only while AA is on; the cap branch of
+    // OnPlayerGiveXP left the amount whole only when this credits it
+    void OnPlayerGiveXPToProgression(Player* player, uint8 slot, uint32 xp, Unit* victim) override
+    {
+        if (EverQuest->IsEnabled == false || EverQuestAA->IsActive() == false)
+            return;
+
+        if (EverQuestAA->WillCreditAA(player, slot, victim, nullptr, true) == true)
+            EverQuestAA->CreditAAExperience(player, slot, xp, "experience at the top");
+    }
+
+    // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
+    // the EQ class page is told.  The login load is left to OnPlayerLoadFromDB
+    void OnPlayerClassSetChanged(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false || player->IsInWorld() == false)
+            return;
+
+        EverQuest->SyncControllerFromClassRecordForPlayer(player, false);
+        EverQuest->SendClassInfoAddonMessageToPlayer(player);
+
+        // Research 34 (34-A3 C2, L4): level points of a class seated by the change (idempotent; the switch end runs it too)
+        EverQuestAA->SyncAALevelPoints(player, "class set change");
+        // C4 (L4, D1624): the temporary AA spells and carriers of the classes seated now (idempotent)
+        EverQuestAA->RefreshAAEffects(player, "class set change");
+
+        // MW-DEV stage 5 (chunk 5.4, research 10 section 5.4 item 5): the Death Knight's kit after a switch that made it active, whatever the worlds of
+        // the two sets.  The Norrath handler's OnClassSwitchEnded gives it only when a Norrath class is in either set or the Primary changes, and a
+        // Warrior with no Secondary taking the Death Knight as its Secondary has none (no Bonus beside a WoW Secondary, D62): Death Gate, Runeforging and
+        // skill 776 (Blood Presence taken off the first time, as for a Death Knight Primary), and Blood Strike, which every login's autolearn gives (so
+        // the switch matches a relog).  Both are idempotent (each tests what the character has) and do nothing without the Death Knight active, so
+        // a switch the Norrath handler already served, a setter, or a character without the Death Knight gets nothing more.  Thread safety: the
+        // engine calls this at the end of a switch on the player's map thread (a setter: the thread that owns the player); it touches only the
+        // player's own spells, skills and auras and reads the module config and create data, loaded at startup and never written after: no lock
+        EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
+        EverQuest->GrantDeathKnightStarterAbilitiesIfNeeded(player);
+
+        // feed50: a Secondary seated by the change takes what the retired pool still owes it (waits while its record isn't saved yet)
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "class set change");
+    }
+
+    // feed50 (design item 8, D1956): a mentor or an apprentice (level adjusted by the mentorship) shares nothing with its Secondary or Bonus, as the
+    // pool's mentorship skip did
+    bool OnPlayerCanEarnClassShare(Player* player, uint8 slot, MWXPAward const& /*award*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+        if ((slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_BONUS) && EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
+            return false;
+        return true;
+    }
+
+    // O-315 (T957/T958): a maxed Primary's quest pays experience, not money, while a seated EverQuest Secondary or Bonus can still use it
+    bool OnPlayerCanUseExperienceAtMax(Player const* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return false;
+        return EverQuest->CanUseExperienceAtMaxForPlayer(player);
+    }
+
+    // feed50: an identity login's seat is settled (its set fits the place entered): what the pool still owes the Secondary is spent
+    void OnPlayerLoginIdentitySeated(Player* player, uint8 /*world*/, WorldLocation& /*spot*/) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "identity login");
+    }
+
     void OnPlayerLogin(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
+
+        // 29-E2c: the Ability Link apparition's EverQuest look reads the origin state and the face from their caches only (memory only on the map
+        // thread), so both are loaded now, while the player is in the world and the cache keeps them
+        EverQuest->GetPlayerOriginState(player);
+        EverQuest->GetIllusionFaceIDForPlayer(player);
 
         // Faction.dbc starts a character by its WoW race, so an EQ race's alignment goes on now, and again after a race or faction change
         EverQuest->ApplyEQOriginFactionStandingForPlayer(player);
@@ -1010,6 +1210,9 @@ public:
         // Put the right light source aura on (or take a stale saved one off) before anyone sees the character
         EverQuest->RefreshCarriedLightForPlayer(player);
 
+        // feed50 (Nathan 2026-12-15): what the retired Secondary experience pool still owes goes to the Secondary (the rest to its AA, as the old spend)
+        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "login");
+
         // Pick up a character that logged out inside a raid instance
         EverQuest->UpdateRaidLowInstanceStateForPlayer(player);
 
@@ -1019,6 +1222,15 @@ public:
         // A mentorship that never ended cleanly is undone before anything else looks at this character's level
         EverQuest->RestoreMentorshipStateOnLoginForPlayer(player);
         EverQuest->SendMentorshipStateToPlayer(player);
+
+        // Research 34 (34-A3 C2, D1853, D1858): EverQuest AA level points, the class set loaded; a record's first sync is its first-login grant.  After
+        // the stale mentorship's restore (review H1), so a character saved at an apprentice's borrowed level is counted at its own
+        EverQuestAA->SyncAALevelPoints(player, "login");
+        // C3 (D1983, D1982): the free reset when a record's layout changed, then the "held until" lines (once a login)
+        EverQuestAA->ApplyFreeResets(player);
+        EverQuestAA->SendHeldRankLines(player);
+        // C4 (D1624, D1627): the carriers, and the spells again after a free reset (the load hook granted them before it ran)
+        EverQuestAA->RefreshAAEffects(player, "login");
 
         // Report which dungeon mode this character is on, and prime the client UI with it
         EverQuest->SendDungeonModeStateToPlayer(player, true);
@@ -1041,8 +1253,14 @@ public:
         // First login behavior
         if (player->HasAtLoginFlag(AT_LOGIN_FIRST) == true)
         {
+            // Research 18 chunk 18.5: a set made at creation (MW_CHARACTER_FLAG_SET_AT_CREATE) goes by its seated Azeroth class here, never the class
+            // byte (an EverQuest Primary's stand-in): the Death Knight start.  The module's start data gate goes by the EverQuest start actually found for it
+            // (review L5, HasStartDataForPlayer).  Any other character: the class byte, as before
+            bool madeAtCreate = EverQuest->IsClassSetMadeAtCreate(player);
+            uint8 startGateClassID = EverQuest->GetEQStartGateClassForPlayer(player);
+
             // Special logic for deathknights
-            if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && player->getClass() == CLASS_DEATH_KNIGHT)
+            if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && startGateClassID == CLASS_DEATH_KNIGHT)
             {
                 // If the DK doesn't learn DeathGate, teleport will fail
                 player->learnSpell(50977);
@@ -1055,33 +1273,47 @@ public:
                 }
             }
 
-            if (EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+            if (EverQuest->HasStartDataForPlayer(player, player->getRace()) == true)
             {
                 EverQuestPlayerCreateInfo createInfo = EverQuest->GetPlayerCreateInfoForPlayer(player);
-                EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
-                    createInfo.PositionY, createInfo.PositionZ);
-                if (createInfo.ExtraStartItemID != 0)
-                    player->AddItem(createInfo.ExtraStartItemID, 1);
-                if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && player->getClass() == CLASS_DEATH_KNIGHT)
+                // A set made at creation never binds to the empty row GetPlayerCreateInfoForPlayer falls back to (map 0 at 0, 0, 0)
+                if (madeAtCreate == false || createInfo.MapID != 0 || createInfo.PositionX != 0)
+                {
+                    EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
+                        createInfo.PositionY, createInfo.PositionZ);
+                    if (createInfo.ExtraStartItemID != 0)
+                        player->AddItem(createInfo.ExtraStartItemID, 1);
+                }
+                if (EverQuest->ConfigDeathKnightsStartLikeOtherClasses == true && startGateClassID == CLASS_DEATH_KNIGHT)
                 {
                     player->RemoveAura(48266); // Take off Blood Presence
                 }
             }
 
-            // Set EQ class
-            EverQuest->SetInitialEQClassesForPlayer(player);
+            // Set EQ class.  Research 18 chunk 18.5 (T719): not for a set made at creation, whose classes are the player's picks (the core's records, and the
+            // settings row OnPlayerCreateSave wrote); the core activates its seated classes of other worlds right after this hook
+            if (madeAtCreate == false)
+                EverQuest->SetInitialEQClassesForPlayer(player);
+            else
+                LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}): first login of a class set made at creation, the EQ classes stay as created",
+                    player->GetName(), player->GetGUID().GetCounter());
 
             // Give a hearthstone if configured to do so, since the EQ start items don't include one
             EverQuest->AddHearthstoneForNewCharacter(player);
 
-            // Give start items for both of the EQ classes the character begins with
-            EverQuest->GrantClassStartItemsForPlayer(player, EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase);
-            EverQuest->GrantClassStartItemsForPlayer(player, EverQuest->GetCurrentSecondEQClassForPlayer(player));
+            // Give start items for the EQ classes the character begins with.  MW-DEV stage 8 chunk 8.2: the class set's (a Norrath Primary, the Secondary
+            // SetInitialEQClassesForPlayer just put on the record, the Bonus the core derives with it), never the class byte's class map base: since D17
+            // a WoW class with no Secondary has no EverQuest class, and could use no class scroll (W4)
+            // Research 18 chunk 18.5 (design check F1): for a set made at creation, each class given its items here is marked, so the core's first
+            // activation of it (after this hook) owes it nothing more
+            for (EverQuestMod::EverQuestPlayerEQClass const& eqClass : EverQuest->GetEQClassesForPlayer(player, false))
+                if (EverQuest->GrantClassStartItemsForPlayer(player, eqClass.EQClassID) == true && madeAtCreate == true)
+                    EverQuest->MarkFirstLoginStartItemsGivenForPlayer(player, eqClass.EQClassID);
         }
 
         // Vah Shir Instincts go with the people, which a race change can move a character into or out of
         uint32 vahShirInstinctsSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS);
-        if (vahShirInstinctsSpellID != 0 && EverQuest->HasCreatePlayerData(player->getRace(), player->getClass()) == true)
+        if (vahShirInstinctsSpellID != 0 && EverQuest->HasStartDataForPlayer(player, player->getRace()) == true)
         {
             bool isVahShir = EverQuest->GetPlayerCreateInfoForPlayer(player).StartOption == EQ_START_OPTION_SHAR_VAHL;
             if (isVahShir == true && player->HasSpell(vahShirInstinctsSpellID) == false)
@@ -1151,19 +1383,20 @@ public:
         // A loaded mirror image flag with no character-model illusion behind it would render the player undressed
         EverQuest->ClearStaleMirrorImageFlagForPlayer(player);
 
-        // Grab EQ class info for the login summary message
-        EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
+        // Grab EQ class info for the login summary message.  MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is named itself, never its stand-in byte's
+        // class map base
+        uint8 primaryEQClassID = EverQuest->GetDisplayPrimaryEQClassForPlayer(player);
         uint8 secondClassID = EverQuest->GetCurrentSecondEQClassForPlayer(player);
         if (EverQuest->ConfigShowClassMessageOnLogin == true)
         {
             if (secondClassID != EQ_EQCLASS_NONE)
             {
-                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and secondary is |cff4CFF00'{}'|r.", GetEQClassStringFromID(classMap.EQClassIDBase), GetEQClassStringFromID(secondClassID));
+                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and secondary is |cff4CFF00'{}'|r.", GetEQClassStringFromID(primaryEQClassID), GetEQClassStringFromID(secondClassID));
                 ChatHandler(player->GetSession()).SendSysMessage(text);
             }
             else
             {
-                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and you have no secondary EQ class.", GetEQClassStringFromID(classMap.EQClassIDBase));
+                string text = fmt::format("Your EQ class primary is |cff4CFF00'{}'|r and you have no secondary EQ class.", GetEQClassStringFromID(primaryEQClassID));
                 ChatHandler(player->GetSession()).SendSysMessage(text);
             }
         }
@@ -1181,9 +1414,30 @@ public:
         EverQuest->ReapplyClassAurasForPlayer(player);
     }
 
+    // MW-DEV stage 6 (chunk 6.2): the core's learned class spells changed in the world (a gated spell unlocked by a level, learned, unlearned, or taken
+    // out by a class set change).  What this module derives from the spells the character knows follows in one place: the EQ class auras (worked out
+    // from HasSpell of each class's passive) and the discipline reuse list the tooltips show.  A login and the class switch's end refresh both
+    // already.  Thread safety: the player's own thread (its map thread, or the world thread for a GM command while no map updates); both read the
+    // player's own spell map and auras and the module's startup tables (the class aura ids, DisciplinesBySpellID), and write only the player's own
+    // auras and packets to its own session: nothing shared between players, no lock needed (as at their other callers)
+    void OnPlayerClassSpellsChanged(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->RefreshClassAurasForPlayer(player);
+        EverQuest->SendDisciplineReusesToPlayer(player);
+    }
+
     void OnPlayerLearnSpell(Player* player, uint32 spellID) override
     {
-        if (EverQuest->IsEnabled == false || EverQuest->IsDisciplineSpell(spellID) == false)
+        if (EverQuest->IsEnabled == false)
+            return;
+        // 27-T3 (D1067): a spell some autolearn row requires (Piercing Backstab, bought at the Rogue guildmaster) brings its followers now, not at the
+        // next login.  The rows learned here are never required spells themselves, so this does not recurse.  Thread safety: the player's own thread
+        // (the trainer purchase); reads the module's startup tables and the player's own spells, as at the autolearn's other callers
+        if (EverQuest->PlayerAutoLearnReqSpellIDs.count(spellID) != 0)
+            EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
+        if (EverQuest->IsDisciplineSpell(spellID) == false)
             return;
         // A discipline learned in the world joins the tooltips' reuse list
         EverQuest->SendDisciplineReusesToPlayer(player);
@@ -1194,7 +1448,8 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // Grant any auto-learned class spells/skills that unlock at the player's new level
+        // Grant any auto-learned class spells/skills that unlock at the player's new level (the secondary class's level held to the Primary's
+        // rises with it, stage 3b-1)
         EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
 
         // Award the adventurer feat of strength if the required level is hit while the aura is still held
@@ -1211,6 +1466,35 @@ public:
 
         // Levels lost to death that have now been earned back no longer need their talent points held
         EverQuest->ClearRegainedDeathTalentLevelForPlayer(player);
+
+        // Research 34 (34-A3 C2, D1853, 13.M5): EverQuest AA level points (a level lost to death and gained back pays nothing twice)
+        EverQuestAA->SyncAALevelPoints(player, "level change");
+        // C4 (13.M5): a level change can move a held class's budget (D1982)
+        EverQuestAA->RefreshAAEffects(player, "level change");
+    }
+
+    // Research 34 (34-A3 C4, D1624, 13.H3): both load paths (the login and the class switch reload), just before the action bar loads: the temporary
+    // AA spells of the classes seated now, so their buttons stay on the bar
+    void OnPlayerBeforeLoadActions(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestAA->RebuildAASpellsAtLoad(player);
+    }
+
+    // Research 34 (34-A3 C5, spec 10.3, 34A3-SHARED-TEXT.md): CMSG_MW_EQ_AA_REQUEST and CMSG_MW_EQ_AA_APPLY on the world thread.  Read even with the
+    // module or AA off: a request or an apply is then answered with one state with flag 2 (P-D1)
+    void OnPlayerProgressionPacket(Player* player, WorldPacket& packet) override
+    {
+        EverQuestAA->HandleAAPacket(player, packet);
+    }
+
+    // Research 35 kind 4 (34-A3 C5, D1871): unspent AA points on each EverQuest class row, dormant records read-only
+    void OnPlayerProgressionSummary(Player* player, MWProgressionSummary& summary) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestAA->AddAAProgressionSummary(player, summary);
     }
 
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override
@@ -1219,6 +1503,9 @@ public:
             return;
 
         EverQuest->RestoreNativeDisplayAfterCorpseIllusion(player);
+
+        // A character always revives standing
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
 
         // Put the light source aura back if death took it
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
@@ -1289,7 +1576,8 @@ public:
         EverQuest->ClearAuctionRealmFilterForPlayer(player);
         EverQuest->ClearAuctionSearchScanForPlayer(player);
 
-        // A secondary class change that was still being cast goes no further (the controller data it is held in outlives the logout)
+        // A secondary class change that was still being cast goes no further (the core's class switch engine holds it on the player, which the
+        // logout ends anyway; called off here so nothing is left pending)
         EverQuest->AbandonSecondaryClassChangeForPlayer(player, false);
     }
 
@@ -1398,6 +1686,10 @@ public:
 
         // Alliance-line faction bonuses do not survive the caster's death, mirroring EQ death
         EverQuest->ClearTempFactionBonusForPlayer(player);
+
+        // The core has already removed every Crouch aura, applied or not, before this hook (RemoveAllAurasOnDeath from setDeathState, Unit.cpp:5425-5431),
+        // so this is the flag sync and a backstop: it also clears PACIFIED and SILENCED left stuck on a character by the older build
+        EverQuest->RemoveCrouchOnDeathOrResurrect(player);
 
         // If a cosmetic illusion is active, swap the native display so the corpse created on release shows the illusion
         EverQuest->ApplyCorpseIllusionNativeDisplayOnDeath(player);

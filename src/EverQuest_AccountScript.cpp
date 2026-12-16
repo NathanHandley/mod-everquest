@@ -21,11 +21,20 @@
 class EverQuest_AccountScript : public AccountScript
 {
 public:
-    EverQuest_AccountScript() : AccountScript("EverQuest_AccountScript", { ACCOUNTHOOK_CAN_ACCOUNT_LOGIN_WITH_CLIENT_DATA_VERSION }) {}
+    EverQuest_AccountScript() : AccountScript("EverQuest_AccountScript", { ACCOUNTHOOK_CAN_ACCOUNT_LOGIN_WITH_CLIENT_DATA_VERSION, ACCOUNTHOOK_ON_BEFORE_ACCOUNT_DELETE }) {}
 
     bool CanAccountLoginWithClientDataVersion(uint32 /*accountId*/, AccountTypes security, uint32 clientDataVersion, uint32& expectedClientDataVersion) override
     {
         return EverQuest->IsClientDataVersionAllowed(security, clientDataVersion, expectedClientDataVersion);
+    }
+
+    // An account delete removes the account's own settings row (7a1); its characters' rows go through OnPlayerDeleteFromDB (7a0)
+    void OnBeforeAccountDelete(uint32 accountId) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        CharacterDatabase.Execute("DELETE FROM mod_everquest_account_settings WHERE accountid = {}", accountId);
     }
 };
 

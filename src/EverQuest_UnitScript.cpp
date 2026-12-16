@@ -63,7 +63,7 @@ public:
             return false;
 
         uint32 spellID = aura->GetId();
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return false;
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return false;
@@ -367,7 +367,7 @@ public:
         // A Shadow Knight turning Spellsword's Focus on gives up a readied edge
         EverQuest->HandleClassAuraShadowKnightFocusApply(player, aura);
 
-        // A silence landed by another player, or their pet, stops the songs this player already has running
+        // A silence landed by anyone else (a player, their pet or a creature) stops this player's oldest running song
         EverQuest->CancelBardSongsOnPvPSilenceAuraApply(player, aura);
 
         if (EverQuest->IsSpellAnEQBardSong(spellID) == true && EverQuest->ConfigBardMaxConcurrentSongs != 0)
@@ -459,7 +459,7 @@ public:
             if (EverQuest->GetSpellDataForSpellID(aurApp->GetBase()->GetId()).IllusionFormEQRaceID != 0)
                 EverQuest->RecalculateTemporaryFactionReactionsForPlayer(unit->ToPlayer());
 
-            if (aurApp->GetBase()->GetId() < EverQuest->ConfigSystemSpellDBCIDMin || aurApp->GetBase()->GetId() > EverQuest->ConfigSystemSpellDBCIDMax)
+            if (EverQuest->IsSpellIDAnEQSpellID(aurApp->GetBase()->GetId()) == false)
                 return;
             if (aurApp->GetBase()->GetEffect(0) == nullptr)
                 return;
@@ -737,6 +737,10 @@ public:
     {
         if (EverQuest->ShouldSuppressBashKickStunOnDefender(spellInfo->Id, defender) == false)
             return;
+        // A combat skill whose stun never lands (Dragon Punch without Silentfist, research 38-B; Hard Kick from anyone but a Warrior of 55 or more, 38-K) gives no
+        // Forbearance either, nor does one that hits a target already holding it (38-K: no refresh, as Bash is refused there)
+        if (EverQuest->IsEQCombatSkillStunStripped(spellInfo, attacker) == true || EverQuest->IsEQCombatSkillStunBlockedOnTarget(spellInfo, defender) == true)
+            return;
         uint32 forbearanceSpellID = EverQuest->GetSpellDataForSpellID(spellInfo->Id).SpellIDCastOnTargetWhenStunLands;
         if (forbearanceSpellID == 0)
             return;
@@ -752,6 +756,9 @@ public:
             return;
 
         TryApplyBashKickStunForbearanceOnSuppressedStun(target, attacker, spellInfo);
+
+        // EverQuest combat skills (research 38-B): the optional Flying Kick floor and the "Monk attack landed" call.  Before the fixed damage return below
+        EverQuest->ApplyCombatSkillSpellDamageRules(target, attacker, damage, spellInfo);
 
         // Per creature hand tuned spell damage (bosses mostly)
         if (damage > 0)
@@ -824,6 +831,10 @@ public:
         if (attacker == nullptr)
             return;
 
+        // This swing's hand, and whether it is a creature's off-hand round (swung as BASE_ATTACK), read before the extra attacks below run their own swings on this thread
+        WeaponAttackType swingAttackType = BanePendingAttackType;
+        bool isOffHandRoundSwing = EverQuest->IsCreatureOffHandRoundInProgress();
+
         // Some creatures double/triple attack and off-hand attack
         EverQuest->TryDoCreatureEQMeleeExtraAttacks(attacker, target);
 
@@ -835,6 +846,10 @@ public:
 
         // Open world raid bosses hit harder than their instanced copies
         EverQuest->ApplyWorldBossMeleeDamageMultiplier(attacker, damage);
+
+        // An EverQuest Disarm (research 38-B) cuts a creature's main-hand swings while its debuff holds
+        if (isOffHandRoundSwing == false)
+            EverQuest->ApplyCombatSkillDisarmMeleeDamageCut(attacker, swingAttackType, damage);
 
         // A weapon's bane damage against its creature type, which is part of the weapon's damage so the class auras below count it too
         if (IsBanePending == true && damage > 0)

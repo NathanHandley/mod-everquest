@@ -15,13 +15,19 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "Chat.h"
 #include "ScriptMgr.h"
 #include "CommandScript.h"
+#include "Log.h"
+#include "MWClasses.h"
+#include "MWWorlds.h"
+#include "Player.h"
 #include "boost/algorithm/string.hpp"
 
 #include <cctype>
 #include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -79,12 +85,12 @@ static std::string RoundVal(float value, int precision)
 
 static string GetEligibleSecondClassListForPlayer(Player* player)
 {
-    const EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
     std::string list = "none";
     for (uint8 eqClassID = EQ_EQCLASS_WARRIOR; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {
-        uint32 classBit = 1u << (eqClassID - 1);
-        if ((classMap.EQClassIDEligibleSecondMask & classBit) != 0)
+        // The class map's list, or the class matrix for a character with its roles and alignment set (MW-DEV stage 2b).  MW-DEV stage 5b (chunk 5b.2): the
+        // WoW Primary's list, none for a Primary of another world (GetSecondaryListWOWClassIDForPlayer), never the stand-in byte's
+        if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, EverQuest->GetSecondaryListWOWClassIDForPlayer(player), eqClassID) == true)
         {
             list.append(", ");
             list.append(GetEQClassCommandNameFromID(eqClassID));
@@ -105,18 +111,27 @@ public:
             { "change",      HandleMultiClassChangeClass,       SEC_PLAYER, Console::No },
             { "info",        HandleMultiClassInfo,              SEC_PLAYER, Console::No },
             { "uiinfo",      HandleMultiClassUIInfo,            SEC_PLAYER, Console::No },
-            { "poolspend",   HandleSecondaryExpPoolSpend,       SEC_PLAYER, Console::No },
-            { "equipinfo",   HandleSecondaryEquipInfo,          SEC_PLAYER, Console::No },
-            { "equipset",    HandleSecondaryEquipSet,           SEC_PLAYER, Console::No },
-            { "equipremove", HandleSecondaryEquipRemove,        SEC_PLAYER, Console::No },
-            { "equipmove",   HandleSecondaryEquipMove,          SEC_PLAYER, Console::No },
-            { "equipswap",   HandleSecondaryEquipSwap,          SEC_PLAYER, Console::No },
         };
 
         static ChatCommandTable adventurerCommandTable =
         {
             { "info",    HandleAdventurerInfo,    SEC_GAMEMASTER, Console::No },
             { "restore", HandleAdventurerRestore, SEC_GAMEMASTER, Console::No },
+        };
+
+        // Research 34 spec 10.4 (34-A3): the EverQuest AA proof tools, security 2 (the core logs GM commands).  C1: state and check
+        static ChatCommandTable eqaaCommandTable =
+        {
+            { "state", HandleEQAAStateCommand, SEC_GAMEMASTER, Console::No },
+            { "check", HandleEQAACheckCommand, SEC_GAMEMASTER, Console::Yes },  // No character needed, so the console can run it too
+            // C2: earning
+            { "grant", HandleEQAAGrantCommand, SEC_GAMEMASTER, Console::No },
+            { "xp", HandleEQAAXPCommand, SEC_GAMEMASTER, Console::No },
+            { "levelsync", HandleEQAALevelSyncCommand, SEC_GAMEMASTER, Console::No },
+            // C3: buying and resets
+            { "learn", HandleEQAALearnCommand, SEC_GAMEMASTER, Console::No },
+            { "reset", HandleEQAAResetCommand, SEC_GAMEMASTER, Console::No },
+            { "resetprice", HandleEQAAResetPriceCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -145,9 +160,11 @@ public:
             { "eqmentorship", HandleEQMentorshipCommand,        SEC_PLAYER, Console::No },
             { "eqtether", HandleEQTetherCommand,                SEC_PLAYER, Console::No },
             { "eqdiscipline", HandleEQDisciplineCommand,        SEC_PLAYER, Console::No },
+            { "eqidentitylook", HandleEQIdentityLookCommand,    SEC_GAMEMASTER, Console::No },
             { "class",  classCommandTable                                               },
             { "track",  trackCommandTable                                               },
             { "eqadventurer", adventurerCommandTable                                    },
+            { "eqaa",   eqaaCommandTable                                                },
         };
 
         return commandTable;
@@ -168,6 +185,162 @@ public:
             return nullptr;
         }
         return target->GetConnectedPlayer();
+    }
+
+    // 29-E2c (Lane Two's rig case P-I5): .eqidentitylook [name] prints the EverQuest identity the Ability Link apparition of an EverQuest partner spell
+    // would wear, from the very resolve the Norrath handler's ApparitionDisplay and BuildApparitionMirrorData use (TryResolveEQIdentityForApparition,
+    // slot 0xFF: a class slot only adds the test that it holds an EverQuest class), so it cannot disagree with them.  Memory only
+    static bool HandleEQIdentityLookCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        EverQuestApparitionIdentity identity;
+        std::string reason;
+        if (EverQuest->TryResolveEQIdentityForApparition(targetPlayer, 0xFF, identity, &reason) == false)
+        {
+            handler->PSendSysMessage("{}: none: {}", targetPlayer->GetName(), reason);
+            return true;
+        }
+        std::string source = identity.FromGuise == false ? std::string("eqRace") :
+            "guise (item " + std::to_string(identity.GuiseItemID) + ", form spell " + std::to_string(identity.GuiseFormSpellID) + ")";
+        handler->PSendSysMessage("{}: race {}, native gender {}, display {}, scale {:.3f}, source {}", targetPlayer->GetName(), identity.EQRaceID,
+            uint32(identity.NativeGender), identity.Character->DisplayID, identity.Character->Scale, source);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3): .eqaa state [name] prints the character's EverQuest AA state per EverQuest class (what is stored, its slot and
+    // levels).  Memory only; the world thread
+    static bool HandleEQAAStateCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildStateLines(targetPlayer, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3): .eqaa check runs the catalog report: whether AA is on and why not, the validator's rules (section 6a.6), the
+    // findings (P-D4), and the records whose ranks exceed their points.  Each line is also logged at INFO (module.everquest.aa)
+    static bool HandleEQAACheckCommand(ChatHandler* handler)
+    {
+        std::vector<std::string> lines;
+        EverQuestAA->BuildCheckLines(lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa check: {}", line);
+        }
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C2): .eqaa grant <eqclass> <points> on the selected character (or the GM's own): into gm_points, negative takes
+    // points away; written at once
+    static bool HandleEQAAGrantCommand(ChatHandler* handler, uint32 eqClass, int32 points)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMGrantPoints(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), points, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C2): .eqaa xp <eqclass> <amount> on the selected character (or the GM's own): the amount credited as a gain at the
+    // top would be (the same tests, WillCreditAA; the class must be seated)
+    static bool HandleEQAAXPCommand(ChatHandler* handler, uint32 eqClass, uint32 amount)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMCreditExperience(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), amount, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C2): .eqaa levelsync [name] runs the level-point sync now and prints what it paid
+    static bool HandleEQAALevelSyncCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        if (EverQuestAA->IsActive() == false)
+        {
+            handler->PSendSysMessage("EverQuest AA is off: {}", EverQuestAA->GetOffReason());
+            return true;
+        }
+        uint32 paid = EverQuestAA->SyncAALevelPoints(targetPlayer, ".eqaa levelsync");
+        handler->PSendSysMessage("{}: the level-point sync paid {} points", targetPlayer->GetName(), paid);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa learn <eqclass> <aa> [rank] [force] on the selected character (or the GM's own): the ranks from the
+    // next one up to rank (default the next) as one set, by the buy rules (D1981) unless force
+    static bool HandleEQAALearnCommand(ChatHandler* handler, uint32 eqClass, uint32 aaID, Tail rest)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        uint32 toRank = 0;
+        bool force = false;
+        std::string restText(rest);
+        std::istringstream restStream(restText);
+        std::string token;
+        while (restStream >> token)
+        {
+            if (token == "force")
+                force = true;
+            else if (token.find_first_not_of("0123456789") == std::string::npos && token.size() <= 3)
+                toRank = uint32(std::stoul(token));
+            else
+            {
+                handler->SendSysMessage("Usage: .eqaa learn <eqclass> <aa> [rank] [force]");
+                return true;
+            }
+        }
+        std::vector<std::string> lines;
+        EverQuestAA->GMLearn(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), uint16(std::min<uint32>(aaID, 0xFFFF)), uint8(std::min<uint32>(toRank, 255)), force, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa reset <eqclass>: free (D1863), every rank of that class removed
+    static bool HandleEQAAResetCommand(ChatHandler* handler, uint32 eqClass)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMResetRanks(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
+    }
+
+    // Research 34 spec 10.4 (34-A3 C3): .eqaa resetprice <eqclass> [cost time]: the next paid reset's price; with both, the stored pair is set first
+    static bool HandleEQAAResetPriceCommand(ChatHandler* handler, uint32 eqClass, Optional<uint32> cost, Optional<uint32> resetTime)
+    {
+        Optional<PlayerIdentifier> target;
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->GMResetPrice(targetPlayer, uint8(std::min<uint32>(eqClass, 255)), cost, resetTime, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
+        return true;
     }
 
     static bool HandleAdventurerInfo(ChatHandler* handler, Optional<PlayerIdentifier> target)
@@ -195,6 +368,9 @@ public:
         handler->PSendSysMessage("Lost the buff at unix time {}, while playing {}.", snapshot.LossTimestamp, GetEQClassStringFromID(snapshot.LossSecondaryClass));
         handler->SendSysMessage("Levels at the time of the loss, against the levels now:");
 
+        // The levels now are the class records' (GetClassLevelsByClassForPlayer: a pre-rewrite profile never brought over shows its own, read only);
+        // whether a restore changes one is the restore's own rule (MW-DEV stage 8 chunk 8.7: the active Primary and Secondary and the held classes; never
+        // None, the Bonus, or a class not held)
         map<uint8, uint8> currentLevelsByEQClass = EverQuest->GetClassLevelsByClassForPlayer(targetPlayer);
         for (uint8 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; eqClassID++)
         {
@@ -203,8 +379,19 @@ public:
             uint8 currentLevel = (currentLevelIter == currentLevelsByEQClass.end()) ? 0 : currentLevelIter->second;
             if (snapshotLevel == 0 && currentLevel == 0)
                 continue;
-            handler->PSendSysMessage("  {}: was {}, now {}{}", GetEQClassStringFromID(eqClassID), uint32(snapshotLevel), uint32(currentLevel),
-                (snapshotLevel != 0 && snapshotLevel != currentLevel) ? "  <- a restore would change this" : "");
+            std::string marker;
+            if (snapshotLevel != 0)
+            {
+                uint8 restoreCurrentLevel = 0;
+                std::string reason;
+                EverQuestAdventurerLevelAction action = EverQuest->GetAdventurerRestoreLevelActionForPlayer(targetPlayer, eqClassID, snapshotLevel, restoreCurrentLevel, reason);
+                if (action == EQ_ADVENTURER_LEVEL_PRIMARY || action == EQ_ADVENTURER_LEVEL_SECONDARY || action == EQ_ADVENTURER_LEVEL_HELD)
+                    marker = "  <- a restore would change this";
+                else if (action == EQ_ADVENTURER_LEVEL_NOTE && snapshotLevel != currentLevel)
+                    marker = "  (a restore leaves this: " + reason + ")";
+            }
+            handler->PSendSysMessage("  {}: was {}, now {}{}", eqClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(eqClassID), uint32(snapshotLevel),
+                uint32(currentLevel), marker);
         }
         return true;
     }
@@ -226,11 +413,38 @@ public:
         if (EverQuest->RestoreAdventurerForPlayer(targetPlayer, gmPlayer, report) == false)
         {
             handler->PSendSysMessage("EverQuest Adventurer restore failed for {}: {}", targetPlayer->GetName(), report.FailureReason);
+            if (report.NeedsLogoutWithoutSave == true)
+            {
+                WorldSession* targetSession = targetPlayer->GetSession();
+                bool const isSelfTarget = (targetPlayer == gmPlayer);
+                // Core 8c1: the logout below does not save, so the database keeps every item where it was (the mark also covers any other
+                // LogoutPlayer of this session that might come first)
+                targetSession->SetLogoutWithoutSave();
+                targetSession->KickPlayer(std::string("EverQuest Adventurer restore did not commit"));
+                // The command's own usage log (LogCommandUsage, after this handler returns true) reads the invoker's player, which the logout
+                // below frees when the game master restored itself, so for that case the audit line is written here, and the handler returns
+                // false with the error flagged (no usage log, no help text)
+                if (isSelfTarget == true)
+                    LOG_GM(handler->GetSession()->GetAccountId(), "Command: eqadventurer restore [Player: {} ({}) (Account: {}) X: {} Y: {} Z: {} Map: {}] did not "
+                        "commit; logged out without a save", gmPlayer->GetName(), gmPlayer->GetGUID().ToString(), handler->GetSession()->GetAccountId(),
+                        gmPlayer->GetPositionX(), gmPlayer->GetPositionY(), gmPlayer->GetPositionZ(), gmPlayer->GetMapId());
+                // Every target logs out here, inline: a chat command runs on the world thread while no map updates its sessions (as
+                // AccountMgr::DeleteAccount and the logout opcode do), so no later packet of the session in this tick (a second restore, a mail, a
+                // mentorship accepted), session update hook, map update or autosave ever runs on the stripped memory.  The kicked session ends at its
+                // next update, and a reconnect is refused while it is kicked.  Neither player is read after this
+                targetSession->LogoutPlayer(false);
+                if (isSelfTarget == true)
+                {
+                    handler->SetSentErrorMessage(true);
+                    return false;
+                }
+            }
             return true;
         }
 
         handler->PSendSysMessage("Restored the EverQuest Adventurer buff on {}.", targetPlayer->GetName());
-        handler->PSendSysMessage("  Non-EverQuest items mailed to you: {} across {} mail(s).", report.ItemsMailed, report.MailsSent);
+        handler->PSendSysMessage("  Non-EverQuest items mailed to you: {} across {} mail(s), from its slots, its classes' places and stored sets and its bags; every EverQuest "
+            "item stays where it is.", report.ItemsMailed, report.MailsSent);
         if (report.HadLevelSnapshot == true)
             handler->PSendSysMessage("  Class levels reset to the recorded loss: {}.", report.ClassLevelsChanged);
         for (std::string const& note : report.Notes)
@@ -574,7 +788,7 @@ public:
             { "blue",   0x4080FF },
             { "purple", 0xC080FF },
             { "pink",   0xFF80C0 },
-            { "grey",   0xA0A0A0 },
+            { "gray",   0xA0A0A0 },
         };
         colorCount = sizeof(namedColors) / sizeof(namedColors[0]);
         return namedColors;
@@ -585,6 +799,8 @@ public:
     {
         std::string workingString = colorString;
         boost::algorithm::to_lower(workingString);
+        if (workingString == "grey")
+            workingString = "gray"; // Still accepted, though the list shows the US spelling
 
         size_t colorCount = 0;
         const EverQuestNamedChatColor* namedColors = GetNamedChatColors(colorCount);
@@ -944,8 +1160,9 @@ public:
         handler->PSendSysMessage("Dispel messages (.eqdispelmessage): |cff4CFF00{}|r, in |cff{:06X}this color|r", EverQuest->GetShowDispelMessageForPlayer(player) == true ? "on" : "off", EverQuest->GetDispelMessageColorForPlayer(player));
         handler->PSendSysMessage("Mesmerize break messages (.eqmezbreakmessage): |cff4CFF00{}|r", EverQuest->GetShowMezBreakMessageForPlayer(player) == true ? "on" : "off");
         handler->PSendSysMessage("Horse inertia (.eqhorseinertia): |cff4CFF00{}|r", EverQuest->GetMountInertiaForPlayer(player) == true ? "on" : "off");
-        // Shapeshift forms only belong to WoW druids, so nobody else is shown a list of looks they can never wear
-        if (player->getClass() == CLASS_DRUID)
+        // Shapeshift forms only belong to WoW druids, so nobody else is shown a list of looks they can never wear.  MW-DEV stage 5b (chunk 5b.2): a WoW
+        // Druid among the active WoW classes (Player::IsWowClassActiveForRules), never the class byte, the EverQuest Druid's stand-in
+        if (player->IsWowClassActiveForRules(CLASS_DRUID) == true)
         {
             handler->PSendSysMessage("Druid form looks (.eqdruidform):");
             PrintDruidFormSettingsToPlayer(handler, player);
@@ -1042,6 +1259,15 @@ public:
             EverQuest->SendMentorshipStateToPlayer(player);
             return true;
         }
+
+        // Mentorship is off (MW-DEV TODO T2: the default from the class system rewrite's stage 3b-1 until it is reviewed for per-class levels): every
+        // other subcommand is refused here, except ending one that is somehow still running.  The addon's sync above tells it mentorship is off
+        if (EverQuest->IsMentorshipEnabled() == false && ((subCommand != "end" && subCommand != "stop" && subCommand != "cancel") ||
+            EverQuest->GetMentorshipRoleForPlayerGUID(player->GetGUID()) == EQ_MENTORSHIP_ROLE_NONE))
+        {
+            handler->SendSysMessage("Mentorship is turned off on this server.");
+            return true;
+        }
         if (subCommand == "accept")
         {
             EverQuest->AcceptMentorshipRequestForPlayer(player);
@@ -1133,6 +1359,13 @@ public:
             handler->PSendSysMessage("Your secondary EverQuest class can't be changed while you are in another world's form.");
             return true;
         }
+        // MW-DEV stage 5b (chunk 5b.2, coordinator point 4): no pre-rewrite list for a Primary of another world; its classes are a game master's to set
+        // until its roles and alignment are chosen (BeginSecondaryClassChangeForPlayer refuses the same)
+        if (EverQuest->IsSecondaryClassSetByGameMasterOnlyForPlayer(player) == true)
+        {
+            handler->PSendSysMessage(EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT);
+            return true;
+        }
         std::string eligibleClassList = GetEligibleSecondClassListForPlayer(player);
 
         if (!*args)
@@ -1188,12 +1421,11 @@ public:
             return true;
         }
 
-        // Restrict to defined eq class list
-        if (classInt != EQ_EQCLASS_NONE)
+        // Restrict to defined eq class list.  A character with its roles and alignment set is not asked the list (MW-DEV stage 2b): the core's class switch
+        // engine puts the class to the class matrix and its refusal says whether the alignment or the roles keep the class from the character
+        if (classInt != EQ_EQCLASS_NONE && player->HasClassMatrixAttributes() == false)
         {
-            const EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
-            uint32 classBit = 1u << (classInt - 1);
-            if ((classMap.EQClassIDEligibleSecondMask & classBit) == 0)
+            if (EverQuest->IsEQClassEligibleSecondaryForPlayer(player, EverQuest->GetSecondaryListWOWClassIDForPlayer(player), uint8(classInt)) == false)
             {
                 handler->PSendSysMessage("|cffFF0000{}|r is not a valid secondary EQ class for your character.", GetEQClassStringFromID(classInt));
                 handler->PSendSysMessage("Valid EQ Class Values: {}", eligibleClassList);
@@ -1255,154 +1487,6 @@ public:
         return true;
     }
 
-    static int ParseUnsignedArgs(const char* args, uint32* valuesOut, int maxCount)
-    {
-        if (maxCount <= 0)
-            return 0;
-        std::vector<std::string> tokens = SplitCommandArgs(args, static_cast<size_t>(maxCount));
-        int parsedCount = 0;
-        for (std::string const& token : tokens)
-        {
-            for (size_t i = 0; i < token.size(); ++i)
-            {
-                if (isdigit(static_cast<unsigned char>(token[i])) == 0)
-                    return parsedCount;
-            }
-            valuesOut[parsedCount] = static_cast<uint32>(strtoul(token.c_str(), nullptr, 10));
-            parsedCount++;
-        }
-        return parsedCount;
-    }
-
-    static bool HandleSecondaryEquipInfo(ChatHandler* handler, const char* args)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        uint32 values[1];
-        if (ParseUnsignedArgs(args, values, 1) != 1)
-            return true;
-        uint8 eqClassID = static_cast<uint8>(values[0]);
-        if (EverQuest->IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == false)
-            return true;
-        EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
-        return true;
-    }
-
-    static bool HandleSecondaryEquipSet(ChatHandler* handler, const char* args)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        uint32 values[5];
-        if (ParseUnsignedArgs(args, values, 5) != 5)
-            return true;
-        uint8 eqClassID = static_cast<uint8>(values[0]);
-
-        std::string errorText;
-        if (EverQuest->EquipItemIntoSecondaryClassStorage(player, eqClassID, static_cast<uint8>(values[1]), static_cast<uint8>(values[2]), static_cast<uint8>(values[3]), values[4], errorText) == false)
-        {
-            handler->PSendSysMessage("|cffFF0000{}|r", errorText);
-
-            // Resync the window after a rejected action
-            if (EverQuest->IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == true)
-                EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
-        }
-        return true;
-    }
-
-    static bool HandleSecondaryEquipRemove(ChatHandler* handler, const char* args)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        uint32 values[4];
-        int parsedCount = ParseUnsignedArgs(args, values, 4);
-        if (parsedCount != 2 && parsedCount != 4)
-            return true;
-        uint8 eqClassID = static_cast<uint8>(values[0]);
-        bool useSpecificBagPosition = (parsedCount == 4);
-
-        std::string errorText;
-        if (EverQuest->RemoveItemFromSecondaryClassStorage(player, eqClassID, static_cast<uint8>(values[1]), useSpecificBagPosition ? static_cast<uint8>(values[2]) : 0, useSpecificBagPosition ? static_cast<uint8>(values[3]) : 0, useSpecificBagPosition, errorText) == false)
-        {
-            handler->PSendSysMessage("|cffFF0000{}|r", errorText);
-
-            if (EverQuest->IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == true)
-                EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
-        }
-        return true;
-    }
-
-    static bool HandleSecondaryEquipMove(ChatHandler* handler, const char* args)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        uint32 values[3];
-        if (ParseUnsignedArgs(args, values, 3) != 3)
-            return true;
-        uint8 eqClassID = static_cast<uint8>(values[0]);
-
-        std::string errorText;
-        if (EverQuest->MoveItemWithinSecondaryClassStorage(player, eqClassID, static_cast<uint8>(values[1]), static_cast<uint8>(values[2]), errorText) == false)
-            handler->PSendSysMessage("|cffFF0000{}|r", errorText);
-
-        if (EverQuest->IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == true)
-            EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
-        return true;
-    }
-
-    static bool HandleSecondaryEquipSwap(ChatHandler* handler, const char* args)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        uint32 values[3];
-        if (ParseUnsignedArgs(args, values, 3) != 3)
-            return true;
-        uint8 eqClassID = static_cast<uint8>(values[0]);
-
-        std::string errorText;
-        if (EverQuest->SwapSecondaryClassStorageItemWithLiveEquipment(player, eqClassID, static_cast<uint8>(values[1]), static_cast<uint8>(values[2]), errorText) == false)
-        {
-            // Equip failures already showed the standard client equip error and leave errorText empty
-            if (errorText.empty() == false)
-                handler->PSendSysMessage("|cffFF0000{}|r", errorText);
-
-            if (EverQuest->IsEQClassValidEquipmentStorageTargetForPlayer(player, eqClassID) == true)
-                EverQuest->SendClassEquipmentAddonMessageToPlayer(player, eqClassID);
-        }
-        return true;
-    }
-
-    static bool HandleSecondaryExpPoolSpend(ChatHandler* handler, const char* /*args*/)
-    {
-        if (EverQuest->IsEnabled == false)
-            return true;
-
-        Player* player = handler->GetPlayer();
-        if (EverQuest->IsInGameIdentityForm(player) == true)
-        {
-            handler->PSendSysMessage("Your secondary bonus experience pool can't be used while you are in another world's form.");
-            return true;
-        }
-        uint32 spent = EverQuest->SpendSecondaryExpPoolForPlayer(player);
-        if (spent > 0)
-            handler->PSendSysMessage("Applied |cff4CFF00{}|r experience from your secondary bonus experience pool.", spent);
-        else
-            handler->PSendSysMessage("No experience could be applied from your secondary bonus experience pool.");
-
-        // Refresh the EQ Class UI so the pool readout (and the experience bar) reflect the spend
-        EverQuest->SendClassInfoAddonMessageToPlayer(player);
-        return true;
-    }
-
     static bool HandleMultiClassInfo(ChatHandler* handler, const char* /*args*/)
     {
         if (EverQuest->IsEnabled == false)
@@ -1410,34 +1494,42 @@ public:
 
         // Get the player data
         Player* player = handler->GetPlayer();
-        EverQuestClassMap classMap = EverQuest->GetClassMapForWOWClassID(player->getClass());
+        // MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is named itself (GetDisplayPrimaryEQClassForPlayer); the list is the WoW Primary's, none under a
+        // Primary of another world with roles and alignment unset (only the current row), never the stand-in byte's
+        uint8 displayPrimaryEQClassID = EverQuest->GetDisplayPrimaryEQClassForPlayer(player);
+        bool setByGameMasterOnly = EverQuest->IsSecondaryClassSetByGameMasterOnlyForPlayer(player);
+        uint8 secondaryListWOWClassID = EverQuest->GetSecondaryListWOWClassIDForPlayer(player);
         uint8 currentSecondClass = EverQuest->GetCurrentSecondEQClassForPlayer(player);
 
-        // Eligible classes the player has never been has no stored data, so assume 1
+        // Each class's own level (MW-DEV stage 3b-1: the active secondary class's too; it plays at it held to the Primary's).  A class the player has
+        // never been has none, so it shows the level it would start at
         map<string, EverQuestPlayerClassInfoItem> playerClassInfoItems = EverQuest->GetPlayerClassInfoByClassNameForPlayer(player);
         map<uint8, uint8> levelByEQClassID;
         for (auto& playerClassInfoItem : playerClassInfoItems)
             levelByEQClassID[playerClassInfoItem.second.ClassID] = playerClassInfoItem.second.Level;
-        levelByEQClassID[currentSecondClass] = player->GetLevel();
+        // MW-DEV stage 3b-2: the character's own level (GetUnclampedLevel: GetLevel() unless the core's world level clamp holds it lower)
+        if (currentSecondClass == EQ_EQCLASS_NONE)
+            levelByEQClassID[currentSecondClass] = player->GetUnclampedLevel();
 
         // Primary Class
         handler->PSendSysMessage("==== Primary and Secondary EQ Classes ====");
-        string primaryLine = "Primary EQ Class: |cff4CFF00" + GetEQClassStringFromID(classMap.EQClassIDBase) + "|r";
+        string primaryLine = "Primary EQ Class: |cff4CFF00" + GetEQClassStringFromID(displayPrimaryEQClassID) + "|r";
         handler->PSendSysMessage(primaryLine);
 
         // Secondary Classes
         handler->PSendSysMessage("Secondary EQ Class List:");
         for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
         {
-            // None is always top result
-            if (eqClassID != EQ_EQCLASS_NONE)
+            // None is always top result (the others: the class map's list, or the class matrix for a character with its roles and alignment set)
+            if (setByGameMasterOnly == true)
             {
-                uint32 classBit = 1u << (eqClassID - 1);
-                if ((classMap.EQClassIDEligibleSecondMask & classBit) == 0)
+                if (eqClassID != currentSecondClass)
                     continue;
             }
+            else if (eqClassID != EQ_EQCLASS_NONE && EverQuest->IsEQClassEligibleSecondaryForPlayer(player, secondaryListWOWClassID, uint8(eqClassID)) == false)
+                continue;
 
-            uint8 level = 1;
+            uint8 level = Player::GetNewClassStartLevel(MWClassId(MW_WORLD_NORRATH, uint16(eqClassID)));
             auto levelItr = levelByEQClassID.find(static_cast<uint8>(eqClassID));
             if (levelItr != levelByEQClassID.end())
                 level = levelItr->second;
@@ -1447,6 +1539,9 @@ public:
             {
                 currentLine = " - " + std::to_string(level) + " |cff4CFF00" + GetEQClassStringFromID(static_cast<uint8>(eqClassID)) + "|r";
                 currentLine += " (|cff4CFF00ACTIVE|r)";
+                uint8 effectiveLevel = player->GetClassEffectiveLevel(MW_CLASS_SLOT_SECONDARY);
+                if (eqClassID != EQ_EQCLASS_NONE && effectiveLevel != 0 && effectiveLevel < level)
+                    currentLine += ", playing at level " + std::to_string(effectiveLevel) + ", your Primary class's";
             }
             else
                 currentLine = " - " + std::to_string(level) + " " + GetEQClassStringFromID(static_cast<uint8>(eqClassID));
@@ -1454,14 +1549,101 @@ public:
         }
 
         // Footer
-        handler->PSendSysMessage("Type |cff4CFF00.class |rto change or edit your secondary EQ class.");
+        if (setByGameMasterOnly == true)
+            handler->PSendSysMessage(EQ_SECONDARY_SET_BY_GAME_MASTER_TEXT);
+        else
+            handler->PSendSysMessage("Type |cff4CFF00.class |rto change or edit your secondary EQ class.");
 
         return true;
     }
 };
 
+// The equivalence sweep (GM .mwworld sweep, MW-DEV stage 1c).  The pre-rewrite bands, kept only for the sweep: how the module told an EverQuest item
+// or spell by ID before the core knew worlds (mod_everquest_systemconfigs ItemTemplateIDMin-Max and SpellDBCIDMin-Max, inclusive, except the base
+// mana rule of EverQuest_Loader.cpp, which left SpellDBCIDMax out)
+static bool IsInPreRewriteEQItemBand(uint32 itemTemplateID)
+{
+    return itemTemplateID >= EverQuest->ConfigSystemItemTemplateIDMin && itemTemplateID <= EverQuest->ConfigSystemItemTemplateIDMax;
+}
+
+static bool IsInPreRewriteEQSpellBand(uint32 spellID)
+{
+    return spellID >= EverQuest->ConfigSystemSpellDBCIDMin && spellID <= EverQuest->ConfigSystemSpellDBCIDMax;
+}
+
+static bool IsInPreRewriteEQBaseManaSpellBand(uint32 spellID)
+{
+    return spellID >= EverQuest->ConfigSystemSpellDBCIDMin && spellID < EverQuest->ConfigSystemSpellDBCIDMax;
+}
+
+// The helpers as they are built now
+static bool IsEQItemTemplateIDNow(uint32 itemTemplateID)
+{
+    return EverQuest->IsItemTemplateIDAnEQItemTemplateID(itemTemplateID);
+}
+
+static bool IsEQSpellIDNow(uint32 spellID)
+{
+    return EverQuest->IsSpellIDAnEQSpellID(spellID);
+}
+
+static void RegisterEverQuestWorldSweepChecks()
+{
+    MWWorlds::SweepCheck itemCheck;
+    itemCheck.Name = "mod-everquest IsItemTemplateIDAnEQItemTemplateID (ItemTemplateIDMin-Max)";
+    itemCheck.Kind = MW_WORLD_ID_KIND_ITEM_TEMPLATE;
+    itemCheck.World = MW_WORLD_NORRATH;
+    itemCheck.OldTest = IsInPreRewriteEQItemBand;
+    itemCheck.LiveTest = IsEQItemTemplateIDNow;
+    MWWorlds::RegisterSweepCheck(itemCheck);
+
+    MWWorlds::SweepCheck spellCheck;
+    spellCheck.Name = "mod-everquest spell band (SpellDBCIDMin-Max: the inline tests, IsEQSpell, IsSpellIDAnEQSpellID)";
+    spellCheck.Kind = MW_WORLD_ID_KIND_SPELL;
+    spellCheck.World = MW_WORLD_NORRATH;
+    spellCheck.OldTest = IsInPreRewriteEQSpellBand;
+    spellCheck.LiveTest = IsEQSpellIDNow;
+    MWWorlds::RegisterSweepCheck(spellCheck);
+
+    MWWorlds::SweepCheck baseManaCheck;
+    baseManaCheck.Name = "mod-everquest base mana spell band (SpellDBCIDMin to below SpellDBCIDMax, EverQuest_Loader.cpp)";
+    baseManaCheck.Kind = MW_WORLD_ID_KIND_SPELL;
+    baseManaCheck.World = MW_WORLD_NORRATH;
+    baseManaCheck.OldTest = IsInPreRewriteEQBaseManaSpellBand;
+    baseManaCheck.LiveTest = IsEQSpellIDNow;
+    MWWorlds::RegisterSweepCheck(baseManaCheck);
+}
+
+// GM .mwclass info: the settings mirror's secondary class (the controller cache, which every settings upsert writes) beside the core record's, flagged
+// when they differ (they must not: the record is the truth from stage 3a-2 and the mirror follows it).  Called on the world thread, where GM
+// commands run while the maps are not updating
+static void AddEverQuestClassSetInfoLines(Player* player, std::vector<std::string>& lines)
+{
+    if (EverQuest->IsEnabled == false || player == nullptr)
+        return;
+
+    uint8 legacySecondaryEQClassID = EverQuest->GetOrLoadActivePlayerClassControllerData(player)->CurrentSecondClass;
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    bool inStep = legacySecondaryEQClassID == EQ_EQCLASS_NONE
+        ? secondary.IsSet() == false
+        : (secondary.IsSet() == true && secondary.cls.world == MW_WORLD_NORRATH && secondary.cls.id == legacySecondaryEQClassID && secondary.key == legacySecondaryEQClassID);
+    std::string recordText = secondary.IsSet() == true ? fmt::format("({}, {})", uint32(secondary.cls.world), secondary.key) : std::string("none");
+    lines.push_back(fmt::format("mod-everquest: settings mirror secondary = {} {}, record secondary = {}: {}", uint32(legacySecondaryEQClassID),
+        legacySecondaryEQClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(legacySecondaryEQClassID), recordText,
+        inStep == true ? "in step" : "DIFFERENT"));
+    // MW-DEV stage 5b (chunk 5b.2): a Norrath Primary is its own EverQuest class; the class byte is only its stand-in, whose class map base is not used
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (player->GetClassSet().loaded == true && primary.IsSet() == true && primary.cls.world == MW_WORLD_NORRATH)
+        lines.push_back(fmt::format("mod-everquest: primary EQ class = {} (the Primary itself; class byte {} is its stand-in, whose class map base {} is not used)",
+            uint32(primary.cls.id), uint32(player->getClass()), uint32(EverQuest->GetClassMapForWOWClassID(player->getClass()).EQClassIDBase)));
+    else
+        lines.push_back(fmt::format("mod-everquest: legacy primary EQ class (class map base) = {}", uint32(EverQuest->GetDisplayPrimaryEQClassForPlayer(player))));
+}
+
 void AddEverQuestCommandScripts()
 {
     new EverQuest_CommandScript();
+    RegisterEverQuestWorldSweepChecks();
+    sMWClassMgr->RegisterInfoLineProvider(AddEverQuestClassSetInfoLines);
 }
 

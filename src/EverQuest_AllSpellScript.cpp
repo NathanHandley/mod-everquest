@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "Configuration/Config.h"
+#include "EverQuest_AltAdvancement.h"
 #include "Chat.h"
 #include "Creature.h"
 #include "ObjectAccessor.h"
@@ -54,7 +55,7 @@ public:
             return 0;
         if (caster->IsPlayer() == false)
             return 0;
-        if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spellInfo->World != MW_WORLD_NORRATH)
             return 0;
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)
             return 0;
@@ -143,12 +144,18 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage(requiredKeyDeniedMessage);
-            res = SPELL_FAILED_DONT_REPORT;
+            // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+            // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+            res = SPELL_FAILED_CUSTOM_ERROR;
             return;
         }
 
         // Disciplines have their own rules for when they can start
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleDisciplineOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
+        // EverQuest combat skills (research 38-B): the skill has to be usable, and Disarm needs an armed EQ creature
+        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCombatSkillOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
             return;
 
         // EQ's destroy spells only work on creatures.  The level limit is applied as the spell hits, as TAKP's is
@@ -164,7 +171,7 @@ public:
         {
             if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 
@@ -178,7 +185,7 @@ public:
                 else
                     ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("Your target cannot levitate while in the form of an object.");
             }
-            res = SPELL_FAILED_DONT_REPORT;
+            res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
         }
 
@@ -281,6 +288,13 @@ public:
             targetInfo.effectMask = targetInfo.effectMask & ~pvpCharmImmuneEffectMask;
         }
 
+        // An EverQuest combat skill's stun that may not land (Dragon Punch without Silentfist, research 38-B; Hard Kick from anyone but a Warrior of 55 or more, or on a
+        // target already holding its Forbearance, 38-K) never lands, so it neither stuns nor casts Forbearance.  Before the Bash/Kick strip below, which returns
+        // early for most targets
+        uint32 combatSkillStunEffectMask = EverQuest->GetEQCombatSkillStunEffectMaskToStrip(spellInfo, spell->GetCaster()->ToUnit(), target);
+        if (combatSkillStunEffectMask != 0)
+            targetInfo.effectMask = targetInfo.effectMask & ~combatSkillStunEffectMask;
+
         if (EverQuest->ShouldStripBashKickStunBeforeItLands(spellInfo->Id, target) == false)
             return;
 
@@ -298,7 +312,7 @@ public:
         // EQ targeted area spells land around the target where it is when the cast completes, so a pack that follows the caster
         // during the cast is still caught around its target
         if (EverQuest->IsEnabled == true && spell != nullptr && spellInfo != nullptr
-            && spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin && spellInfo->Id <= EverQuest->ConfigSystemSpellDBCIDMax)
+            && spellInfo->World == MW_WORLD_NORRATH)
             spell->SetDstFollowsExplicitTarget(true);
 
         // A cast started while already moving pays for it in movement speed until the cast ends
@@ -427,7 +441,7 @@ public:
     {
         // Skip any non EQ spells
         uint32 spellID = aura->GetId();
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return;
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return;
@@ -472,6 +486,16 @@ public:
         }
     }
 
+    using AllSpellScript::OnDummyEffect;
+    void OnDummyEffect(WorldObject* caster, uint32 spellID, SpellEffIndex /*effIndex*/, Creature* creatureTarget) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        // EverQuest Disarm (research 38-B): TAKP's chance roll as it lands on a creature
+        EverQuest->HandleCombatSkillDisarmOnDummyEffect(caster, spellID, creatureTarget);
+    }
+
     void OnAfterSpellHitResult(Spell* spell, Unit* target, TargetInfo& targetInfo) override
     {
         if (EverQuest->IsEnabled == false)
@@ -507,7 +531,7 @@ public:
 
         // EQ dispels take buffs off newest first (last in, first out), going through the long buffs before any short ones
         uint32 spellID = spell->GetSpellInfo()->Id;
-        if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
             return;
         dispelList.sort(IsEQDispelChargeRemovedBefore);
         inListOrder = true;
@@ -529,10 +553,11 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->HandleDisciplineCast(caster->ToPlayer(), spellInfo);
 
-        // The secondary class change cast ran its full time (this is only reached by a cast that went through)
-        if (spellInfo != nullptr && EverQuest->ConfigSystemClassChangeSpellID != 0 && spellInfo->Id == EverQuest->ConfigSystemClassChangeSpellID
-            && caster != nullptr && caster->IsPlayer() == true && spell->IsTriggered() == false)
-            EverQuest->HandleSecondaryClassChangeCastComplete(caster->ToPlayer());
+        // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->ApplyAASpellReuse(caster->ToPlayer(), spellInfo->Id);
+
+        // The secondary class change cast running its full time is seen by the core's class switch engine itself (Spell::cast, stage 3a-2)
 
         // Give back the swing time the core just reset away.  This runs before the EverQuest spell checks below, since WoW spells can be configured for it too
         EverQuest->RestoreSwingTimersAfterSpellCast(caster, spell);
@@ -555,7 +580,7 @@ public:
         // Verify it's an EQ spell that is mapped
         if (spellInfo == nullptr)
             return;
-        if (spellInfo->Id < EverQuest->ConfigSystemSpellDBCIDMin || spellInfo->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spellInfo->World != MW_WORLD_NORRATH)
             return;
 
         // Shadow Step and Reclaim Energy act here rather than in OnPlayerSpellCast, which the core calls before the cast's last check and before it takes the

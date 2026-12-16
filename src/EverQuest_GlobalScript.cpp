@@ -89,10 +89,13 @@ public:
         }
 
         // Only adjust EQ-generated spells
-        if (spell->Id < EverQuest->ConfigSystemSpellDBCIDMin || spell->Id > EverQuest->ConfigSystemSpellDBCIDMax)
+        if (spell->World != MW_WORLD_NORRATH)
             return;
         if (EverQuest->IsSpellAnEQSpell(spell->Id) == false)
             return;
+
+        // Research 38-B: Dragon Punch loses Bash Forbearance's whole-cast refusal while its stun can't land, and the O-278 count
+        EverQuest->PrepareEQCombatSkillSpellInfoOnLoad(spell);
 
         // Outdoor only spells are refused indoors by this module rather than taken off by the core
         EverQuest->RegisterOutdoorOnlySpell(spell);

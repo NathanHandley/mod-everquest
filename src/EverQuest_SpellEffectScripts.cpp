@@ -374,7 +374,7 @@ class EverQuest_InvisibilityAuraScript : public AuraScript
             if (invisibilityType != INVISIBILITY_GENERAL && invisibilityType != INVISIBILITY_UNK10)
                 continue;
             uint32 spellID = invisibilityEffect->GetId();
-            if (spellID < EverQuest->ConfigSystemSpellDBCIDMin || spellID > EverQuest->ConfigSystemSpellDBCIDMax)
+            if (EverQuest->IsSpellIDAnEQSpellID(spellID) == false)
                 return;
         }
         target->RemoveByteFlag(PLAYER_FIELD_BYTES2, PLAYER_FIELD_BYTES_2_OFFSET_AURA_VISION, PLAYER_FIELD_BYTE2_INVISIBILITY_GLOW);

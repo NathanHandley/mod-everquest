@@ -236,7 +236,10 @@ EverQuest.Experience.NorthrendBaseCreatureLevel = 0
 #       NOTE: Leaving the group or logging out ends it for both characters
 #       NOTE: A tethered character earns nothing, so they are also left out of the group's
 #        experience split entirely rather than taking a share the rest of the group would get
-#	Default: True (enabled)
+#       NOTE: Off by default while the MergedWorlds class system gives each class its own level
+#        (MW-DEV TODO T2): every ".eqmentorship" request, acceptance and status is refused with a
+#        message.  A character saved inside a mentorship still gets its own level back at login
+#	Default: False (disabled)
 #
 # 	EverQuest.Mentorship.MinLevelGap
 #		How many levels apart the two characters have to be before they can tether.  Values under
@@ -249,7 +252,7 @@ EverQuest.Experience.NorthrendBaseCreatureLevel = 0
 #
 ###################################################################################################
 
-EverQuest.Mentorship.Enabled = True
+EverQuest.Mentorship.Enabled = False
 EverQuest.Mentorship.MinLevelGap = 3
 EverQuest.Mentorship.RequestTimeoutInSeconds = 30
 
@@ -476,12 +479,13 @@ EverQuest.Spells.BardFearDiminishingReturnsResetTimeInMS = 15000
 #	Default: True
 #
 # 	EverQuest.Spells.PvPSilenceCancelsBardSongsEnabled
-#		If true, a silence landed by a player (or by their pet or a creature they have charmed) on
-#		another player cancels the oldest bard song that player has running (the next one song
+#		If true, a silence landed on a player by anyone else (another player, their pet, or a
+#		creature) cancels the oldest bard song that player has running (the next one song
 #		cycling would drop).  A bard song is an aura that keeps pulsing on its own, so without this
 #		a silence only stops a song from being started or restarted and every song already up keeps
-#		playing right through it.  Songs on creatures are not affected
-#	Default: True (a pvp silence stops the oldest song playing)
+#		playing right through it.  Stun, damage and pushback never end a running song.  The name
+#		keeps "PvP" from when only player silences counted.  Songs on creatures are not affected
+#	Default: True (a silence stops the oldest song playing)
 #
 # 	EverQuest.Spells.PvPEQCharmImmunityEnabled
 #		If true, players (and their pets) are fully immune to the charm from any EverQuest spell or
@@ -593,6 +597,19 @@ EverQuest.CombatSkills.DisableBashKickStunOnPlayers = False
 ###################################################################################################
 
 EverQuest.CombatSkills.DisabledBashKickStunInterruptsPlayerCast = True
+
+###################################################################################################
+#
+# 	EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities
+#		If true, worn EverQuest item focus effects (damage, hate, range, duration...) never apply to
+#		EverQuest melee or ranged abilities such as Bash, Slam and Piercing Backstab, as in EverQuest
+#		(TAKP), where a focus only works on spells.  The research 38 combat skills (Round Kick, Tiger
+#		Claw, Eagle Strike, Dragon Punch, Flying Kick, Hard Kick, Disarm) never take a focus either way.
+#	Default: True  (Nathan, O-278: as EverQuest; False lets Bash, Slam and Piercing Backstab take item foci)
+#
+###################################################################################################
+
+EverQuest.CombatSkills.ItemFocusExcludesMeleeAbilities = True
 
 ###################################################################################################
 #
@@ -912,24 +929,56 @@ EverQuest.Illusion.GearRefreshTimeInMS = 1000
 EverQuest.ShowClassMessageOnLogin = True
 
 ###################################################################################################
-# Secondary Experience Pool Settings
+# Alternate Advancement (AA) Settings
 #
-# 	EverQuest.SecondaryExpPool.GainPercent
-#		When a character kills a creature, this percent of the kill's experience is added to a per-character 
-#       "secondary bonus experience pool" as EXTRA experience.  The experience earned by the killing
-#       character is NOT reduced to produce it.  The player can later apply the pooled experience
-#       to the active character from the EQ Class character tab. Set to 0 to disable the pool entirely.
-#	Default: 25 (quarter of the kill's experience is also banked into the pool)
+# 	EverQuest.AA.Enable
+#		EverQuest Alternate Advancement: points from levels and from experience past a class's top
+#       level, bought as ranks in each EverQuest class's three trees.  AA also needs its catalog
+#       (the mod_everquest_aa* world tables from the converter); without it AA stays off whatever
+#       this says, and the server behaves as before.  Read at startup only: a change takes a restart.
+#	Default: True
 #
-# 	EverQuest.SecondaryExpPool.MaxPooled
-#		Maximum amount of experience that can be held in the pool.  Once full, further kills add nothing
-#		to the pool until some is spent.
-#	Default: 1000000
+# 	EverQuest.AA.MaxExpansionID
+#		Highest EverQuest expansion whose AA abilities are live (bought and in effect).
+#       Values: -2 (follow EverQuest.Map.MaxExpansionID), -1 (every expansion in the catalog),
+#       3 (Shadows of Luclin), 4 (Planes of Power).  Read at startup only.
+#	Default: -2
+#
+# 	EverQuest.AA.ExperiencePerPointRate
+#		One ability point past a class's top level costs the experience of that class's last level
+#       (the player_xp_for_level row of top - 1) times this rate.  At least 1 experience.
+#	Default: 1.0
+#
+# 	EverQuest.AA.MaxUnspentPoints
+#		0 means no cap.  Above 0, a class with this many unspent ability points earns no more AA
+#       experience past its top until some are spent (a line says so once a login).  Points from
+#       levels always come.
+#	Default: 0
+#
+# 	EverQuest.AA.BonusSharePercent
+#		The Bonus class's share of the character's experience gains, as AA experience once its played
+#       level is at its class's top.  Not used yet: it waits for the Bonus share call (research 37).
+#	Default: 50
+#
+# 	EverQuest.AA.GrantReachedLevelsAtFirstLogin
+#		A class record's first AA sync grants one point for each level it already reached above 1.
+#       With False, only levels gained from then on pay.
+#	Default: True
+#
+# 	EverQuest.AA.ResetEnable
+#		The guildmaster of an EverQuest class offers to reset that class's alternate abilities for money
+#       (the WoW talent reset's price schedule, free with NoResetTalentsCost).  False removes the offer.
+#	Default: True
 #
 ###################################################################################################
 
-EverQuest.SecondaryExpPool.GainPercent = 25
-EverQuest.SecondaryExpPool.MaxPooled = 1000000
+EverQuest.AA.Enable = True
+EverQuest.AA.MaxExpansionID = -2
+EverQuest.AA.ExperiencePerPointRate = 1.0
+EverQuest.AA.MaxUnspentPoints = 0
+EverQuest.AA.BonusSharePercent = 50
+EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
+EverQuest.AA.ResetEnable = True
 
 ###################################################################################################
 #

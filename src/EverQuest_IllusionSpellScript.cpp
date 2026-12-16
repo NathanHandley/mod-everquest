@@ -53,7 +53,9 @@ class EverQuest_IllusionSpellScript: public SpellScript
                 else
                     ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("Your target cannot take the form of an object while levitating.");
             }
-            return SPELL_FAILED_DONT_REPORT;
+            // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
+            // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
+            return SPELL_FAILED_CUSTOM_ERROR;
         }
 
         if (EverQuest->HasIllusionObjectInRangeForCaster(caster, spellID) == true)
@@ -66,7 +68,7 @@ class EverQuest_IllusionSpellScript: public SpellScript
             else
                 ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("There is nothing near you to take the form of.");
         }
-        return SPELL_FAILED_DONT_REPORT;
+        return SPELL_FAILED_CUSTOM_ERROR; // Custom id 0, as above
     }
 
     void HandleOnHit(SpellEffIndex /*effIndex*/)
@@ -87,8 +89,9 @@ class EverQuest_IllusionSpellScript: public SpellScript
         Unit* caster = GetCaster();
         if (caster == nullptr)
             return;
-        // MergedWorlds (Nathan 2026-11-22): the character's own sex, not a shown look's (a druid form or another illusion tagged the other sex)
-        uint8 ownGender = hitUnit->IsPlayer() ? hitUnit->ToPlayer()->GetNativeGender() : hitUnit->getGender();
+        // MergedWorlds (Nathan 2026-11-22): the character's own sex, not a shown look's (a druid form or another illusion tagged the other sex).  Research
+        // 18 chunk 18.5: its EverQuest identity's (world 5's; the native gender for an older character)
+        uint8 ownGender = hitUnit->IsPlayer() ? EverQuest->GetEQIdentityGender(hitUnit->ToPlayer()) : hitUnit->getGender();
         uint32 illusionSpellID = (ownGender == GENDER_MALE) ? eqSpellData.MaleFormSpellID : eqSpellData.FemaleFormSpellID;
         caster->CastSpell(hitUnit, illusionSpellID, true);
     }
