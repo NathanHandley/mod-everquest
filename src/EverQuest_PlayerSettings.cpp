@@ -130,7 +130,7 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
 
         // A change only exists while its cast is running, so one on record was never carried out (it used to wait for a logout)
         controllerData.NextSecondClass = controllerData.CurrentSecondClass;
-        controllerData.SecondaryExpPool = fields[2].Get<uint32>();
+        controllerData.SecondaryExpPool = 0;   // D16: the retired pool's balance is never read (column 2 stays in the query only to keep the indexes)
         controllerData.IllusionFaceID = (uint32)std::max(0, fields[3].Get<int32>());
         controllerData.ShowBardPulse = fields[4].Get<bool>();
         controllerData.IssuedIllusionItemID = fields[5].Get<uint32>();
@@ -165,50 +165,6 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
 
     // The death-held talent level is not part of this: it is on the Primary's class record (stage 3b-1, TODO T29; CarryLegacyDeathTalentLevelForPlayer)
     return controllerData;
-}
-
-uint32 EverQuestMod::GetSecondaryExpPoolForPlayer(Player* player)
-{
-    return GetOrLoadActivePlayerClassControllerData(player)->SecondaryExpPool;
-}
-
-// 34-A3 C2 (review M1): the pool's row in the caller's transaction, beside the AA row its credit changed
-void EverQuestMod::AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans)
-{
-    EverQuestPlayerControllerData controllerData;
-    {
-        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
-        if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
-            return;
-        controllerData = controllerDataIt->second;
-    }
-
-    trans->Append("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`) VALUES ({}, {}, {}, {}) ON DUPLICATE KEY UPDATE `secondaryExpPool` = {}",
-        player->GetGUID().GetCounter(),
-        controllerData.CurrentSecondClass,
-        controllerData.NextSecondClass,
-        controllerData.SecondaryExpPool,
-        controllerData.SecondaryExpPool);
-}
-
-void EverQuestMod::SaveSecondaryExpPoolForPlayer(Player* player)
-{
-    EverQuestPlayerControllerData controllerData;
-    {
-        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        auto controllerDataIt = ActivePlayerClassControllerDataByGUID.find(player->GetGUID());
-        if (controllerDataIt == ActivePlayerClassControllerDataByGUID.end())
-            return;
-        controllerData = controllerDataIt->second;
-    }
-
-    CharacterDatabase.Execute("INSERT INTO `mod_everquest_character_settings` (`guid`, `currentSecondaryClass`, `nextSecondaryClass`, `secondaryExpPool`) VALUES ({}, {}, {}, {}) ON DUPLICATE KEY UPDATE `secondaryExpPool` = {}",
-        player->GetGUID().GetCounter(),
-        controllerData.CurrentSecondClass,
-        controllerData.NextSecondClass,
-        controllerData.SecondaryExpPool,
-        controllerData.SecondaryExpPool);
 }
 
 uint32 EverQuestMod::GetIllusionFaceIDForPlayer(Player* player)

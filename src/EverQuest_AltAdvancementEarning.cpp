@@ -20,7 +20,8 @@
 //   A paying sync writes its state row at once, in its own transaction.
 // - AA experience past the top (D1854-D1856, D1970, D1997): the core seam (Player::GiveXP's top branch), the LevelCap park's kill paths and the
 //   Secondary's pool, each through CreditAAExperience behind WillCreditAA.  It rides the character save (OnPlayerSaveCharacterValues), as experience
-//   does.  The Bonus's share waits for 37-E2 (P-D7).  No mentorship role earns (13.H2).
+//   does.  The Bonus earns too (Nathan answer 7, Integrator 2026-12-15): research 37's seam hands it the raw amount while the Primary is at its
+//   top (Player::AwardBodyExperience), and it pays its class's AA at the Bonus's own top.  No mentorship role earns (13.H2).
 // - With AA off (EverQuest.AA.Enable 0, no catalog, a rejected catalog) nothing here acts, and every caller keeps today's path.
 // Everything here runs on the player's own thread (its map thread, or the world thread for the login and a command) and touches only that
 // player's state; the catalog is read only
@@ -270,9 +271,7 @@ bool EverQuestAAMod::WillCreditAA(Player* player, uint8 slot, Unit* victim, std:
     auto refuse = [whyNot](std::string const& text) { if (whyNot != nullptr) *whyNot = text; return false; };
     if (Active == false || player == nullptr)
         return refuse("AA is off");
-    if (slot == MW_CLASS_SLOT_BONUS)
-        return refuse("the Bonus earns level points only until research 37's share call (37-E2)");
-    if (slot != MW_CLASS_SLOT_PRIMARY && slot != MW_CLASS_SLOT_SECONDARY)
+    if (slot != MW_CLASS_SLOT_PRIMARY && slot != MW_CLASS_SLOT_SECONDARY && slot != MW_CLASS_SLOT_BONUS)
         return refuse("not a class slot");
     EverQuestAAPlayerState* state = player->CustomData.Get<EverQuestAAPlayerState>(EQ_PLAYER_CUSTOMDATA_AA);
     if (state == nullptr || state->Loaded == false)

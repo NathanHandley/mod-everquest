@@ -270,14 +270,13 @@ void EverQuestMod::SetInitialEQClassesForPlayer(Player* player)
     // Persist the controller columns immediately, without disturbing any home-bind / last-gate data already in this row
     uint32 guid = player->GetGUID().GetCounter();
     CharacterDatabase.Execute("INSERT INTO `mod_everquest_character_settings` (`guid`, `nextSecondaryClass`, `currentSecondaryClass`, `secondaryExpPool`) VALUES ({}, {}, {}, {}) "
-        "ON DUPLICATE KEY UPDATE `nextSecondaryClass` = {}, `currentSecondaryClass` = {}, `secondaryExpPool` = {}",
+        "ON DUPLICATE KEY UPDATE `nextSecondaryClass` = {}, `currentSecondaryClass` = {}",   // D16: an existing row's retired pool balance is left as it is
         guid,
         defaultSecondClass,
         defaultSecondClass,
         0,
         defaultSecondClass,
-        defaultSecondClass,
-        0);
+        defaultSecondClass);
 
     // The first login's pick is the character's first Secondary: it goes on the record as it is
     SyncClassRecordSecondaryForPlayer(player);
@@ -835,13 +834,13 @@ void EverQuestMod::SendClassInfoAddonMessageToPlayer(Player* player)
 
     // Format (after the "EQCLASS\t" prefix the 3.3.5 client strips):
     //   H|<baseId>|<baseName>|<currentSecondId>|<nextSecondId>|<owed>|<owed>
-    //   (feed50: the pool no longer fills; the two old pool fields stay for a client from before research 37 D1967, both the balance still owed to the
-    //   Secondary, 0 once spent.  Today's client reads only the first five)
+    //   (feed50: the pool no longer fills; the two old pool fields stay for a client from before research 37 D1967, both 0 since D16 (the pool
+    //   expired unspent).  Today's client reads only the first five)
     //   ~R|<id>|<name>|<level>|<changecmd>   (one per row: None first, then each eligible secondary class)
     std::ostringstream payload;
     payload << "H|" << uint32(displayPrimaryEQClassID) << "|" << GetEQClassStringFromID(displayPrimaryEQClassID)
             << "|" << uint32(currentSecondClass) << "|" << uint32(nextSecondClass)
-            << "|" << GetSecondaryExpPoolForPlayer(player) << "|" << GetSecondaryExpPoolForPlayer(player);
+            << "|0|0";   // D16: the retired pool expired wholly, so nothing is owed
 
     for (int16 eqClassID = EQ_EQCLASS_NONE; eqClassID <= EQ_EQCLASS_HIGHEST_ID; ++eqClassID)
     {

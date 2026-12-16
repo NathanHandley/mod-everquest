@@ -46,7 +46,8 @@ namespace
     char const* const EQ_AA_TEXT_FREE_RESET = "Your {}'s alternate abilities were reset because they changed. {} ability points returned.";
     char const* const EQ_AA_TEXT_PAID_RESET = "Your {}'s alternate abilities have been forgotten. {} ability points returned.";
     char const* const EQ_AA_TEXT_GOSSIP_ITEM = "I wish to forget my alternate abilities.";
-    char const* const EQ_AA_TEXT_GOSSIP_POPUP = "Forget every alternate ability of your {}? You get back {} ability points.";
+    // A format fmt::format checks at compile time (GCC needs a constant expression for it; a runtime char const* only builds on MSVC)
+    constexpr char const EQ_AA_TEXT_GOSSIP_POPUP[] = "Forget every alternate ability of your {}? You get back {} ability points.";
 
     // Removes every rank of the record: memory, then the delete by key into the caller's transaction.  Returns the ranks removed
     uint32 AppendRemoveAllRanks(Player* player, EverQuestAAClassState& classState, CharacterDatabaseTransaction trans)

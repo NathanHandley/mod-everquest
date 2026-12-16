@@ -35,8 +35,8 @@ public:
     {
         LoadConfigurationAndData(reload);
 
-        // feed50 (Nathan 2026-12-15; research 37 D1965): the Secondary experience pool is retired in this build (it no longer fills; Live's balances are
-        // spent into the Secondary), so the core's 50% Secondary feed may run.  Whether or not the module is on: with it off nothing fills a pool either.
+        // feed50 (Nathan 2026-12-15; research 37 D1965): the Secondary experience pool is retired in this build (it no longer fills; D16: Live's balances
+        // expire unspent), so the core's 50% Secondary feed may run.  Whether or not the module is on: with it off nothing fills a pool either.
         // The first declaration wins; a .reload config repeats it harmlessly
         sMWExperience->DeclareSecondaryPoolRetired("mod-everquest");
 

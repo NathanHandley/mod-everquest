@@ -457,10 +457,14 @@ public:
                 return;
 
             // feed50 (Nathan 2026-12-15, design item 6): a Primary at its cap still feeds its Secondary 50%.  Player::GiveXP returns at "xp < 1" before
+            // The Integrator's ruling (a), 2026-12-15 (EQ Bonus AA): at the Primary's REAL top (never the LevelCap park, the world clamp or a trial cap)
+            // the award is reported as taken (primaryTakes true), as Player::GiveXP's own entry would have, so the core's Bonus branch hands the Bonus
+            // its top seam; below that real top it stays false.  The Secondary's 50% is the same either way.
             // the core's entry once this is zeroed, so the award is reported here, before the zero; primaryTakes false (the Primary is not paid it).
             // The core's guards (dead, no XP, set not fitting, the vetoes: the mentorship one below) still run there
             if (amount > 0)
-                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim, false });
+                player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(amount), xpSource, victim,
+                    EverQuest->IsPrimaryAtRealTopForPlayer(player) });
 
             // The core feeds a hunter pet out of this same amount once the hook returns, so the pet's share is handed over before it is zeroed
             if (xpSource == PlayerXPSource::XPSOURCE_KILL)
@@ -1121,8 +1125,19 @@ public:
         if (EverQuest->IsEnabled == false || EverQuestAA->IsActive() == false)
             return;
 
+        // The Bonus (D1999, answer 7): the core hands it the award's raw amount while the Primary is at its top; its AA takes
+        // EverQuest.AA.BonusSharePercent of it.  The Primary's and the Secondary's amounts are already theirs (the top branch, the 50% feed's rest)
+        if (slot == MW_CLASS_SLOT_BONUS)
+        {
+            // Rounded as the core's 50% feed (MWExperience::RoundCredit: nearest, at least 1 while the share is above 0)
+            if (EverQuest->ConfigAABonusSharePercent == 0)
+                return;
+            xp = uint32(std::min<uint64>(MWExperience::RoundCredit(double(xp) * double(EverQuest->ConfigAABonusSharePercent) / 100.0, true), 0xFFFFFFFFu));
+            if (xp == 0)
+                return;
+        }
         if (EverQuestAA->WillCreditAA(player, slot, victim, nullptr, true) == true)
-            EverQuestAA->CreditAAExperience(player, slot, xp, "experience at the top");
+            EverQuestAA->CreditAAExperience(player, slot, xp, slot == MW_CLASS_SLOT_BONUS ? "the Bonus's share at the top" : "experience at the top");
     }
 
     // The core's class set changed in the world (a class switch, a GM command): the controller cache and the settings mirror follow the record, and
@@ -1150,9 +1165,6 @@ public:
         // player's own spells, skills and auras and reads the module config and create data, loaded at startup and never written after: no lock
         EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
         EverQuest->GrantDeathKnightStarterAbilitiesIfNeeded(player);
-
-        // feed50: a Secondary seated by the change takes what the retired pool still owes it (waits while its record isn't saved yet)
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "class set change");
     }
 
     // feed50 (design item 8, D1956): a mentor or an apprentice (level adjusted by the mentorship) shares nothing with its Secondary or Bonus, as the
@@ -1172,14 +1184,6 @@ public:
         if (EverQuest->IsEnabled == false)
             return false;
         return EverQuest->CanUseExperienceAtMaxForPlayer(player);
-    }
-
-    // feed50: an identity login's seat is settled (its set fits the place entered): what the pool still owes the Secondary is spent
-    void OnPlayerLoginIdentitySeated(Player* player, uint8 /*world*/, WorldLocation& /*spot*/) override
-    {
-        if (EverQuest->IsEnabled == false)
-            return;
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "identity login");
     }
 
     void OnPlayerLogin(Player* player) override
@@ -1209,9 +1213,6 @@ public:
 
         // Put the right light source aura on (or take a stale saved one off) before anyone sees the character
         EverQuest->RefreshCarriedLightForPlayer(player);
-
-        // feed50 (Nathan 2026-12-15): what the retired Secondary experience pool still owes goes to the Secondary (the rest to its AA, as the old spend)
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "login");
 
         // Pick up a character that logged out inside a raid instance
         EverQuest->UpdateRaidLowInstanceStateForPlayer(player);

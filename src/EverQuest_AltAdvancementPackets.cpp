@@ -214,7 +214,7 @@ bool EverQuestAAMod::AppendStateClassBlock(Player* player, EverQuestAAPlayerStat
         playedLevel = uint8(std::min<uint32>(record->level, 255));
 
     int64 unspent = classState != nullptr ? std::clamp<int64>(classState->GetUnspentPoints(), 0, 0xFFFF) : 0;
-    bool earningSlot = coreSlot == MW_CLASS_SLOT_PRIMARY || coreSlot == MW_CLASS_SLOT_SECONDARY;
+    bool earningSlot = coreSlot == MW_CLASS_SLOT_PRIMARY || coreSlot == MW_CLASS_SLOT_SECONDARY || coreSlot == MW_CLASS_SLOT_BONUS;   // The Bonus earns (answer 7)
     uint8 classFlags = 0;
     if (earningSlot == true && IsClassAtAATop(player, coreSlot) == true)
         classFlags |= 1;

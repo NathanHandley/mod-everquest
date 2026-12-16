@@ -490,7 +490,7 @@ void EverQuestMod::LoadConfigurationFile()
     if (ConfigAAExperiencePerPointRate <= 0.0f)
         ConfigAAExperiencePerPointRate = 1.0f;      // A price of 0 would pay a point per experience point; the rule's own rate is used instead
     ConfigAAMaxUnspentPoints = sConfigMgr->GetOption<uint32>("EverQuest.AA.MaxUnspentPoints", 0);
-    ConfigAABonusSharePercent = sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50);
+    ConfigAABonusSharePercent = std::min<uint32>(sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50), 100);   // 0 to 100
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
     ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
 

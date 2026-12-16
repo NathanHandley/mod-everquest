@@ -2290,7 +2290,7 @@ public:
     int ConfigAAMaxExpansionID = -2;                // -2 follows EverQuest.Map.MaxExpansionID, -1 every era (D1600)
     float ConfigAAExperiencePerPointRate = 1.0f;    // D1970: the price of a point past the top is the last level's experience times this
     uint32 ConfigAAMaxUnspentPoints = 0;            // D1971: 0 none; above 0 stops AA experience past the top at that many unspent
-    uint32 ConfigAABonusSharePercent = 50;          // D1999: inert until 37-E2's share call (P-D7)
+    uint32 ConfigAABonusSharePercent = 50;          // D1999: the Bonus's AA share of the raw award at the Primary's top (OnPlayerGiveXPToProgression)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
@@ -3461,17 +3461,12 @@ public:
     void BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqClassID);
     void AbandonSecondaryClassChangeForPlayer(Player* player, bool interruptCast);
     void SendClassInfoAddonMessageToPlayer(Player* player);
-    uint32 GetSecondaryExpPoolForPlayer(Player* player);
-    // feed50 (Nathan 2026-12-15): the pool no longer fills (the core's 50% Secondary feed replaced it); what a character still holds is owed to its
-    // Secondary and spent at login, at an identity login's seat and at every class set change, until it is 0 (Nathan: spent, the rest to AA as today).
-    // The Secondary class's own record takes it (Player::GiveClassXP), written with the lowered pool in one transaction; refusalOut says why it waits
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut = nullptr);   // toAAOut: the part that went to EverQuest AA (34-A3 C2)
-    void SpendOwedSecondaryExpPoolForPlayer(Player* player, char const* when);
     // feed50 / O-315 (T957): a seated EverQuest Secondary or Bonus can still use experience while the Primary is at its maximum (below its level top, or at
     // it and below its AA top), so a quest pays experience, not money (the core's OnPlayerCanUseExperienceAtMax).  A query only
     bool CanUseExperienceAtMaxForPlayer(Player const* player);
-    void SaveSecondaryExpPoolForPlayer(Player* player);
-    void AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans);   // The same row, in the caller's transaction (34-A3 C2, M1)
+    // The Integrator's ruling (a) (EQ Bonus AA, 2026-12-15): the Primary's real level at its top (the server's max and its class's), not the LevelCap
+    // park's reported cap, the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
+    bool IsPrimaryAtRealTopForPlayer(Player* player);
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
