@@ -3461,17 +3461,9 @@ public:
     void BeginSecondaryClassChangeForPlayer(Player* player, uint8 eqClassID);
     void AbandonSecondaryClassChangeForPlayer(Player* player, bool interruptCast);
     void SendClassInfoAddonMessageToPlayer(Player* player);
-    uint32 GetSecondaryExpPoolForPlayer(Player* player);
-    // feed50 (Nathan 2026-12-15): the pool no longer fills (the core's 50% Secondary feed replaced it); what a character still holds is owed to its
-    // Secondary and spent at login, at an identity login's seat and at every class set change, until it is 0 (Nathan: spent, the rest to AA as today).
-    // The Secondary class's own record takes it (Player::GiveClassXP), written with the lowered pool in one transaction; refusalOut says why it waits
-    uint32 SpendSecondaryExpPoolForPlayer(Player* player, std::string& refusalOut, uint32* toAAOut = nullptr);   // toAAOut: the part that went to EverQuest AA (34-A3 C2)
-    void SpendOwedSecondaryExpPoolForPlayer(Player* player, char const* when);
     // feed50 / O-315 (T957): a seated EverQuest Secondary or Bonus can still use experience while the Primary is at its maximum (below its level top, or at
     // it and below its AA top), so a quest pays experience, not money (the core's OnPlayerCanUseExperienceAtMax).  A query only
     bool CanUseExperienceAtMaxForPlayer(Player const* player);
-    void SaveSecondaryExpPoolForPlayer(Player* player);
-    void AppendSecondaryExpPoolSaveForPlayer(Player* player, CharacterDatabaseTransaction trans);   // The same row, in the caller's transaction (34-A3 C2, M1)
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);

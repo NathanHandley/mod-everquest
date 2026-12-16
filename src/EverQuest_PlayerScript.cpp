@@ -1150,9 +1150,6 @@ public:
         // player's own spells, skills and auras and reads the module config and create data, loaded at startup and never written after: no lock
         EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
         EverQuest->GrantDeathKnightStarterAbilitiesIfNeeded(player);
-
-        // feed50: a Secondary seated by the change takes what the retired pool still owes it (waits while its record isn't saved yet)
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "class set change");
     }
 
     // feed50 (design item 8, D1956): a mentor or an apprentice (level adjusted by the mentorship) shares nothing with its Secondary or Bonus, as the
@@ -1172,14 +1169,6 @@ public:
         if (EverQuest->IsEnabled == false)
             return false;
         return EverQuest->CanUseExperienceAtMaxForPlayer(player);
-    }
-
-    // feed50: an identity login's seat is settled (its set fits the place entered): what the pool still owes the Secondary is spent
-    void OnPlayerLoginIdentitySeated(Player* player, uint8 /*world*/, WorldLocation& /*spot*/) override
-    {
-        if (EverQuest->IsEnabled == false)
-            return;
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "identity login");
     }
 
     void OnPlayerLogin(Player* player) override
@@ -1209,9 +1198,6 @@ public:
 
         // Put the right light source aura on (or take a stale saved one off) before anyone sees the character
         EverQuest->RefreshCarriedLightForPlayer(player);
-
-        // feed50 (Nathan 2026-12-15): what the retired Secondary experience pool still owes goes to the Secondary (the rest to its AA, as the old spend)
-        EverQuest->SpendOwedSecondaryExpPoolForPlayer(player, "login");
 
         // Pick up a character that logged out inside a raid instance
         EverQuest->UpdateRaidLowInstanceStateForPlayer(player);
