@@ -3675,6 +3675,9 @@ public:
     // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.
     // At startup only, after the module's tables load
     void RegisterClassOwnershipData();
+    // MW-DEV 66f: world 5's transmog handler (EverQuest_Transmog.cpp), at startup only
+    void RegisterNorrathAppearanceHandler();
+    void UpdateShownIdentityWorldForIllusion(Player* player, bool showsEverQuestBody);
 
     // The pending equipment storage commit (a transaction queued by the Adventurer restore, which chunk 8.7 rebuilds; CanSwitch waits for it).  The
     // Secondary Class Equipment window that also used it was removed in MW-DEV stage 8 chunk 8.2 with its five .class commands and its storage
