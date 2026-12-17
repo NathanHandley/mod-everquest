@@ -28,6 +28,8 @@
 #include "EverQuest.h"
 #include "Log.h"
 #include "Player.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 
 #include <algorithm>
 
@@ -54,6 +56,7 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
     {
         case SPA_SCRIPT_HEALTH_REGENERATION:
         case SPA_SCRIPT_MANA_REGENERATION:
+        case EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY:
             return true;
         default:
             return false;
@@ -63,6 +66,12 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
 void EverQuestAAMod::MarkUnhandledAbilities()
 {
     bool sellUnhandled = EverQuest->ConfigAASellUnhandledScripts;
+
+    // Group B: Healing Gift's carrier (SPA 274, a crit chance spell modifier) reaches heals only
+    Catalog.HealOnlyModifierCarrierSpellIDs.clear();
+    for (auto const& effectPair : Catalog.Effects)
+        if (effectPair.second.SPA == EQ_AA_SPA_HEAL_CRIT_CHANCE && effectPair.second.Kind == EQ_AA_EFFECT_KIND_AURA && effectPair.second.Carrier != 0)
+            Catalog.HealOnlyModifierCarrierSpellIDs.insert(effectPair.second.Carrier);
     for (auto& abilityPair : Catalog.Abilities)
     {
         EverQuestAAAbility& ability = abilityPair.second;
@@ -83,7 +92,7 @@ void EverQuestAAMod::MarkUnhandledAbilities()
                 handled = false;
         }
         if (ability.Kind == EQ_AA_KIND_ACTIVE_SCRIPT)
-            handled = false;    // No active-script handler yet (Dire Charm, Area Taunt: groups B and C)
+            handled = false;    // No active-script handler yet (Area Taunt: group C; Dire Charm has no data, 34-A9)
         ability.NotYetAvailable = rows == 0 || handled == false;
         if (ability.NotYetAvailable == false)
         {
@@ -97,6 +106,29 @@ void EverQuestAAMod::MarkUnhandledAbilities()
             ++Catalog.ScriptWithheldCount;
         }
     }
+}
+
+bool EverQuestAAMod::IsHealOnlyModifierCarrier(uint32 spellID) const
+{
+    return Catalog.HealOnlyModifierCarrierSpellIDs.empty() == false && Catalog.HealOnlyModifierCarrierSpellIDs.count(spellID) != 0;
+}
+
+// A heal: a direct or periodic heal, and no damage (a lifetap's crit stays its own)
+bool EverQuestAAMod::IsSpellAHealForModifierCarrier(SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr)
+        return false;
+    bool heals = false;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+        if (effect.Effect == SPELL_EFFECT_HEAL || (effect.Effect == SPELL_EFFECT_APPLY_AURA && effect.ApplyAuraName == SPELL_AURA_PERIODIC_HEAL))
+            heals = true;
+        if (effect.Effect == SPELL_EFFECT_SCHOOL_DAMAGE || effect.Effect == SPELL_EFFECT_HEALTH_LEECH || effect.Effect == SPELL_EFFECT_WEAPON_DAMAGE
+            || (effect.Effect == SPELL_EFFECT_APPLY_AURA && (effect.ApplyAuraName == SPELL_AURA_PERIODIC_DAMAGE || effect.ApplyAuraName == SPELL_AURA_PERIODIC_LEECH)))
+            return false;
+    }
+    return heals;
 }
 
 int32 EverQuestAAMod::GetPlayerScriptValue(Player* player, uint16 spa)
@@ -158,7 +190,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 
 void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& lines)
 {
-    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration)",
+    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy)",
         Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount,
         EverQuest->ConfigAASellUnhandledScripts == true ? std::string("still sold: EverQuest.AA.SellUnhandledScripts 1")
             : fmt::format("{} withheld: EverQuest.AA.SellUnhandledScripts 0", Catalog.ScriptWithheldCount)));
@@ -174,4 +206,26 @@ void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& 
     lines.push_back(fmt::format("{}: script values:{}", player->GetName(), valueText.empty() == true ? std::string(" none") : valueText));
     lines.push_back(fmt::format("{}: regeneration ticks this login {}, last +{} health +{} mana; max health {}, max mana {}", player->GetName(), state->RegenTicks,
         state->LastRegenHealth, state->LastRegenMana, player->GetMaxHealth(), player->GetMaxPower(POWER_MANA)));
+    // Group B, read where the core reads it: the pushback reduction (Spell::Delayed), the damage multiplier against undead (MeleeDamageBonusDone,
+    // SpellDamageBonusDone) and the reclaim cap (ReclaimPetForPlayer)
+    lines.push_back(fmt::format("{}: group B: pushback reduction {}%; damage against undead x{:.2f}, against beasts x{:.2f}; reclaim energy cap {}%", player->GetName(),
+        player->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK),
+        player->GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, 1u << (CREATURE_TYPE_UNDEAD - 1)),
+        player->GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, 1u << (CREATURE_TYPE_BEAST - 1)),
+        std::max<int32>(EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT, GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY))));
+}
+
+// Group B (Healing Gift): a spell's crit chance for the player, from the core's own SpellDoneCritChance (its spell modifiers included, so a heal-only
+// modifier carrier shows on a heal and not on a damage spell)
+void EverQuestAAMod::BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines)
+{
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+    if (player == nullptr || spellInfo == nullptr)
+    {
+        lines.push_back(fmt::format("spell {}: no such spell", spellID));
+        return;
+    }
+    float critChance = player->SpellDoneCritChance(nullptr, spellInfo, spellInfo->GetSchoolMask(), BASE_ATTACK, false);
+    lines.push_back(fmt::format("{}: crit chance of {} ({}): {:.2f}%; a heal Healing Gift reaches: {}", player->GetName(), spellID, spellInfo->SpellName[0],
+        critChance, IsSpellAHealForModifierCarrier(spellInfo) == true ? "yes" : "no"));
 }

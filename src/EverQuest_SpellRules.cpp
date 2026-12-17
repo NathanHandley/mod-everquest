@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -205,8 +206,14 @@ void EverQuestMod::ReclaimPetForPlayer(Player* player)
     SpellInfo const* summonSpellInfo = sSpellMgr->GetSpellInfo(pet->GetUInt32Value(UNIT_CREATED_BY_SPELL));
     if (summonSpellInfo != nullptr && isFamiliar == false)
     {
-        uint32 returnPercent = std::min<uint32>(uint32(pet->GetHealthPct()), EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT);
-        player->ModifyPower(POWER_MANA, summonSpellInfo->CalcPowerCost(player, summonSpellInfo->GetSchoolMask()) * int32(returnPercent) / 100);
+        // Improved Reclaim Energy (34-A5 group B, SPA 241) raises TAKP's 75% cap to its value, as SE_ImprovedReclaimEnergy does
+        uint32 maxReturnPercent = std::max<uint32>(EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT,
+            uint32(std::max<int32>(EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY), 0)));
+        uint32 returnPercent = std::min<uint32>(uint32(pet->GetHealthPct()), maxReturnPercent);
+        int32 summonCost = summonSpellInfo->CalcPowerCost(player, summonSpellInfo->GetSchoolMask());
+        player->ModifyPower(POWER_MANA, summonCost * int32(returnPercent) / 100);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "Reclaim Energy: {} gets back {} mana: {}% of the summon's {} (cap {}%)", player->GetName(), summonCost * int32(returnPercent) / 100,
+            returnPercent, summonCost, maxReturnPercent);
     }
     player->RemovePet(pet, PET_SAVE_AS_DELETED);
 }

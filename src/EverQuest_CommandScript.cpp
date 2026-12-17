@@ -135,6 +135,7 @@ public:
             // 34-A4: the focus lookup for one spell, item and AA
             { "focus", HandleEQAAFocusCommand, SEC_GAMEMASTER, Console::No },
             { "script", HandleEQAAScriptCommand, SEC_GAMEMASTER, Console::No },
+            { "crit", HandleEQAACritCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -245,6 +246,22 @@ public:
 
     // 34-A5 (D1629): .eqaa script [name]: the catalog's handled and not-yet-available script abilities, the character's script values and its
     // regeneration ticks this login.  Each line is also logged at INFO (module.everquest.aa)
+    // 34-A5 group B: .eqaa crit <spell> [name]: the spell's crit chance for the character, from the core's SpellDoneCritChance.  Logged at INFO too
+    static bool HandleEQAACritCommand(ChatHandler* handler, uint32 spellID, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildCritLines(targetPlayer, spellID, lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa crit: {}", line);
+        }
+        return true;
+    }
+
     static bool HandleEQAAScriptCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
     {
         Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);

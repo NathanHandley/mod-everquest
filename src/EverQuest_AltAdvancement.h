@@ -39,6 +39,7 @@
 
 class Creature;
 class Player;
+class SpellInfo;
 class Unit;
 class WorldPacket;
 struct MWProgressionSummary;
@@ -221,6 +222,9 @@ struct EverQuestAACatalog
     uint32 ScriptHandledCount = 0;
     uint32 ScriptUnhandledCount = 0;
     uint32 ScriptWithheldCount = 0;
+    // 34-A5 group B: spell modifier carriers that reach heals only (Healing Gift, SPA 274's crit chance).  The converter gives them a family and
+    // bit no spell carries; OnIsAffectedBySpellModCheck aims them
+    std::unordered_set<uint32> HealOnlyModifierCarrierSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -471,10 +475,14 @@ public:
     // Script abilities (34-A5, EverQuest_AltAdvancementScripts.cpp; research 34 D1629).  A handler reads the SPAs it covers; the catalog marks an
     // ability not yet available while any of its effects has no handler
     static bool IsScriptSPAHandled(uint16 spa);
+    // 34-A5 group B (Healing Gift): is this spell a heal-only modifier carrier, and is the checked spell a heal it reaches
+    bool IsHealOnlyModifierCarrier(uint32 spellID) const;
+    static bool IsSpellAHealForModifierCarrier(SpellInfo const* spellInfo);
     // The player's script value of a handled SPA (the sum over the ranks in effect), 0 while AA is off or the state is not loaded
     int32 GetPlayerScriptValue(Player* player, uint16 spa);
     // OnPlayerUpdate (the player's map thread): group A's regeneration tick
     void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
+    void BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
     // .eqaa script: the player's script values and the regeneration ticks of this login
     void BuildScriptLines(Player* player, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
@@ -498,6 +506,11 @@ public:
     // D1871: kind 4 on each seated EverQuest class row, dormant records appended read-only (OnPlayerProgressionSummary, the player's thread)
     void AddAAProgressionSummary(Player* player, MWProgressionSummary& summary);
 };
+
+// 34-A5 group B: Improved Reclaim Energy (SPA 241), the most mana a Reclaim Energy gives back, % of the summon's cost; read by ReclaimPetForPlayer
+#define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
+// 34-A5 group B: Healing Gift (SPA 274), crit chance on heals, a spell modifier carrier the module aims (IsHealOnlyModifierCarrier)
+#define EQ_AA_SPA_HEAL_CRIT_CHANCE 274
 
 #define EverQuestAA EverQuestAAMod::instance()
 
