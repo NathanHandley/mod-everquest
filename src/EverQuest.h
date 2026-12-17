@@ -88,9 +88,10 @@ struct BuildValuesCachePosPointers;
 #define EQ_SPELL_FOCUS_TRAIT_SUCCOR_EFFECT          8192    // SPA 88: Succor and the evacuations (Quick Evacuation)
 #define EQ_SPELL_FOCUS_TRAIT_SUMMON_PLAYER_EFFECT   16384   // SPA 82: summoning a player (Quick Summoning)
 #define EQ_SPELL_FOCUS_TRAIT_TEMPORARY_PET_EFFECT   32768   // SPA 152: a temporary pet (Quick Summoning)
-// 34-A4, Nathan's Q1 (open; research 34 D1628's default): 0 = the best focus of a type wins over worn items and AA together; 1 = the best AA focus
-// adds to the best item focus (EQEmu's sum, unconfirmed for TAKP).  .eqaa focus prints the rule in use
-#define EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS              0
+// 34-A4: Nathan 2026-12-17 (DIRECTION D27, "Add them together"; supersedes D1628's best-of): the best AA focus of a type adds to the best worn
+// item focus of that type.  0 would be the best of the two.  .eqaa focus prints the rule in use.  The AA values are uncapped (O-335): today's
+// highest cast time sum is 70% (an item's 20 cap + Deftness 3's 50), under the 100% the cast paths treat as instant
+#define EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS              1
 
 // The reagents a reagent focus never keeps (TAKP's Mob::HasSpellReagent, from EQ's client).  These are the WoW item IDs the converter's WorldData
 // ItemTemplates.csv gives EQ items 9963 (Essence Emerald), 10092 (Fuligan Soulstone of Innoruuk) and 10094 (Cloudy Stone of Veeshan).  The mod's item
@@ -3188,8 +3189,8 @@ public:
     bool HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
 
     // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ.  34-A4
-    // (research 34 D1628): the AA ranks in effect are a second source beside the worn items (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS: best of both, or the
-    // AA's added); the name stays, every caller asks it for "the focus" of a type
+    // (research 34 D1628, D27): the AA ranks in effect are a second source beside the worn items, the best AA focus added to the best item focus
+    // (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS); the name stays, every caller asks it for "the focus" of a type
     void LoadItemFocusDataFromDB();
     uint32 GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo);
     // 34-A4: the same lookup with where its answer came from (.eqaa focus).  Skipped names the gate that gave 0 before any source was read
