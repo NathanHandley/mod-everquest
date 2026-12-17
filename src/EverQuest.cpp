@@ -493,6 +493,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigAABonusSharePercent = std::min<uint32>(sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50), 100);   // 0 to 100
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
     ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
+    ConfigAASellUnhandledScripts = sConfigMgr->GetOption<bool>("EverQuest.AA.SellUnhandledScripts", true);
 
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);

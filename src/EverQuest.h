@@ -2286,6 +2286,7 @@ public:
     uint32 ConfigAABonusSharePercent = 50;          // D1999: the Bonus's AA share of the raw award at the Primary's top (OnPlayerGiveXPToProgression)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
+    bool ConfigAASellUnhandledScripts = true;       // 34-A5 (D1629): 0 withholds a script ability no handler covers (latched with the catalog)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;

@@ -970,6 +970,13 @@ EverQuest.ShowClassMessageOnLogin = True
 #       (the WoW talent reset's price schedule, free with NoResetTalentsCost).  False removes the offer.
 #	Default: True
 #
+# 	EverQuest.AA.SellUnhandledScripts
+#		A script ability (one whose effect is module code) some effect of which has no handler yet
+#       is "not yet available" (.eqaa check lists it).  True still sells it, doing nothing for that
+#       effect (as before 34-A5).  False withholds it: it cannot be bought, the ranks a character
+#       already holds are kept and do nothing, and no points are refunded.  Read at startup only.
+#	Default: True
+#
 ###################################################################################################
 
 EverQuest.AA.Enable = True
@@ -979,6 +986,7 @@ EverQuest.AA.MaxUnspentPoints = 0
 EverQuest.AA.BonusSharePercent = 50
 EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
 EverQuest.AA.ResetEnable = True
+EverQuest.AA.SellUnhandledScripts = True
 
 ###################################################################################################
 #

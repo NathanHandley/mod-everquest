@@ -122,7 +122,8 @@ struct EverQuestAAAbility
     bool Enabled = false;
     std::string Icon;
     uint16 Sort = 0;
-    bool Live = false;                      // Enabled and its era is live (P-D4)
+    bool Live = false;                      // Enabled and its era is live (P-D4), and not withheld as not yet available (D1629, 34-A5)
+    bool NotYetAvailable = false;           // 34-A5 (D1629): a script or active-script ability some effect of which no handler reads yet
     bool HasText = false;
     std::string Name;
     std::string Description;
@@ -215,6 +216,11 @@ struct EverQuestAACatalog
     // D28: mod_everquest_aa_spell_cast_time (optional): per player buff the cast cap shortened, its converted cast time before the cap
     bool SpellCastTimeTablePresent = false;
     std::unordered_map<uint32, uint32> UncappedCastTimeBySpellID;
+    // 34-A5 (D1629): script and active-script abilities with every effect read by a handler, and those not yet available (with
+    // EverQuest.AA.SellUnhandledScripts 0 the latter are withheld: not live, their held ranks kept and doing nothing)
+    uint32 ScriptHandledCount = 0;
+    uint32 ScriptUnhandledCount = 0;
+    uint32 ScriptWithheldCount = 0;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -277,6 +283,11 @@ public:
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
     std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
+    std::map<uint16, int32> ScriptValues;            // 34-A5 (D1629): per handled SPA, the sum over the ranks in effect, rebuilt by RefreshAAEffects
+    uint32 RegenTimerMS = 0;                         // 34-A5 group A: time toward the next regeneration tick
+    uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
+    int32 LastRegenHealth = 0;
+    int32 LastRegenMana = 0;
     // C5 (the wire): a new Player object at every login starts these over
     uint32 StateSeq = 0;                            // The last 0x578's stateSeq (rises with every state sent)
     uint8 LastResult = 0;                           // The last 0x57B's result this login (0x578 lastResult)
@@ -336,6 +347,9 @@ private:
     void LoadSpellGroups();
     void LoadSpellCastTimes();
     void BuildCatalogFocuses();
+    // 34-A5 (EverQuest_AltAdvancementScripts.cpp): marks the script and active-script abilities a handler does not cover (D1629), and withholds
+    // them when EverQuest.AA.SellUnhandledScripts is 0.  Runs before ValidateCatalog, so the validator sees what is sold
+    void MarkUnhandledAbilities();
     void ComputeChecksums();
     void AddRuleFailure(uint8 rule, std::string const& text);
 
@@ -453,6 +467,16 @@ public:
     uint32 GetUncappedCastTimeInMS(uint32 spellID) const;
     // .eqaa focus <spell id>: per focus type, the best item focus, the best AA focus and the answer under the rule in use
     void BuildFocusLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
+
+    // Script abilities (34-A5, EverQuest_AltAdvancementScripts.cpp; research 34 D1629).  A handler reads the SPAs it covers; the catalog marks an
+    // ability not yet available while any of its effects has no handler
+    static bool IsScriptSPAHandled(uint16 spa);
+    // The player's script value of a handled SPA (the sum over the ranks in effect), 0 while AA is off or the state is not loaded
+    int32 GetPlayerScriptValue(Player* player, uint16 spa);
+    // OnPlayerUpdate (the player's map thread): group A's regeneration tick
+    void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
+    // .eqaa script: the player's script values and the regeneration ticks of this login
+    void BuildScriptLines(Player* player, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
     void AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const;
     // .eqaa state: each active spell of the seated classes (known or not, granted or not) and each carrier's amount on the character

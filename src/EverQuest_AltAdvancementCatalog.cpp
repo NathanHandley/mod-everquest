@@ -637,7 +637,8 @@ void EverQuestAAMod::BuildCatalogFindings()
             }
             case EQ_AA_KIND_SCRIPT:
             case EQ_AA_KIND_ACTIVE_SCRIPT:
-                Catalog.Findings.push_back(label + fmt::format(": kind {}, its handler is not built yet (34-A5)", GetAAKindText(ability.Kind)));
+                if (ability.NotYetAvailable == true)
+                    Catalog.Findings.push_back(label + fmt::format(": kind {}, its handler is not built yet (34-A5)", GetAAKindText(ability.Kind)));
                 break;
             case EQ_AA_KIND_ACTIVE_TOGGLE:
                 Catalog.Findings.push_back(label + ": kind active-toggle, reserved for 36-X6 and not built");
@@ -827,6 +828,7 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA off: catalog empty (no tree slots)");
         return;
     }
+    MarkUnhandledAbilities();   // 34-A5 (D1629): before the validator, which sees what is sold
     ValidateCatalog();
     // 34-A4: the focus blocks of the live focus abilities (the spell groups first; their table is optional)
     LoadSpellGroups();
@@ -878,11 +880,12 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
             ++liveCount;
 
     Active = true;
-    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA on: {} classes, {} trees ({} rejected by rule 4), {} slots, {} abilities ({} live, era {}), {} ranks, {} effects, {} focus blocks ({} left out; spell groups {}; capped buff cast times {}); catalogVersion {:08X}; treeVersion {}; {} findings (.eqaa check); {} ms",
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA on: {} classes, {} trees ({} rejected by rule 4), {} slots, {} abilities ({} live, era {}), {} ranks, {} effects, {} focus blocks ({} left out; spell groups {}; capped buff cast times {}); script abilities {} handled, {} not yet available ({} withheld); catalogVersion {:08X}; treeVersion {}; {} findings (.eqaa check); {} ms",
         classCount, Catalog.Trees.size(), Catalog.RejectedTrees.size(), Catalog.Slots.size(), Catalog.Abilities.size(), liveCount,
         Catalog.EffectiveMaxExpansionID < 0 ? std::string("all") : std::to_string(Catalog.EffectiveMaxExpansionID), Catalog.Ranks.size(), Catalog.Effects.size(),
         Catalog.FocusBlockCount, Catalog.FocusBlockSkipCount, Catalog.SpellGroupTablePresent == true ? std::to_string(Catalog.SpellGroupMembers.size()) : std::string("absent"),
-        Catalog.SpellCastTimeTablePresent == true ? std::to_string(Catalog.UncappedCastTimeBySpellID.size()) : std::string("absent"), Catalog.CatalogVersion, treeVersionText, Catalog.Findings.size(), GetMSTimeDiffToNow(oldMSTime));
+        Catalog.SpellCastTimeTablePresent == true ? std::to_string(Catalog.UncappedCastTimeBySpellID.size()) : std::string("absent"),
+        Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount, Catalog.ScriptWithheldCount, Catalog.CatalogVersion, treeVersionText, Catalog.Findings.size(), GetMSTimeDiffToNow(oldMSTime));
 }
 
 // OnStartup: the spell store, trainers and items are loaded now.  A sold active rank's spell or an aura effect's carrier that is not in it is a
@@ -1009,6 +1012,13 @@ void EverQuestAAMod::BuildCheckLines(std::vector<std::string>& lines)
         Catalog.FocusesByAAIDAndRank.size(), Catalog.FocusBlockSkipCount, Catalog.SpellGroupTablePresent == true ? std::to_string(Catalog.SpellGroupMembers.size()) : std::string("absent"),
         Catalog.SpellCastTimeTablePresent == true ? std::to_string(Catalog.UncappedCastTimeBySpellID.size()) : std::string("absent"),
         EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS != 0 ? "sum (item + AA)" : "best-of (item or AA)"));
+    lines.push_back(fmt::format("scripts (34-A5): {} handled, {} not yet available, {} withheld (EverQuest.AA.SellUnhandledScripts {})", Catalog.ScriptHandledCount,
+        Catalog.ScriptUnhandledCount, Catalog.ScriptWithheldCount, EverQuest->ConfigAASellUnhandledScripts == true ? 1 : 0));
+    for (auto const& abilityPair : Catalog.Abilities)
+        if (abilityPair.second.NotYetAvailable == true && abilityPair.second.Enabled == true && abilityPair.second.Live == false &&
+            (Catalog.EffectiveMaxExpansionID < 0 || int32(abilityPair.second.MinExpansion) <= Catalog.EffectiveMaxExpansionID))
+            lines.push_back(fmt::format("  ability {} ({}): not yet available, withheld: not sold, held ranks kept and doing nothing", abilityPair.first,
+                abilityPair.second.HasText == true ? abilityPair.second.Name : std::string("no text row")));
     for (uint8 eqClass = 1; eqClass <= EQ_AA_HIGHEST_EQCLASS; ++eqClass)
     {
         if (Catalog.HasTrees(eqClass) == false)

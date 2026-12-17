@@ -596,6 +596,7 @@ public:
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
         EverQuest->UpdateClassAurasForPlayer(player, p_time);
+        EverQuestAA->UpdateAAScriptsForPlayer(player, p_time);
         EverQuest->UpdateTrapsForPlayer(player, p_time);
         EverQuest->UpdateForbiddenAreasForPlayer(player, p_time);
         EverQuest->UpdateEQMountRulesForPlayer(player);

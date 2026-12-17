@@ -134,6 +134,7 @@ public:
             { "resetprice", HandleEQAAResetPriceCommand, SEC_GAMEMASTER, Console::No },
             // 34-A4: the focus lookup for one spell, item and AA
             { "focus", HandleEQAAFocusCommand, SEC_GAMEMASTER, Console::No },
+            { "script", HandleEQAAScriptCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -238,6 +239,23 @@ public:
         {
             handler->SendSysMessage(line);
             LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa focus: {}", line);
+        }
+        return true;
+    }
+
+    // 34-A5 (D1629): .eqaa script [name]: the catalog's handled and not-yet-available script abilities, the character's script values and its
+    // regeneration ticks this login.  Each line is also logged at INFO (module.everquest.aa)
+    static bool HandleEQAAScriptCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildScriptLines(targetPlayer, lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa script: {}", line);
         }
         return true;
     }
