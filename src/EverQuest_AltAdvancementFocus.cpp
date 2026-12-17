@@ -220,6 +220,34 @@ void EverQuestAAMod::LoadSpellGroups()
     }
 }
 
+// D28: optional like the spell groups; absent, an AA focus's minimum cast time reads the capped cast time as an item's does
+void EverQuestAAMod::LoadSpellCastTimes()
+{
+    Catalog.UncappedCastTimeBySpellID.clear();
+    Catalog.SpellCastTimeTablePresent = false;
+    QueryResult tableResult = WorldDatabase.Query("SELECT COUNT(*) FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = DATABASE() AND "
+        "`TABLE_NAME` = 'mod_everquest_aa_spell_cast_time' AND `COLUMN_NAME` IN ('spell_id', 'uncapped_cast_ms')");
+    if (tableResult == nullptr || tableResult->Fetch()[0].Get<uint64>() != 2)
+        return;
+    Catalog.SpellCastTimeTablePresent = true;
+    if (QueryResult result = WorldDatabase.Query("SELECT `spell_id`, `uncapped_cast_ms` FROM `mod_everquest_aa_spell_cast_time`"))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            Catalog.UncappedCastTimeBySpellID[fields[0].Get<uint32>()] = fields[1].Get<uint32>();
+        } while (result->NextRow());
+    }
+}
+
+uint32 EverQuestAAMod::GetUncappedCastTimeInMS(uint32 spellID) const
+{
+    if (Active == false)
+        return 0;
+    auto castIt = Catalog.UncappedCastTimeBySpellID.find(spellID);
+    return castIt != Catalog.UncappedCastTimeBySpellID.end() ? castIt->second : 0;
+}
+
 // Startup, after LoadCatalogRows (Live is set) and before BuildCatalogFindings
 void EverQuestAAMod::BuildCatalogFocuses()
 {
@@ -316,6 +344,9 @@ void EverQuestAAMod::BuildFocusLines(Player* player, uint32 spellID, std::vector
         Active == true ? std::string("on") : "off: " + OffReason));
     std::vector<EverQuestAAFocus const*> const* aaFocuses = GetPlayerFocuses(player);
     lines.push_back(fmt::format("AA focus blocks in effect: {}", aaFocuses != nullptr ? aaFocuses->size() : 0));
+    uint32 uncappedCastTime = GetUncappedCastTimeInMS(spellID);
+    lines.push_back(fmt::format("cast time {} ms{}", spellInfo != nullptr ? std::max<int32>(spellInfo->CalcCastTime(), 0) : 0,
+        uncappedCastTime != 0 ? fmt::format(", {} ms before the buff cap (an AA minimum cast time reads this, D28)", uncappedCastTime) : std::string("")));
     if (aaFocuses != nullptr)
         for (EverQuestAAFocus const* aaFocus : *aaFocuses)
             lines.push_back(fmt::format("  ability {} rank {} block {}: {} {}%", aaFocus->AAID, uint32(aaFocus->Rank), uint32(aaFocus->Block),

@@ -3206,8 +3206,9 @@ public:
     };
     void GetFocusBreakdownForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo, FocusBreakdown& out);
     // Whether a focus's limits cover a spell (the spell level and the duration at the caster's level worked out by the caller)
+    // (D28: an AA focus passes the spell's cast time before the buff cap, which a minimum cast time limit is checked against when longer)
     static bool DoesFocusCoverSpell(EverQuestItemFocus const& focus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel,
-        int32 durationAtCasterLevel);
+        int32 durationAtCasterLevel, uint32 castTimeForMinimumInMS = 0);
     bool IsReagentExemptFromConservation(uint32 itemTemplateID);
     uint32 GetSpellLevelForPlayerEQClasses(Player* player, SpellInfo const* spellInfo, EverQuestSpell const& spellData);
     int32 GetEQSpellAuraDurationInMSForLevel(EverQuestSpell const& spellData, uint8 level);

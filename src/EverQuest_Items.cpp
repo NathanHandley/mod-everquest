@@ -200,7 +200,7 @@ static SpellSchoolMask GetSchoolMaskForEQResistType(uint32 resistType)
 
 // The spell level and the duration at the caster's level are worked out once per lookup, by GetFocusBreakdownForPlayer
 bool EverQuestMod::DoesFocusCoverSpell(EverQuestItemFocus const& itemFocus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel,
-    int32 durationAtCasterLevel)
+    int32 durationAtCasterLevel, uint32 castTimeForMinimumInMS)
 {
     // TAKP's level limit also takes some limits past it as a smaller focus (a base2 percent off for each level over), which the data has no field for, so a
     // spell over the limit gets nothing
@@ -235,7 +235,7 @@ bool EverQuestMod::DoesFocusCoverSpell(EverQuestItemFocus const& itemFocus, Spel
         return false;
     if ((itemFocus.InstantType == 1 && maxDuration != 0) || (itemFocus.InstantType == 2 && maxDuration == 0))
         return false;
-    if (itemFocus.MinCastTimeInMS != 0 && spellInfo->CalcCastTime() < itemFocus.MinCastTimeInMS)
+    if (itemFocus.MinCastTimeInMS != 0 && std::max<uint32>(uint32(std::max<int32>(spellInfo->CalcCastTime(), 0)), castTimeForMinimumInMS) < itemFocus.MinCastTimeInMS)
         return false;
     return true;
 }
@@ -297,7 +297,7 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
     uint32 spellLevel = 0;
     int32 durationAtCasterLevel = 0;
     // Only worked out once a focus of the type is found, as most lookups find none
-    auto covers = [&](EverQuestItemFocus const& focus)
+    auto covers = [&](EverQuestItemFocus const& focus, uint32 castTimeForMinimumInMS = 0)
     {
         if (hasSpellLimitValues == false)
         {
@@ -308,7 +308,7 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
                 durationAtCasterLevel = spellInfo->GetMaxDuration();
             hasSpellLimitValues = true;
         }
-        return DoesFocusCoverSpell(focus, spellInfo, spellData, spellLevel, durationAtCasterLevel);
+        return DoesFocusCoverSpell(focus, spellInfo, spellData, spellLevel, durationAtCasterLevel, castTimeForMinimumInMS);
     };
 
     // MW-DEV stage 8 chunk 8.5b: every worn item, the Face and Arms items in effect in the class containers too (groups 19 and 20, no stock slot).  A song
@@ -340,7 +340,9 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
                 continue;
             if (isSong == true && aaFocus->IgnoresSongGate == false)
                 continue;
-            if (covers(aaFocus->Focus) == true)
+            // D28 (Nathan "Yes, stat buffs too"): an AA focus's minimum cast time is checked against the buff's cast time before the buff cap;
+            // an item's keeps the capped time
+            if (covers(aaFocus->Focus, EverQuestAA->GetUncappedCastTimeInMS(spellInfo->Id)) == true)
             {
                 out.AAPercent = aaFocus->Focus.Percent;
                 out.AAID = aaFocus->AAID;

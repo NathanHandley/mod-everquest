@@ -32,6 +32,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -211,6 +212,9 @@ struct EverQuestAACatalog
     std::map<std::pair<uint16, uint8>, std::vector<EverQuestAAFocus>> FocusesByAAIDAndRank;
     uint32 FocusBlockCount = 0;
     uint32 FocusBlockSkipCount = 0;
+    // D28: mod_everquest_aa_spell_cast_time (optional): per player buff the cast cap shortened, its converted cast time before the cap
+    bool SpellCastTimeTablePresent = false;
+    std::unordered_map<uint32, uint32> UncappedCastTimeBySpellID;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -330,6 +334,7 @@ private:
     void ValidateCatalog();
     void BuildCatalogFindings();
     void LoadSpellGroups();
+    void LoadSpellCastTimes();
     void BuildCatalogFocuses();
     void ComputeChecksums();
     void AddRuleFailure(uint8 rule, std::string const& text);
@@ -444,6 +449,8 @@ public:
     // Focus abilities (34-A4, EverQuest_AltAdvancementFocus.cpp; research 34 D1628).  The player's AA foci, read by EverQuestMod's focus lookup on the
     // player's own thread: nullptr while AA is off or the state is not loaded
     std::vector<EverQuestAAFocus const*> const* GetPlayerFocuses(Player* player);
+    // D28: a capped buff's cast time before the cap (0: not capped, or the table absent, or AA off), for an AA focus's minimum cast time
+    uint32 GetUncappedCastTimeInMS(uint32 spellID) const;
     // .eqaa focus <spell id>: per focus type, the best item focus, the best AA focus and the answer under the rule in use
     void BuildFocusLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
