@@ -124,6 +124,9 @@ public:
         // MergedWorlds class ownership: the Norrath class handler and what the legacy class switch keeps on the character, from the tables above.  The core
         // freezes them later in this startup (MWClassMgr::BuildClassOwnership), so a reload never comes here
         EverQuest->RegisterClassOwnershipData();
+
+        // MW-DEV 66f: Norrath's transmog handler (research 20.4), before the core's self-test stand-ins (World::SetInitialWorldSettings) so the real one wins
+        EverQuest->RegisterNorrathAppearanceHandler();
     }
 
     // The restricted map sweep runs here rather than on a map thread, since it has to look at every online
