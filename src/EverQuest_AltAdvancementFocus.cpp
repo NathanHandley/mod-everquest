@@ -326,7 +326,7 @@ void EverQuestAAMod::BuildFocusLines(Player* player, uint32 spellID, std::vector
         EverQuest->GetFocusBreakdownForPlayer(player, focusType, spellInfo, breakdown);
         if (breakdown.Skipped != nullptr)
         {
-            lines.push_back(fmt::format("FOCUS type={} ({}) result=0 skipped: {}", focusType, GetFocusTypeText(focusType), breakdown.Skipped));
+            lines.push_back(fmt::format("FOCUS type={} ({}) result=0 none: {}", focusType, GetFocusTypeText(focusType), breakdown.Skipped));
             continue;
         }
         lines.push_back(fmt::format("FOCUS type={} ({}) item={} (entry {}) aa={} (ability {} rank {}) result={}", focusType, GetFocusTypeText(focusType),
