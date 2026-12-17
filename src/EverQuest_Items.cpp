@@ -1084,8 +1084,12 @@ void EverQuestMod::PatchVisibleGearFieldsInValuesUpdate(Player* wearingPlayer, B
         unordered_map<uint16, uint32>::const_iterator entryPosItr = posPointers.other.find(entryFieldIndex);
         if (entryPosItr != posPointers.other.end() && IsGearSwapRenderedEquipSlot(equipSlot) == true)
         {
+            // MW-DEV 66f (66e design Rev 2 M2): each entry is judged by its own world, so only Azeroth-world gear is swapped.  With 66e the fields
+            // carry the shown world's looks, and a Norrath look is never WoW gear; a Midgard entry never reaches these fields under the 2026-12-15
+            // descope, so this guard changes nothing today.  The viewer's hide wins over a transmog of Azeroth gear (O-293 T7)
             uint32 visibleItemID = valuesUpdateBuf.read<uint32>(entryPosItr->second);
-            if (visibleItemID != 0 && IsItemTemplateIDAnEQItemTemplateID(visibleItemID) == false)
+            ItemTemplate const* visibleItemTemplate = visibleItemID != 0 ? sObjectMgr->GetItemTemplate(visibleItemID) : nullptr;
+            if (visibleItemTemplate != nullptr && visibleItemTemplate->World == MW_WORLD_AZEROTH && IsItemTemplateIDAnEQItemTemplateID(visibleItemID) == false)
                 valuesUpdateBuf.put(entryPosItr->second, GetGearSwapItemTemplateIDForWornItem(wearingPlayerGUIDCounter, rolledEQClassID, fallbackEQClassID, equipSlot, visibleItemID));
         }
 
