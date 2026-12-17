@@ -174,11 +174,13 @@ void EverQuestMod::LoadIllusionCharacterData()
     }
 }
 
+// MW-DEV 66f (research 20.4; 66e design 6.2): the head the Norrath identity shows: the applied look, else the worn helm (GetShownLookTemplate); a hidden
+// head slot shows no helm
 uint8 EverQuestMod::GetIllusionHelmHairStyleForPlayer(Player* player)
 {
     if (player->HasPlayerFlag(PLAYER_FLAGS_HIDE_HELM))
         return 0;
-    return GetIllusionHelmHairStyleForHeadItem(player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_HEAD));
+    return GetIllusionHelmHairStyleForHeadItem(player->GetShownLookTemplate(MW_WORLD_NORRATH, EQUIPMENT_SLOT_HEAD));
 }
 
 // 29-E2c: the helm's head geoset for a given head item (null: none shown).  The caller has already applied the hide-helm flag
@@ -298,19 +300,22 @@ static EquipmentSlots const EQMirrorImageItemSlots[EQ_MIRROR_IMAGE_ITEM_SLOT_COU
     EQUIPMENT_SLOT_TABARD
 };
 
-// The player's own illusion: what it wears now, at its shown gender (unchanged since before 29-E2c, so its packets are the same bytes)
+// The player's own illusion: what it shows now, at its shown gender.  MW-DEV 66f (research 20.4; 66e design 6.2): each slot is world 5's look
+// (GetShownLookTemplate: the applied look, else the worn item; a hidden slot draws nothing), so with no look applied the packet is the same bytes as
+// before.  The hide-cloak flag still wins first.  The player's own thread, or the map thread a viewer's mirror request runs on (the subject is in view:
+// the same map); applied looks are only written on the player's own thread (Player::ApplyLooks)
 void EverQuestMod::GetMirrorImageItemDisplayIDsForPlayer(Player* player, uint8 chrRaceID, uint32* itemDisplayIDsOut)
 {
-    Item const* lookItems[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+    ItemTemplate const* lookItemTemplates[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
     for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
     {
         EquipmentSlots equipmentSlot = EQMirrorImageItemSlots[slotIndex];
         if (equipmentSlot == EQUIPMENT_SLOT_BACK && player->HasPlayerFlag(PLAYER_FLAGS_HIDE_CLOAK))
-            lookItems[slotIndex] = nullptr;
+            lookItemTemplates[slotIndex] = nullptr;
         else
-            lookItems[slotIndex] = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipmentSlot);
+            lookItemTemplates[slotIndex] = player->GetShownLookTemplate(MW_WORLD_NORRATH, (uint8)equipmentSlot);
     }
-    GetMirrorImageItemDisplayIDs(lookItems, chrRaceID, player->getGender(), itemDisplayIDsOut);
+    GetMirrorImageItemDisplayIDs(lookItemTemplates, chrRaceID, player->getGender(), itemDisplayIDsOut);
 }
 
 // 29-E2c: the display rules over any item source.  lookItems: the item shown at each mirror slot, in EQMirrorImageItemSlots order (null for none; the
@@ -780,6 +785,11 @@ void EverQuestMod::ApplyIllusionGearDisplayOnFormAuraApply(Player* player, uint3
     if (illusionState->CharacterEntry == nullptr && player->HasUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE) == true)
         player->RemoveUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE);
 
+    // MW-DEV 66f (the Integrator's Q2): a dressed EverQuest body shows Norrath's identity, so the visible fields carry world 5's looks (its weapons:
+    // 66e E13).  This hook sees every such form, mod-rowow's world identity guise included (it is an aura like any other), and the re-applied one at
+    // login (the shown world is memory only).  mod-rowow owns Midgard (1); world 5 and its end are this module's alone
+    UpdateShownIdentityWorldForIllusion(player, illusionState->CharacterEntry != nullptr);
+
     // Override the model with a gear-matched version
     ApplyIllusionGearDisplayIfChanged(player, illusionState);
 }
@@ -821,6 +831,20 @@ void EverQuestMod::HandleIllusionFormAuraRemove(Player* player, uint32 spellID)
         ApplyIllusionGearDisplayOnFormAuraApply(player, appliedSpellID);
         return;
     }
+
+    // MW-DEV 66f: no dressed form left, so Norrath's identity is no longer shown
+    if (wasCharacterEntryActive == true)
+        UpdateShownIdentityWorldForIllusion(player, false);
+}
+
+// MW-DEV 66f: on, Norrath (5); off, back to Azeroth only while the shown world is still Norrath, so another module's world (mod-rowow's Midgard) is never
+// overwritten.  SetShownIdentityWorld is a no-op when unchanged.  The player's own thread
+void EverQuestMod::UpdateShownIdentityWorldForIllusion(Player* player, bool showsEverQuestBody)
+{
+    if (showsEverQuestBody == true)
+        player->SetShownIdentityWorld(MW_WORLD_NORRATH);
+    else if (player->GetShownIdentityWorld() == MW_WORLD_NORRATH)
+        player->SetShownIdentityWorld(MW_WORLD_AZEROTH);
 }
 
 void EverQuestMod::RefreshIllusionGearDisplayForPlayer(Player* player)
