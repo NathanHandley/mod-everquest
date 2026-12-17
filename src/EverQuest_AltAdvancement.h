@@ -25,6 +25,7 @@
 #include "Common.h"
 #include "DataMap.h"
 #include "DatabaseEnvFwd.h"
+#include "EverQuest_Focus.h"
 #include "Optional.h"
 
 #include <map>
@@ -169,6 +170,17 @@ struct EverQuestAATreeSlot
     uint8 PrereqRanks = 0;
 };
 
+// 34-A4 (research 34 D1628): one focus block of an AA rank, translated once at startup into the item focus engine's record
+struct EverQuestAAFocus
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+    uint8 Block = 0;                        // 1-based, in slot order
+    uint16 SourceSPA = 0;                   // The focus SPA that starts the block
+    bool IgnoresSongGate = false;           // SPA 114 (EQ's aggro bonus, not a GetFocusEffect focus): it reaches bard songs too
+    EverQuestItemFocus Focus;
+};
+
 // The catalog, built once on the world thread at startup and never written after: read without a lock
 struct EverQuestAACatalog
 {
@@ -192,6 +204,13 @@ struct EverQuestAACatalog
     std::set<uint32> CarrierSpellIDs;                                        // C4 (D1627): the carrier spells of live abilities in the spell store (OnStartup)
     std::map<uint32, uint32> ActiveSpellReuseSeconds;                        // C4 (D1631): a live active rank's spell -> its reuse_s (the highest when shared)
     std::set<uint32> SkippedActiveSpellIDs;                                  // C4 review L3: active rank spells with a learn-spell effect, never granted (OnStartup)
+    // 34-A4: mod_everquest_aa_spell_group (optional: absent leaves a required group a finding and an excluded one excluding nothing), and the
+    // focus blocks of every live focus ability's ranks; a block that cannot be translated is not here (a finding)
+    bool SpellGroupTablePresent = false;
+    std::map<uint32, std::vector<uint32>> SpellGroupMembers;                 // spell_group -> EQ spell ids
+    std::map<std::pair<uint16, uint8>, std::vector<EverQuestAAFocus>> FocusesByAAIDAndRank;
+    uint32 FocusBlockCount = 0;
+    uint32 FocusBlockSkipCount = 0;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -253,6 +272,7 @@ public:
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
+    std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
     // C5 (the wire): a new Player object at every login starts these over
     uint32 StateSeq = 0;                            // The last 0x578's stateSeq (rises with every state sent)
     uint8 LastResult = 0;                           // The last 0x57B's result this login (0x578 lastResult)
@@ -309,6 +329,8 @@ private:
     void LoadCatalogRows();
     void ValidateCatalog();
     void BuildCatalogFindings();
+    void LoadSpellGroups();
+    void BuildCatalogFocuses();
     void ComputeChecksums();
     void AddRuleFailure(uint8 rule, std::string const& text);
 
@@ -418,6 +440,12 @@ public:
     // 13.L10 (AllSpellScript::OnSpellCast, after the cast went through): a spell this module granted gets the catalog's reuse_s as its stock
     // cooldown, sent to the client
     void ApplyAASpellReuse(Player* player, uint32 spellID);
+
+    // Focus abilities (34-A4, EverQuest_AltAdvancementFocus.cpp; research 34 D1628).  The player's AA foci, read by EverQuestMod's focus lookup on the
+    // player's own thread: nullptr while AA is off or the state is not loaded
+    std::vector<EverQuestAAFocus const*> const* GetPlayerFocuses(Player* player);
+    // .eqaa focus <spell id>: per focus type, the best item focus, the best AA focus and the answer under the rule in use
+    void BuildFocusLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
     void AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const;
     // .eqaa state: each active spell of the seated classes (known or not, granted or not) and each carrier's amount on the character

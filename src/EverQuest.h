@@ -30,6 +30,7 @@
 #include "Chat.h"
 #include "MoveSplineInitArgs.h"
 #include "MWWorlds.h"
+#include "EverQuest_Focus.h"
 
 #include <array>
 #include <string>
@@ -83,6 +84,13 @@ struct BuildValuesCachePosPointers;
 #define EQ_ITEM_FOCUS_RANGE_PERCENT_SHORT           8
 #define EQ_ITEM_FOCUS_RANGE_PERCENT_LONG            10
 #define EQ_SPELL_FOCUS_TRAIT_SELF_TARGET            2       // EverQuestSpell::FocusTraits: an EQ self only spell.  Must match SpellFocusTraits.SelfTarget in the converter's ItemFocusEffect.cs
+// 34-A4: the effect traits only AA focus limits ask for (SPA 137).  Must match SpellFocusTraits in the converter's ItemFocusEffect.cs
+#define EQ_SPELL_FOCUS_TRAIT_SUCCOR_EFFECT          8192    // SPA 88: Succor and the evacuations (Quick Evacuation)
+#define EQ_SPELL_FOCUS_TRAIT_SUMMON_PLAYER_EFFECT   16384   // SPA 82: summoning a player (Quick Summoning)
+#define EQ_SPELL_FOCUS_TRAIT_TEMPORARY_PET_EFFECT   32768   // SPA 152: a temporary pet (Quick Summoning)
+// 34-A4, Nathan's Q1 (open; research 34 D1628's default): 0 = the best focus of a type wins over worn items and AA together; 1 = the best AA focus
+// adds to the best item focus (EQEmu's sum, unconfirmed for TAKP).  .eqaa focus prints the rule in use
+#define EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS              0
 
 // The reagents a reagent focus never keeps (TAKP's Mob::HasSpellReagent, from EQ's client).  These are the WoW item IDs the converter's WorldData
 // ItemTemplates.csv gives EQ items 9963 (Essence Emerald), 10092 (Fuligan Soulstone of Innoruuk) and 10094 (Cloudy Stone of Veeshan).  The mod's item
@@ -1130,22 +1138,6 @@ public:
     bool WasAlive = false;
     bool Unlocked = false;
     uint32 RecheckRemainingMS = 0;
-};
-
-class EverQuestItemFocus
-{
-public:
-    uint32 FocusType = 0;
-    uint32 Percent = 0;
-    uint32 MaxSpellLevel = 255;
-    uint32 SpellType = 0;
-    uint32 ResistType = 0;
-    uint32 MinDurationInMS = 0;
-    uint32 InstantType = 0;
-    uint32 MinCastTimeInMS = 0;
-    uint32 RequiredTraits = 0;      // Every one of these has to be in the spell's FocusTraits
-    uint32 ExcludedTraits = 0;      // None of these can be
-    uint32 RequiredEQSpellID = 0;   // A focus for one spell
 };
 
 class EverQuestItemTemplate
@@ -3195,9 +3187,26 @@ public:
     // EQ horses: they stay on EQ maps and off indoor zones, and fade where they can't go
     bool HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
 
-    // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ
+    // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ.  34-A4
+    // (research 34 D1628): the AA ranks in effect are a second source beside the worn items (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS: best of both, or the
+    // AA's added); the name stays, every caller asks it for "the focus" of a type
     void LoadItemFocusDataFromDB();
     uint32 GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo);
+    // 34-A4: the same lookup with where its answer came from (.eqaa focus).  Skipped names the gate that gave 0 before any source was read
+    struct FocusBreakdown
+    {
+        uint32 Percent = 0;
+        uint32 ItemPercent = 0;
+        uint32 ItemTemplateID = 0;
+        uint32 AAPercent = 0;
+        uint16 AAID = 0;
+        uint8 AARank = 0;
+        char const* Skipped = nullptr;
+    };
+    void GetFocusBreakdownForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo, FocusBreakdown& out);
+    // Whether a focus's limits cover a spell (the spell level and the duration at the caster's level worked out by the caller)
+    static bool DoesFocusCoverSpell(EverQuestItemFocus const& focus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel,
+        int32 durationAtCasterLevel);
     bool IsReagentExemptFromConservation(uint32 itemTemplateID);
     uint32 GetSpellLevelForPlayerEQClasses(Player* player, SpellInfo const* spellInfo, EverQuestSpell const& spellData);
     int32 GetEQSpellAuraDurationInMSForLevel(EverQuestSpell const& spellData, uint8 level);

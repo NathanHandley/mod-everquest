@@ -158,6 +158,18 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     std::map<uint16, uint8> effectiveRanks;
     ComputeEffectiveRanks(player, effectiveRanks);
 
+    // 34-A4 (D1628): the focus blocks of the ranks in effect, for the focus lookup (memory only, like the carriers)
+    size_t const focusesBefore = state->Focuses.size();
+    state->Focuses.clear();
+    for (auto const& effectivePair : effectiveRanks)
+    {
+        auto focusIt = Catalog.FocusesByAAIDAndRank.find(effectivePair);
+        if (focusIt == Catalog.FocusesByAAIDAndRank.end())
+            continue;
+        for (EverQuestAAFocus const& focus : focusIt->second)
+            state->Focuses.push_back(&focus);
+    }
+
     // Spells: take back what this module granted and is no longer wanted (a lower rank under a higher one, a class unseated, a reset, a held
     // rank), then grant the rest (13.H3)
     std::map<uint32, std::pair<uint16, uint8>> wanted;
@@ -218,9 +230,9 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         }
     }
 
-    if (granted != 0 || takenBack != 0 || carrierChanges != 0)
-        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes", player->GetName(),
-            player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges);
+    if (granted != 0 || takenBack != 0 || carrierChanges != 0 || focusesBefore != state->Focuses.size())
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes, {} focus blocks", player->GetName(),
+            player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges, state->Focuses.size());
 }
 
 void EverQuestAAMod::ApplyAASpellReuse(Player* player, uint32 spellID)

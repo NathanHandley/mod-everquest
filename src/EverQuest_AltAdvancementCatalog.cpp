@@ -628,8 +628,13 @@ void EverQuestAAMod::BuildCatalogFindings()
         switch (ability.Kind)
         {
             case EQ_AA_KIND_FOCUS:
-                Catalog.Findings.push_back(label + ": kind focus, its handler is not built yet (34-A4)");
+            {
+                // 34-A4: each rank needs at least one translated block (BuildCatalogFocuses lists any block it left out)
+                for (uint8 rank = 1; rank <= ability.Ranks; ++rank)
+                    if (Catalog.FocusesByAAIDAndRank.count(std::make_pair(ability.ID, rank)) == 0)
+                        Catalog.Findings.push_back(label + fmt::format(": kind focus, rank {} has no focus block that works (34-A4)", uint32(rank)));
                 break;
+            }
             case EQ_AA_KIND_SCRIPT:
             case EQ_AA_KIND_ACTIVE_SCRIPT:
                 Catalog.Findings.push_back(label + fmt::format(": kind {}, its handler is not built yet (34-A5)", GetAAKindText(ability.Kind)));
@@ -823,6 +828,9 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
         return;
     }
     ValidateCatalog();
+    // 34-A4: the focus blocks of the live focus abilities (the spell groups first; their table is optional)
+    LoadSpellGroups();
+    BuildCatalogFocuses();
     if (Catalog.WaitingHandMadeSlotCount != 0)
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} tree slots wait for research 36's hand-made abilities (36-X6)", Catalog.WaitingHandMadeSlotCount);
     BuildCatalogFindings();
@@ -869,9 +877,10 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
             ++liveCount;
 
     Active = true;
-    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA on: {} classes, {} trees ({} rejected by rule 4), {} slots, {} abilities ({} live, era {}), {} ranks, {} effects; catalogVersion {:08X}; treeVersion {}; {} findings (.eqaa check); {} ms",
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA on: {} classes, {} trees ({} rejected by rule 4), {} slots, {} abilities ({} live, era {}), {} ranks, {} effects, {} focus blocks ({} left out; spell groups {}); catalogVersion {:08X}; treeVersion {}; {} findings (.eqaa check); {} ms",
         classCount, Catalog.Trees.size(), Catalog.RejectedTrees.size(), Catalog.Slots.size(), Catalog.Abilities.size(), liveCount,
         Catalog.EffectiveMaxExpansionID < 0 ? std::string("all") : std::to_string(Catalog.EffectiveMaxExpansionID), Catalog.Ranks.size(), Catalog.Effects.size(),
+        Catalog.FocusBlockCount, Catalog.FocusBlockSkipCount, Catalog.SpellGroupTablePresent == true ? std::to_string(Catalog.SpellGroupMembers.size()) : std::string("absent"),
         Catalog.CatalogVersion, treeVersionText, Catalog.Findings.size(), GetMSTimeDiffToNow(oldMSTime));
 }
 
@@ -995,6 +1004,9 @@ void EverQuestAAMod::BuildCheckLines(std::vector<std::string>& lines)
     lines.push_back(fmt::format("catalog: {} trees, {} slots, {} abilities, {} ranks, {} effects; era {}; catalogVersion {:08X}",
         Catalog.Trees.size(), Catalog.Slots.size(), Catalog.Abilities.size(), Catalog.Ranks.size(), Catalog.Effects.size(),
         Catalog.EffectiveMaxExpansionID < 0 ? std::string("all") : std::to_string(Catalog.EffectiveMaxExpansionID), Catalog.CatalogVersion));
+    lines.push_back(fmt::format("focus (34-A4): {} blocks in {} ranks, {} left out; spell groups {}; rule {}", Catalog.FocusBlockCount,
+        Catalog.FocusesByAAIDAndRank.size(), Catalog.FocusBlockSkipCount, Catalog.SpellGroupTablePresent == true ? std::to_string(Catalog.SpellGroupMembers.size()) : std::string("absent"),
+        EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS != 0 ? "sum (item + AA)" : "best-of (item or AA)"));
     for (uint8 eqClass = 1; eqClass <= EQ_AA_HIGHEST_EQCLASS; ++eqClass)
     {
         if (Catalog.HasTrees(eqClass) == false)
