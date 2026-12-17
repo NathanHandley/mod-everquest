@@ -720,6 +720,19 @@ bool EverQuestMod::IsSpellASizeChangeSpell(SpellInfo const* spellInfo)
 
 void EverQuestMod::SendMirrorImageDataToNearbyPlayers(Player* player, EverQuestPlayerIllusionState* illusionState)
 {
+    // MW-DEV 66f: what the EverQuest body now draws, for the transmog proof (module.EverQuest.mirror at DEBUG; only when the look changed)
+    if (illusionState->CharacterEntry != nullptr && sLog->ShouldLog("module.EverQuest.mirror", LOG_LEVEL_DEBUG))
+    {
+        uint32 itemDisplayIDs[EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT];
+        GetMirrorImageItemDisplayIDsForPlayer(player, illusionState->CharacterEntry->ChrRaceID, itemDisplayIDs);
+        std::string slotText;
+        for (int slotIndex = 0; slotIndex < EQ_MIRROR_IMAGE_ITEM_SLOT_COUNT; ++slotIndex)
+            slotText += fmt::format("{}{}={}", slotIndex == 0 ? "" : " ", uint32(EQMirrorImageItemSlots[slotIndex]), itemDisplayIDs[slotIndex]);
+        LOG_DEBUG("module.EverQuest.mirror", "EverQuest mirror of {} ({}): displays {} helm {} shown world {} field world {}", player->GetName(),
+            player->GetGUID().GetCounter(), slotText, uint32(GetIllusionHelmHairStyleForPlayer(player)), uint32(player->GetShownIdentityWorld()),
+            uint32(player->GetLookFieldWorld()));
+    }
+
     // Handing every nearby client the mirror data BEFORE the batched display id change reaches them means the model is rebuilt with the data already in hand rather than after its own request round trip
     if (player->IsInWorld() == false)
         return;
