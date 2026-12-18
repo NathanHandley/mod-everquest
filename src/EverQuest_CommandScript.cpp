@@ -16,6 +16,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 #include "Chat.h"
 #include "ScriptMgr.h"
 #include "CommandScript.h"
@@ -169,6 +170,7 @@ public:
             { "track",  trackCommandTable                                               },
             { "eqadventurer", adventurerCommandTable                                    },
             { "eqaa",   eqaaCommandTable                                                },
+            { "eqmeta", HandleEQMetaCommand,                    SEC_GAMEMASTER, Console::No },
         };
 
         return commandTable;
@@ -258,6 +260,25 @@ public:
         {
             handler->SendSysMessage(line);
             LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa crit: {}", line);
+        }
+        return true;
+    }
+
+    // Research 36-X3: .eqmeta shows the Meta keystone mechanics: the registry, what the selected character (or the GM) holds, and this login's counters.
+    // Each line is also logged at INFO (module.everquest.meta)
+    static bool HandleEQMetaCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = nullptr;
+        if (target.has_value() == true)
+            targetPlayer = target->GetConnectedPlayer();
+        if (targetPlayer == nullptr)
+            targetPlayer = handler->getSelectedPlayerOrSelf();
+        std::vector<std::string> lines;
+        EverQuestMeta->BuildStateLines(targetPlayer, lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_META_LOG_CATEGORY, ".eqmeta: {}", line);
         }
         return true;
     }

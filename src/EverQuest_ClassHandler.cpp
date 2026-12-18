@@ -31,6 +31,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 
 using namespace std;
 
@@ -162,6 +163,8 @@ public:
         EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
         // Research 34 (34-A3 C4, D1624): the EverQuest AA carriers are derived too: never parked, put back at the switch end
         EverQuestAA->AddCarrierSpellIDs(spellIds);
+        // Research 36-X3: the Meta keystone mechanics' carriers, the Lucky Strike ready buff and the Desperate Casting marker follow the vector, not the combination
+        EverQuestMeta->AddDerivedAuraSpellIDs(spellIds);
     }
 
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and

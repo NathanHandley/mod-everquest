@@ -17,6 +17,7 @@
 #include "EQAreaTriggerHooks.h"
 #include "EQMovementHooks.h"
 #include "EverQuest.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
@@ -214,6 +215,7 @@ void Addmod_everquestScripts()
     AddEverQuestDamageShieldMarkScripts();
     AddEverQuestIntenseHealingExhaustionScripts();
     AddEverQuestClassAuraScripts();
+    AddEverQuestMetaMechanicScripts();
     AddEverQuestRainTargetBudgetScripts();
     AddEverQuestIntensifyingPeriodicAuraScripts();
     AddEverQuestTalentInteractionScripts();
