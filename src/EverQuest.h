@@ -2253,6 +2253,13 @@ public:
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
     // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
     uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    // 34-A5 group C: the combat skill spells an EverQuest AA handler reads (0: skills off, or a world converted before group C)
+    uint32 ConfigSystemCombatSkillBashSpellID = 0;
+    uint32 ConfigSystemCombatSkillPiercingBackstabSpellID = 0;
+    uint32 ConfigSystemCombatSkillPiercingBackstabFeralSpellID = 0;
+    uint32 ConfigSystemCombatSkillFeignDeathSpellID = 0;
+    uint32 ConfigSystemCombatSkillMendSpellID = 0;
+    bool IsPiercingBackstabSpell(uint32 spellID) const { return spellID != 0 && (spellID == ConfigSystemCombatSkillPiercingBackstabSpellID || spellID == ConfigSystemCombatSkillPiercingBackstabFeralSpellID); }
     // The converter always writes these from its configuration (research 38-T); the defaults here match its accepted defaults (T444)
     uint32 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = 50; // Scales TAKP's 0-499 double attack roll value
     uint32 ConfigSystemCombatSkillRiposteChanceScalePercent = 100;

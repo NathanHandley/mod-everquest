@@ -20,6 +20,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -46,6 +47,14 @@ class EverQuest_FixedPercentHealSpellScript : public SpellScript
             if (spellInfo->Effects[i].Effect != SPELL_EFFECT_HEAL_PCT)
                 continue;
             maxHeal += int32(healedUnit->CountPctFromMaxHealth(spellInfo->Effects[i].CalcValue()));
+        }
+        // EverQuest AA Critical Mend (34-A5 group C, SPA 275): a superior mend heals twice as much, its cap doubled to match
+        Unit* caster = GetCaster();
+        if (caster != nullptr && caster->IsPlayer() == true && EverQuestAA->RollSuperiorMend(caster->ToPlayer(), spellInfo->Id) == true)
+        {
+            heal *= 2;
+            maxHeal *= 2;
+            SetHitHeal(heal);
         }
         if (heal > maxHeal)
             SetHitHeal(maxHeal);
