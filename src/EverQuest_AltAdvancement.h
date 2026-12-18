@@ -25,18 +25,21 @@
 #include "Common.h"
 #include "DataMap.h"
 #include "DatabaseEnvFwd.h"
+#include "EverQuest_Focus.h"
 #include "Optional.h"
 
 #include <map>
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 class Creature;
 class Player;
+class SpellInfo;
 class Unit;
 class WorldPacket;
 struct MWProgressionSummary;
@@ -120,7 +123,8 @@ struct EverQuestAAAbility
     bool Enabled = false;
     std::string Icon;
     uint16 Sort = 0;
-    bool Live = false;                      // Enabled and its era is live (P-D4)
+    bool Live = false;                      // Enabled and its era is live (P-D4), and not withheld as not yet available (D1629, 34-A5)
+    bool NotYetAvailable = false;           // 34-A5 (D1629): a script or active-script ability some effect of which no handler reads yet
     bool HasText = false;
     std::string Name;
     std::string Description;
@@ -169,6 +173,17 @@ struct EverQuestAATreeSlot
     uint8 PrereqRanks = 0;
 };
 
+// 34-A4 (research 34 D1628): one focus block of an AA rank, translated once at startup into the item focus engine's record
+struct EverQuestAAFocus
+{
+    uint16 AAID = 0;
+    uint8 Rank = 0;
+    uint8 Block = 0;                        // 1-based, in slot order
+    uint16 SourceSPA = 0;                   // The focus SPA that starts the block
+    bool IgnoresSongGate = false;           // SPA 114 (EQ's aggro bonus, not a GetFocusEffect focus): it reaches bard songs too
+    EverQuestItemFocus Focus;
+};
+
 // The catalog, built once on the world thread at startup and never written after: read without a lock
 struct EverQuestAACatalog
 {
@@ -192,6 +207,24 @@ struct EverQuestAACatalog
     std::set<uint32> CarrierSpellIDs;                                        // C4 (D1627): the carrier spells of live abilities in the spell store (OnStartup)
     std::map<uint32, uint32> ActiveSpellReuseSeconds;                        // C4 (D1631): a live active rank's spell -> its reuse_s (the highest when shared)
     std::set<uint32> SkippedActiveSpellIDs;                                  // C4 review L3: active rank spells with a learn-spell effect, never granted (OnStartup)
+    // 34-A4: mod_everquest_aa_spell_group (optional: absent leaves a required group a finding and an excluded one excluding nothing), and the
+    // focus blocks of every live focus ability's ranks; a block that cannot be translated is not here (a finding)
+    bool SpellGroupTablePresent = false;
+    std::map<uint32, std::vector<uint32>> SpellGroupMembers;                 // spell_group -> EQ spell ids
+    std::map<std::pair<uint16, uint8>, std::vector<EverQuestAAFocus>> FocusesByAAIDAndRank;
+    uint32 FocusBlockCount = 0;
+    uint32 FocusBlockSkipCount = 0;
+    // D28: mod_everquest_aa_spell_cast_time (optional): per player buff the cast cap shortened, its converted cast time before the cap
+    bool SpellCastTimeTablePresent = false;
+    std::unordered_map<uint32, uint32> UncappedCastTimeBySpellID;
+    // 34-A5 (D1629): script and active-script abilities with every effect read by a handler, and those not yet available (with
+    // EverQuest.AA.SellUnhandledScripts 0 the latter are withheld: not live, their held ranks kept and doing nothing)
+    uint32 ScriptHandledCount = 0;
+    uint32 ScriptUnhandledCount = 0;
+    uint32 ScriptWithheldCount = 0;
+    // 34-A5 group B: spell modifier carriers that reach heals only (Healing Gift, SPA 274's crit chance).  The converter gives them a family and
+    // bit no spell carries; OnIsAffectedBySpellModCheck aims them
+    std::unordered_set<uint32> HealOnlyModifierCarrierSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -253,6 +286,12 @@ public:
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
+    std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
+    std::map<uint16, int32> ScriptValues;            // 34-A5 (D1629): per handled SPA, the sum over the ranks in effect, rebuilt by RefreshAAEffects
+    uint32 RegenTimerMS = 0;                         // 34-A5 group A: time toward the next regeneration tick
+    uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
+    int32 LastRegenHealth = 0;
+    int32 LastRegenMana = 0;
     // C5 (the wire): a new Player object at every login starts these over
     uint32 StateSeq = 0;                            // The last 0x578's stateSeq (rises with every state sent)
     uint8 LastResult = 0;                           // The last 0x57B's result this login (0x578 lastResult)
@@ -309,6 +348,12 @@ private:
     void LoadCatalogRows();
     void ValidateCatalog();
     void BuildCatalogFindings();
+    void LoadSpellGroups();
+    void LoadSpellCastTimes();
+    void BuildCatalogFocuses();
+    // 34-A5 (EverQuest_AltAdvancementScripts.cpp): marks the script and active-script abilities a handler does not cover (D1629), and withholds
+    // them when EverQuest.AA.SellUnhandledScripts is 0.  Runs before ValidateCatalog, so the validator sees what is sold
+    void MarkUnhandledAbilities();
     void ComputeChecksums();
     void AddRuleFailure(uint8 rule, std::string const& text);
 
@@ -418,6 +463,28 @@ public:
     // 13.L10 (AllSpellScript::OnSpellCast, after the cast went through): a spell this module granted gets the catalog's reuse_s as its stock
     // cooldown, sent to the client
     void ApplyAASpellReuse(Player* player, uint32 spellID);
+
+    // Focus abilities (34-A4, EverQuest_AltAdvancementFocus.cpp; research 34 D1628).  The player's AA foci, read by EverQuestMod's focus lookup on the
+    // player's own thread: nullptr while AA is off or the state is not loaded
+    std::vector<EverQuestAAFocus const*> const* GetPlayerFocuses(Player* player);
+    // D28: a capped buff's cast time before the cap (0: not capped, or the table absent, or AA off), for an AA focus's minimum cast time
+    uint32 GetUncappedCastTimeInMS(uint32 spellID) const;
+    // .eqaa focus <spell id>: per focus type, the best item focus, the best AA focus and the answer under the rule in use
+    void BuildFocusLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
+
+    // Script abilities (34-A5, EverQuest_AltAdvancementScripts.cpp; research 34 D1629).  A handler reads the SPAs it covers; the catalog marks an
+    // ability not yet available while any of its effects has no handler
+    static bool IsScriptSPAHandled(uint16 spa);
+    // 34-A5 group B (Healing Gift): is this spell a heal-only modifier carrier, and is the checked spell a heal it reaches
+    bool IsHealOnlyModifierCarrier(uint32 spellID) const;
+    static bool IsSpellAHealForModifierCarrier(SpellInfo const* spellInfo);
+    // The player's script value of a handled SPA (the sum over the ranks in effect), 0 while AA is off or the state is not loaded
+    int32 GetPlayerScriptValue(Player* player, uint16 spa);
+    // OnPlayerUpdate (the player's map thread): group A's regeneration tick
+    void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
+    void BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
+    // .eqaa script: the player's script values and the regeneration ticks of this login
+    void BuildScriptLines(Player* player, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
     void AddCarrierSpellIDs(std::unordered_set<uint32>& spellIDs) const;
     // .eqaa state: each active spell of the seated classes (known or not, granted or not) and each carrier's amount on the character
@@ -439,6 +506,11 @@ public:
     // D1871: kind 4 on each seated EverQuest class row, dormant records appended read-only (OnPlayerProgressionSummary, the player's thread)
     void AddAAProgressionSummary(Player* player, MWProgressionSummary& summary);
 };
+
+// 34-A5 group B: Improved Reclaim Energy (SPA 241), the most mana a Reclaim Energy gives back, % of the summon's cost; read by ReclaimPetForPlayer
+#define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
+// 34-A5 group B: Healing Gift (SPA 274), crit chance on heals, a spell modifier carrier the module aims (IsHealOnlyModifierCarrier)
+#define EQ_AA_SPA_HEAL_CRIT_CHANCE 274
 
 #define EverQuestAA EverQuestAAMod::instance()
 

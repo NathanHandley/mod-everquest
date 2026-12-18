@@ -158,6 +158,38 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     std::map<uint16, uint8> effectiveRanks;
     ComputeEffectiveRanks(player, effectiveRanks);
 
+    // 34-A4 (D1628): the focus blocks of the ranks in effect, for the focus lookup (memory only, like the carriers)
+    size_t const focusesBefore = state->Focuses.size();
+    state->Focuses.clear();
+    for (auto const& effectivePair : effectiveRanks)
+    {
+        auto focusIt = Catalog.FocusesByAAIDAndRank.find(effectivePair);
+        if (focusIt == Catalog.FocusesByAAIDAndRank.end())
+            continue;
+        for (EverQuestAAFocus const& focus : focusIt->second)
+            state->Focuses.push_back(&focus);
+    }
+
+    // 34-A5 (D1629): the script values of the ranks in effect, per handled SPA (each rank row holds its own total, as the carriers' do)
+    std::map<uint16, int32> scriptValues;
+    for (auto const& effectivePair : effectiveRanks)
+    {
+        EverQuestAAAbility const* ability = Catalog.GetAbility(effectivePair.first);
+        if (ability == nullptr || ability->Live == false || (ability->Kind != EQ_AA_KIND_SCRIPT && ability->Kind != EQ_AA_KIND_ACTIVE_SCRIPT))
+            continue;
+        for (auto effectIt = Catalog.Effects.lower_bound(std::make_tuple(effectivePair.first, effectivePair.second, uint8(0)));
+            effectIt != Catalog.Effects.end() && std::get<0>(effectIt->first) == effectivePair.first && std::get<1>(effectIt->first) == effectivePair.second; ++effectIt)
+        {
+            EverQuestAAEffect const& effect = effectIt->second;
+            if (effect.Kind != EQ_AA_EFFECT_KIND_SCRIPT || effect.Carrier != 0 || IsScriptSPAHandled(effect.SPA) == false)
+                continue;
+            int64 sum = int64(scriptValues[effect.SPA]) + int64(effect.Value);
+            scriptValues[effect.SPA] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
+        }
+    }
+    bool const scriptValuesChanged = scriptValues != state->ScriptValues;
+    state->ScriptValues = std::move(scriptValues);
+
     // Spells: take back what this module granted and is no longer wanted (a lower rank under a higher one, a class unseated, a reset, a held
     // rank), then grant the rest (13.H3)
     std::map<uint32, std::pair<uint16, uint8>> wanted;
@@ -218,9 +250,14 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         }
     }
 
-    if (granted != 0 || takenBack != 0 || carrierChanges != 0)
-        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes", player->GetName(),
-            player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges);
+    if (granted != 0 || takenBack != 0 || carrierChanges != 0 || focusesBefore != state->Focuses.size() || scriptValuesChanged == true)
+    {
+        std::string scriptText;
+        for (auto const& valuePair : state->ScriptValues)
+            scriptText += fmt::format(" {}={}", valuePair.first, valuePair.second);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes, {} focus blocks, script values{}",
+            player->GetName(), player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges, state->Focuses.size(), scriptText.empty() == true ? std::string(" none") : scriptText);
+    }
 }
 
 void EverQuestAAMod::ApplyAASpellReuse(Player* player, uint32 spellID)

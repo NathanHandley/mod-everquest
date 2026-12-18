@@ -125,6 +125,8 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
         {
             if (ability->Enabled == false)
                 message = fmt::format("{} is disabled.", abilityName);
+            else if (ability->NotYetAvailable == true && ability->Live == false)
+                message = fmt::format("{} is not yet available.", abilityName);
             else if (ability->Live == false)
                 message = fmt::format("{} is not available in this era.", abilityName);
             else

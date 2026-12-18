@@ -19,6 +19,7 @@
 #include "SpellInfo.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
 using namespace std;
@@ -246,9 +247,13 @@ public:
         // To make talents work with EQ spells, need to bypass this check that'll never match due to family class mismatches
         if (EverQuest->IsEnabled == false)
             return true;
-        if (EverQuest->ConfigSpellTalentAlignmentEnabled == false)
-            return true;
         if (affectSpell == nullptr || checkSpell == nullptr || mod == nullptr)
+            return true;
+        // 34-A5 group B: Healing Gift's carrier reaches no spell by itself (a private family and bit); here it reaches heals, whatever the
+        // talent alignment setting
+        if (EverQuestAA->IsHealOnlyModifierCarrier(affectSpell->Id) == true)
+            return EverQuestAAMod::IsSpellAHealForModifierCarrier(checkSpell) == false;
+        if (EverQuest->ConfigSpellTalentAlignmentEnabled == false)
             return true;
         if (EverQuestTalentAlignment->ShouldTalentModAffectEQSpell(affectSpell, checkSpell, mod) == true)
             return false;

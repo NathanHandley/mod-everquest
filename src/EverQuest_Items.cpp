@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -197,8 +198,9 @@ static SpellSchoolMask GetSchoolMaskForEQResistType(uint32 resistType)
     }
 }
 
-// The spell level and the duration at the caster's level are worked out once per lookup, by GetItemFocusPercentForPlayer
-static bool DoesItemFocusCoverSpell(EverQuestItemFocus const& itemFocus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel, int32 durationAtCasterLevel)
+// The spell level and the duration at the caster's level are worked out once per lookup, by GetFocusBreakdownForPlayer
+bool EverQuestMod::DoesFocusCoverSpell(EverQuestItemFocus const& itemFocus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel,
+    int32 durationAtCasterLevel, uint32 castTimeForMinimumInMS)
 {
     // TAKP's level limit also takes some limits past it as a smaller focus (a base2 percent off for each level over), which the data has no field for, so a
     // spell over the limit gets nothing
@@ -207,6 +209,13 @@ static bool DoesItemFocusCoverSpell(EverQuestItemFocus const& itemFocus, SpellIn
     if ((spellData.FocusTraits & itemFocus.RequiredTraits) != itemFocus.RequiredTraits || (spellData.FocusTraits & itemFocus.ExcludedTraits) != 0)
         return false;
     if (itemFocus.RequiredEQSpellID != 0 && spellData.EQSpellID != itemFocus.RequiredEQSpellID)
+        return false;
+    // 34-A4: an AA focus's spell lists (an item's are empty).  Any one required id; no excluded one
+    if (itemFocus.RequiredEQSpellIDs.empty() == false
+        && std::find(itemFocus.RequiredEQSpellIDs.begin(), itemFocus.RequiredEQSpellIDs.end(), spellData.EQSpellID) == itemFocus.RequiredEQSpellIDs.end())
+        return false;
+    if (itemFocus.ExcludedEQSpellIDs.empty() == false
+        && std::find(itemFocus.ExcludedEQSpellIDs.begin(), itemFocus.ExcludedEQSpellIDs.end(), spellData.EQSpellID) != itemFocus.ExcludedEQSpellIDs.end())
         return false;
     if ((itemFocus.SpellType == 1 && spellInfo->IsPositive() == true) || (itemFocus.SpellType == 2 && spellInfo->IsPositive() == false))
         return false;
@@ -226,43 +235,70 @@ static bool DoesItemFocusCoverSpell(EverQuestItemFocus const& itemFocus, SpellIn
         return false;
     if ((itemFocus.InstantType == 1 && maxDuration != 0) || (itemFocus.InstantType == 2 && maxDuration == 0))
         return false;
-    if (itemFocus.MinCastTimeInMS != 0 && spellInfo->CalcCastTime() < itemFocus.MinCastTimeInMS)
+    if (itemFocus.MinCastTimeInMS != 0 && std::max<uint32>(uint32(std::max<int32>(spellInfo->CalcCastTime(), 0)), castTimeForMinimumInMS) < itemFocus.MinCastTimeInMS)
         return false;
     return true;
 }
 
 uint32 EverQuestMod::GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo)
 {
-    if (ItemFocusByItemTemplateID.empty() == true || player == nullptr || spellInfo == nullptr || IsSpellAnEQSpell(spellInfo->Id) == false)
-        return 0;
+    FocusBreakdown breakdown;
+    GetFocusBreakdownForPlayer(player, focusType, spellInfo, breakdown);
+    return breakdown.Percent;
+}
 
-    // TAKP's Client::GetFocusEffect gives a bard song no focus of any kind.  Here that is the song and what each of its pulses casts (read only after startup)
-    if (IsSpellAnEQBardSong(spellInfo->Id) == true || BardSongEffectSpellIDs.find(spellInfo->Id) != BardSongEffectSpellIDs.end())
-        return 0;
+void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo, FocusBreakdown& out)
+{
+    out = FocusBreakdown();
+    if (player == nullptr || spellInfo == nullptr)
+    {
+        out.Skipped = "no player or spell";
+        return;
+    }
+    // 34-A4: the AA foci of the ranks in effect (empty while AA is off or the state is not loaded)
+    std::vector<EverQuestAAFocus const*> const* aaFocuses = EverQuestAA->GetPlayerFocuses(player);
+    bool const hasAAFocuses = aaFocuses != nullptr && aaFocuses->empty() == false;
+    if (ItemFocusByItemTemplateID.empty() == true && hasAAFocuses == false)
+    {
+        out.Skipped = "no item focus data and no AA focus";
+        return;
+    }
+    if (IsSpellAnEQSpell(spellInfo->Id) == false)
+    {
+        out.Skipped = "not an EverQuest spell";
+        return;
+    }
+
+    // TAKP's Client::GetFocusEffect gives a bard song no focus of any kind.  Here that is the song and what each of its pulses casts (read only after startup).
+    // 34-A4: an AA hate focus from SPA 114 is EQ's aggro bonus, not a GetFocusEffect focus, so it reaches songs too (Spell Casting Subtlety has a Bard slot)
+    bool const isSong = IsSpellAnEQBardSong(spellInfo->Id) == true || BardSongEffectSpellIDs.find(spellInfo->Id) != BardSongEffectSpellIDs.end();
+    bool const isHateType = focusType == EQ_ITEM_FOCUS_TYPE_HATE_INCREASE || focusType == EQ_ITEM_FOCUS_TYPE_HATE_DECREASE;
+    if (isSong == true && (isHateType == false || hasAAFocuses == false))
+    {
+        out.Skipped = "a bard song (no focus)";
+        return;
+    }
     const EverQuestSpell& spellData = GetSpellDataForSpellID(spellInfo->Id);
 
     // The converter writes a row for the tradeskill and quest combine spells too, with no EQ spell behind them (EQ spell ID 0).  A focus never works on those, as
     // a reagent focus would keep the combine's components and a cast time focus would shorten the combine
     if (spellData.EQSpellID == 0)
-        return 0;
+    {
+        out.Skipped = "no EQ spell behind it (a combine)";
+        return;
+    }
     // TAKP focuses no special attack and no Disarm: never the research 38 spells, and Bash and the other EQ melee abilities when the O-278 switch is on
     if (IsSpellExcludedFromItemFocus(spellInfo, spellData) == true)
-        return 0;
-    uint32 bestPercent = 0;
+    {
+        out.Skipped = "an EQ melee or ranged ability (O-278)";
+        return;
+    }
     bool hasSpellLimitValues = false;
     uint32 spellLevel = 0;
     int32 durationAtCasterLevel = 0;
-    // MW-DEV stage 8 chunk 8.5b: every worn item, the Face and Arms items in effect in the class containers too (groups 19 and 20, no stock slot)
-    for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
+    // Only worked out once a focus of the type is found, as most lookups find none
+    auto covers = [&](EverQuestItemFocus const& focus, uint32 castTimeForMinimumInMS = 0)
     {
-        Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
-        if (item == nullptr)
-            continue;
-        auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
-        if (focusIter == ItemFocusByItemTemplateID.end() || focusIter->second.FocusType != focusType || focusIter->second.Percent <= bestPercent)
-            continue;
-
-        // Only worked out once a worn focus of the type is found, as most lookups find none
         if (hasSpellLimitValues == false)
         {
             spellLevel = GetSpellLevelForPlayerEQClasses(player, spellInfo, spellData);
@@ -272,10 +308,52 @@ uint32 EverQuestMod::GetItemFocusPercentForPlayer(Player* player, uint32 focusTy
                 durationAtCasterLevel = spellInfo->GetMaxDuration();
             hasSpellLimitValues = true;
         }
-        if (DoesItemFocusCoverSpell(focusIter->second, spellInfo, spellData, spellLevel, durationAtCasterLevel) == true)
-            bestPercent = focusIter->second.Percent;
+        return DoesFocusCoverSpell(focus, spellInfo, spellData, spellLevel, durationAtCasterLevel, castTimeForMinimumInMS);
+    };
+
+    // MW-DEV stage 8 chunk 8.5b: every worn item, the Face and Arms items in effect in the class containers too (groups 19 and 20, no stock slot).  A song
+    // gets no item focus
+    if (isSong == false && ItemFocusByItemTemplateID.empty() == false)
+    {
+        for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
+        {
+            Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
+            if (item == nullptr)
+                continue;
+            auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
+            if (focusIter == ItemFocusByItemTemplateID.end() || focusIter->second.FocusType != focusType || focusIter->second.Percent <= out.ItemPercent)
+                continue;
+            if (covers(focusIter->second) == true)
+            {
+                out.ItemPercent = focusIter->second.Percent;
+                out.ItemTemplateID = item->GetEntry();
+            }
+        }
     }
-    return bestPercent;
+
+    // 34-A4: the AA foci, the best of the type that covers the spell (a song: only the ones that skip the song gate)
+    if (hasAAFocuses == true)
+    {
+        for (EverQuestAAFocus const* aaFocus : *aaFocuses)
+        {
+            if (aaFocus->Focus.FocusType != focusType || aaFocus->Focus.Percent <= out.AAPercent)
+                continue;
+            if (isSong == true && aaFocus->IgnoresSongGate == false)
+                continue;
+            // D28 (Nathan "Yes, stat buffs too"): an AA focus's minimum cast time is checked against the buff's cast time before the buff cap;
+            // an item's keeps the capped time
+            if (covers(aaFocus->Focus, EverQuestAA->GetUncappedCastTimeInMS(spellInfo->Id)) == true)
+            {
+                out.AAPercent = aaFocus->Focus.Percent;
+                out.AAID = aaFocus->AAID;
+                out.AARank = aaFocus->Rank;
+            }
+        }
+    }
+    if (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS != 0)
+        out.Percent = out.ItemPercent + out.AAPercent;
+    else
+        out.Percent = std::max(out.ItemPercent, out.AAPercent);
 }
 
 bool EverQuestMod::IsReagentExemptFromConservation(uint32 itemTemplateID)
