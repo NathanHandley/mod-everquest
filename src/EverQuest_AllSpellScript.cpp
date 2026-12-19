@@ -91,6 +91,10 @@ public:
         if (spell == nullptr || spell->GetCaster() == nullptr)
             return;
 
+        // EverQuest AA (34-A5 group C): Piercing Backstab from behind without Chaotic Stab, Bash with a shield (or a two-hander with 2 Hand Bash)
+        if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->CheckAACombatSkillCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
         // Class auras: cast time / mana cost / instant adjustments have to be set up before the core works those out (strict check only)
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuest->ApplyClassAuraCastAdjustmentsOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
@@ -552,6 +556,10 @@ public:
         // A discipline sets its own reuse by level
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->HandleDisciplineCast(caster->ToPlayer(), spellInfo);
+
+        // EverQuest AA (34-A5 group C): Bash casts are counted, and Rapid Feign shortens the cooldown the core just started
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
 
         // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)

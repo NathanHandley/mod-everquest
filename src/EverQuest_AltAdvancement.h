@@ -39,7 +39,10 @@
 
 class Creature;
 class Player;
+class Spell;
 class SpellInfo;
+enum WeaponAttackType : uint8;
+enum SpellCastResult : uint8;
 class Unit;
 class WorldPacket;
 struct MWProgressionSummary;
@@ -292,6 +295,24 @@ public:
     uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
     int32 LastRegenHealth = 0;
     int32 LastRegenMana = 0;
+    // 34-A5 group C, this login (.eqaa script): Finishing Blows, Flurry rounds and their extra attacks, Dragon Punch knockbacks, superior Mends,
+    // Feign Death cooldown cuts and the last one's cooldown and cut
+    uint32 FinishingBlows = 0;
+    uint32 FlurryChances = 0;                        // main-hand swings Flurry rolled for (not extra attacks)
+    uint32 FlurryRounds = 0;
+    uint32 FlurryExtraAttacks = 0;
+    uint32 DragonPunchKnockbacks = 0;
+    uint32 SuperiorMends = 0;
+    uint32 FeignCooldownCuts = 0;
+    uint32 LastFeignCooldownMS = 0;
+    uint32 LastFeignCooldownCutMS = 0;
+    uint32 BandageDamageKept = 0;                    // damage events a bandage (its aura or channel) outlasted through Bandage Wound
+    uint32 BashShieldAllowed = 0;                    // Bash casts the module let through: with a shield, with a two-hander (2 Hand Bash), refused
+    uint32 BashTwoHandAllowed = 0;
+    uint32 BashRefused = 0;
+    uint32 BashCast = 0;                             // Bash casts that went through (OnSpellCast), after every core check
+    uint32 BashDamageEvents = 0;                     // Bash damage the module's spell damage hook saw (any amount), and the last Bash's target
+    std::string LastBashTarget;
     // C5 (the wire): a new Player object at every login starts these over
     uint32 StateSeq = 0;                            // The last 0x578's stateSeq (rises with every state sent)
     uint8 LastResult = 0;                           // The last 0x57B's result this login (0x578 lastResult)
@@ -483,6 +504,16 @@ public:
     // OnPlayerUpdate (the player's map thread): group A's regeneration tick
     void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
     void BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
+    // 34-A5 group C (EverQuest_AltAdvancementCombat.cpp)
+    static bool IsMeleeScriptSPA(uint16 spa);
+    void ApplyAAMeleeScripts(Unit* attacker, Unit* target, WeaponAttackType attackType, uint32& damage);
+    void ApplyAASpellDamageScripts(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+    int32 GetDragonPunchDamagePercent(Player* player);
+    void OnDragonPunchLanded(Player* player, Unit* target);
+    bool CheckAACombatSkillCast(Player* player, Spell const* spell, SpellCastResult& res);
+    void OnAACombatSkillCast(Player* player, Spell const* spell, SpellInfo const* spellInfo);
+    bool RollSuperiorMend(Player* player, uint32 spellID);
+    bool IsBandageDamageExempt(Unit const* unit, SpellInfo const* spellInfo);
     // .eqaa script: the player's script values and the regeneration ticks of this login
     void BuildScriptLines(Player* player, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
@@ -511,6 +542,17 @@ public:
 #define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
 // 34-A5 group B: Healing Gift (SPA 274), crit chance on heals, a spell modifier carrier the module aims (IsHealOnlyModifierCarrier)
 #define EQ_AA_SPA_HEAL_CRIT_CHANCE 274
+// 34-A5 group C (EverQuest_AltAdvancementCombat.cpp): the melee and combat skill script SPAs
+#define EQ_AA_SPA_SCRIPT_FINISHING_BLOW          278     // chance per 1000 (Finishing Blow)
+#define EQ_AA_SPA_SCRIPT_FINISHING_BLOW_LEVEL    440     // the highest target level (Finishing Blow)
+#define EQ_AA_SPA_SCRIPT_FLURRY                  279     // % chance of 1-2 extra main-hand attacks (Flurry)
+#define EQ_AA_SPA_SCRIPT_CHAOTIC_STAB            253     // Backstab from any angle, +20% (Chaotic Stab)
+#define EQ_AA_SPA_SCRIPT_DRAGON_PUNCH            288     // Dragon Punch damage %, and a knockback (Dragon Punch)
+#define EQ_AA_SPA_SCRIPT_TWO_HAND_BASH           226     // Bash with a two-handed weapon (2 Hand Bash)
+#define EQ_AA_SPA_SCRIPT_RAPID_FEIGN             227     // Feign Death's cooldown 10/25/50% shorter (Rapid Feign)
+#define EQ_AA_SPA_SCRIPT_CRITICAL_MEND           275     // % chance of a superior (double) Mend (Critical Mend)
+#define EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY         301     // % ranged damage (Archery Mastery)
+#define EQ_AA_SPA_SCRIPT_BANDAGE_WOUND           282     // damage does not end the player's bandage (Bandage Wound, D32; every rank the same)
 
 #define EverQuestAA EverQuestAAMod::instance()
 

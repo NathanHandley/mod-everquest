@@ -381,6 +381,16 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemMovementCastSnareSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDisarmDebuffSpellID")
                 ConfigSystemCombatSkillDisarmDebuffSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillBashSpellID")
+                ConfigSystemCombatSkillBashSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillPiercingBackstabSpellID")
+                ConfigSystemCombatSkillPiercingBackstabSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillPiercingBackstabFeralSpellID")
+                ConfigSystemCombatSkillPiercingBackstabFeralSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillFeignDeathSpellID")
+                ConfigSystemCombatSkillFeignDeathSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillMendSpellID")
+                ConfigSystemCombatSkillMendSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDoubleAttackChanceScalePercent")
                 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = (uint32)std::max(0, atoi(value.c_str()));
             else if (key == "CombatSkillRiposteChanceScalePercent")

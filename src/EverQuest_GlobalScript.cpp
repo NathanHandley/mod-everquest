@@ -49,6 +49,11 @@ public:
         if (spell == nullptr)
             return;
 
+        // 34-A5 group C (Chaotic Stab): Piercing Backstab's "from behind" is the module's to check (OnSpellCheckCast), so the AA can lift it.  The
+        // system configs (its ids) load at OnAfterConfigLoad, before this
+        if (EverQuest->IsPiercingBackstabSpell(spell->Id) == true)
+            spell->AttributesCu &= ~SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
+
         // Used to keep worn spell effects on creatures to persist when the creature evades
         if (EverQuest->IsWornEffectSpell(spell->Id))
         {
