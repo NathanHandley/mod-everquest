@@ -25,6 +25,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
 #include <cmath>
@@ -121,6 +122,9 @@ public:
 
         // Divine Intervention and Death Pact
         EverQuest->HandleDeathSaveOnDamage(attacker, victim, damage);
+
+        // Research 36-X3: Unstable Companion, a pet of a holder that falls to half health drops to 1 and blasts what is near it (every engine's damage)
+        EverQuestMeta->HandleDamage(attacker, victim, damage);
     }
 
     void OnUnitUpdate(Unit* unit, uint32 /*diff*/) override
@@ -524,6 +528,9 @@ public:
 
         uint32 spellID = spellInfo->Id;
 
+        // Research 36-X3: a channel's ticks are paid the Elemental Balance price of its cast
+        EverQuestMeta->ModifyPeriodicDamage(target, attacker, damage, spellInfo);
+
         // A worn focus adds to the caster's periodic damage.  The same hook carries periodic heals, so a spell that does both only counts as damage on a non-friendly target,
         // as with the creature multiplier below
         if (target != nullptr && EverQuestSpellTalentAlignment::DoesSpellInfoDealPeriodicDamage(spellInfo) == true && attacker->IsFriendlyTo(target) == false
@@ -785,6 +792,8 @@ public:
 
         // EverQuest AA (34-A5 group C): Archery Mastery on a ranged attack, Chaotic Stab's Backstab bonus
         EverQuestAA->ApplyAASpellDamageScripts(target, attacker, damage, spellInfo);
+        // Research 36-X3: Elemental Balance's payout, and Continued Suffering for a physical single-target ability or a ranged autoattack
+        EverQuestMeta->ModifyDirectSpellDamage(target, attacker, damage, spellInfo);
 
         // Compound Injury stacks only after the hit above was paid from the stacks already there, same as a melee swing.  Autoshots, abilities and spells, the ranger's or their pet's
         if (damage > 0)
@@ -887,6 +896,9 @@ public:
         EverQuest->HandleClassAuraPetStrike(attacker, victim);
         EverQuest->HandleClassAuraShamanStrike(attacker, victim);
         EverQuest->HandleClassAuraRangerDirectDamage(attacker, victim, nullptr);
+
+        // Research 36-X3: Continued Suffering, a landed melee autoattack
+        EverQuestMeta->HandleMeleeStrike(attacker, victim);
         return damage;
     }
 

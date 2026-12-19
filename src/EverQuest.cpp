@@ -73,6 +73,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_MetaMechanics.h"
 
 #include <algorithm>
 #include <chrono>
@@ -449,6 +450,9 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemQuestSQLIDMax = (uint32)atoi(value.c_str());
             else if (key == "WorldScale")
                 ConfigWorldScale = (float)atof(value.c_str());
+            // Research 36-X3: the Meta keystone mechanics' numbers and spell ids, for the core's MWMetaMechanics registry (EverQuest_MetaMechanics.cpp)
+            else if (EverQuestMeta->HandleSystemConfigRow(key, value) == true)
+                continue;
             else
             {
                 LOG_ERROR("module.EverQuest", "EverQuestMod::LoadConfigurationSystemDataFromDB error, unhandled key of {} with value {}", key, value);

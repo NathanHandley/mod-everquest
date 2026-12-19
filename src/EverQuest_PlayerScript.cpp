@@ -33,6 +33,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 
 #include <list>
 #include <map>
@@ -596,6 +597,8 @@ public:
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
         EverQuest->UpdateClassAurasForPlayer(player, p_time);
+        // Research 36-X3: the Meta keystone mechanics' derived auras and the Lucky Strike clock, every body (game forms included)
+        EverQuestMeta->UpdateForPlayer(player, p_time);
         EverQuestAA->UpdateAAScriptsForPlayer(player, p_time);
         EverQuest->UpdateTrapsForPlayer(player, p_time);
         EverQuest->UpdateForbiddenAreasForPlayer(player, p_time);
