@@ -73,6 +73,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_MetaMechanics.h"
 
 #include <algorithm>
 #include <chrono>
@@ -381,6 +382,16 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemMovementCastSnareSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDisarmDebuffSpellID")
                 ConfigSystemCombatSkillDisarmDebuffSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillBashSpellID")
+                ConfigSystemCombatSkillBashSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillPiercingBackstabSpellID")
+                ConfigSystemCombatSkillPiercingBackstabSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillPiercingBackstabFeralSpellID")
+                ConfigSystemCombatSkillPiercingBackstabFeralSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillFeignDeathSpellID")
+                ConfigSystemCombatSkillFeignDeathSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillMendSpellID")
+                ConfigSystemCombatSkillMendSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDoubleAttackChanceScalePercent")
                 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = (uint32)std::max(0, atoi(value.c_str()));
             else if (key == "CombatSkillRiposteChanceScalePercent")
@@ -439,6 +450,9 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemQuestSQLIDMax = (uint32)atoi(value.c_str());
             else if (key == "WorldScale")
                 ConfigWorldScale = (float)atof(value.c_str());
+            // Research 36-X3: the Meta keystone mechanics' numbers and spell ids, for the core's MWMetaMechanics registry (EverQuest_MetaMechanics.cpp)
+            else if (EverQuestMeta->HandleSystemConfigRow(key, value) == true)
+                continue;
             else
             {
                 LOG_ERROR("module.EverQuest", "EverQuestMod::LoadConfigurationSystemDataFromDB error, unhandled key of {} with value {}", key, value);
@@ -493,6 +507,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigAABonusSharePercent = std::min<uint32>(sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 50), 100);   // 0 to 100
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
     ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
+    ConfigAASellUnhandledScripts = sConfigMgr->GetOption<bool>("EverQuest.AA.SellUnhandledScripts", true);
 
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);

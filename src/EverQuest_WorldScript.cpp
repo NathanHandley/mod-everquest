@@ -22,6 +22,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
 using namespace std;
@@ -66,6 +67,8 @@ public:
             EverQuest->IsEnabled = false;
             return;
         }
+        // Research 36-X3: the Meta keystone mechanics' rows into the core's MWMetaMechanics registry (startup only, like the rows themselves)
+        EverQuestMeta->FillRegistry();
         // Norrath's maps, in the core's map worlds (SHARED.md section 8), so every world module knows them
         if (EverQuest->ConfigSystemMapDBCIDMin != 0 && EverQuest->ConfigSystemMapDBCIDMax != 0)
             MapWorlds::SetMapRangeWorld(EverQuest->ConfigSystemMapDBCIDMin, EverQuest->ConfigSystemMapDBCIDMax, EVERQUEST_MAP_WORLD);

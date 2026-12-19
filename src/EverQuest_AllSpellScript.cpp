@@ -16,6 +16,7 @@
 
 #include "Configuration/Config.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 #include "Chat.h"
 #include "Creature.h"
 #include "ObjectAccessor.h"
@@ -82,6 +83,21 @@ public:
         EverQuest->HandleClassAuraRangerFocusIgnoreMinRange(spell, ignoreMinRange);
     }
 
+    // Research 36-X3 (D1729): Desperate Casting, a harmful ability below the health threshold costs no power and no runes
+    void OnSpellCalcPowerCost(Spell* spell, int32& powerCost) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestMeta->ModifyPowerCost(spell, powerCost);
+    }
+
+    void OnSpellIgnoreRuneCost(Spell* spell, bool& ignore) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestMeta->ModifyRuneCost(spell, ignore);
+    }
+
     void OnSpellCheckCast(Spell* spell, bool strict, SpellCastResult& res) override
     {
         if (EverQuest->IsEnabled == false)
@@ -91,9 +107,17 @@ public:
         if (spell == nullptr || spell->GetCaster() == nullptr)
             return;
 
+        // EverQuest AA (34-A5 group C): Piercing Backstab from behind without Chaotic Stab, Bash with a shield (or a two-hander with 2 Hand Bash)
+        if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->CheckAACombatSkillCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
         // Class auras: cast time / mana cost / instant adjustments have to be set up before the core works those out (strict check only)
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuest->ApplyClassAuraCastAdjustmentsOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
+
+        // Research 36-X3: the Meta keystone mechanics (Lucky Strike's crit share, Elemental Balance's price, Battlemage's instant cast), after the class auras
+        if (spell->GetCaster()->IsPlayer() == true)
+            EverQuestMeta->HandleCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
 
         // An instrument in the ranged slot holds a bard to songs of its type and sung ones
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleBardSongRangedSlotInstrumentOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
@@ -113,6 +137,10 @@ public:
 
         // Class auras: a spell cast through the Shadow Knight's Spellsword's Focus only reaches melee range
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleClassAuraShadowKnightFocusRangeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
+            return;
+
+        // Research 36-X3: a cast Battlemage made instant only reaches melee range (Grid v2)
+        if (spell->GetCaster()->IsPlayer() == true && EverQuestMeta->HandleCheckCastRange(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
             return;
 
         // A character that turned casting on the move off cannot start one of those casts while moving
@@ -365,6 +393,8 @@ public:
         // Class auras: a cancelled cast gives back nothing and keeps no adjustment
         if (EverQuest->IsEnabled == true && caster->IsPlayer() == true && spell != nullptr)
             EverQuest->HandleClassAuraSpellCastCancel(caster->ToPlayer(), spell);
+        if (EverQuest->IsEnabled == true && caster->IsPlayer() == true && spell != nullptr)
+            EverQuestMeta->HandleSpellCastCancel(caster->ToPlayer(), spell);
 
         std::lock_guard<std::mutex> lock(PendingSpellFailuresMutex);
         PendingSpellFailuresByCasterGUID.erase(caster->GetGUID());
@@ -553,6 +583,10 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->HandleDisciplineCast(caster->ToPlayer(), spellInfo);
 
+        // EverQuest AA (34-A5 group C): Bash casts are counted, and Rapid Feign shortens the cooldown the core just started
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
+
         // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->ApplyAASpellReuse(caster->ToPlayer(), spellInfo->Id);
@@ -572,6 +606,10 @@ public:
         // Class auras: spend a readied charge and build the Wizard's focus and the Cleric's cadence.  Above the EQ spell checks since WoW spells count too
         if (caster != nullptr && caster->IsPlayer() == true)
             EverQuest->HandleClassAuraSpellCast(caster->ToPlayer(), spell);
+
+        // Research 36-X3: Lucky Strike's crit share ends, Battlemage's added cooldown, Elemental Balance spends and builds
+        if (caster != nullptr && caster->IsPlayer() == true)
+            EverQuestMeta->HandleSpellCast(caster->ToPlayer(), spell);
 
         // Death Knight talents that also reach EverQuest spells (runic power, runes, diseases and Bloodworms)
         if (caster != nullptr && caster->IsPlayer() == true)

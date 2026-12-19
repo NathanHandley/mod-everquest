@@ -33,6 +33,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -408,13 +409,24 @@ void EverQuestMod::ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker
             damage = floorDamage;
     }
 
+    // EverQuest AA Dragon Punch (34-A5 group C, SPA 288): the skill's damage +value%
+    if (eqSkill == EQ_SKILL_ID_DRAGON_PUNCH && damage > 0)
+    {
+        int32 dragonPunchPercent = EverQuestAA->GetDragonPunchDamagePercent(attacker->ToPlayer());
+        if (dragonPunchPercent > 0)
+            damage += int32((int64(damage) * dragonPunchPercent) / 100);
+    }
+
     if (damage > 0)
         OnEQMonkAttackLanded(attacker->ToPlayer(), target, eqSkill);
 }
 
 // A Monk attack landed (TAKP's damage > 0).  Empty in 38-B: 38-D (the next-skill disciplines) and 34-A5 (Dragon Punch's AA, Technique of Master Wu) act here
-void EverQuestMod::OnEQMonkAttackLanded(Player* /*player*/, Unit* /*target*/, uint16 /*eqSkill*/)
+void EverQuestMod::OnEQMonkAttackLanded(Player* player, Unit* target, uint16 eqSkill)
 {
+    // 34-A5 group C: Dragon Punch's AA knocks a non-boss target back
+    if (eqSkill == EQ_SKILL_ID_DRAGON_PUNCH)
+        EverQuestAA->OnDragonPunchLanded(player, target);
 }
 
 // TAKP never focuses a special attack or Disarm (only spells read a focus, zone/effects.cpp).  The research 38 spells never take one.  Bash, Slam, Piercing Backstab

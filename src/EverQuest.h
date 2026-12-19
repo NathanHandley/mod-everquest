@@ -30,6 +30,7 @@
 #include "Chat.h"
 #include "MoveSplineInitArgs.h"
 #include "MWWorlds.h"
+#include "EverQuest_Focus.h"
 
 #include <array>
 #include <string>
@@ -83,6 +84,14 @@ struct BuildValuesCachePosPointers;
 #define EQ_ITEM_FOCUS_RANGE_PERCENT_SHORT           8
 #define EQ_ITEM_FOCUS_RANGE_PERCENT_LONG            10
 #define EQ_SPELL_FOCUS_TRAIT_SELF_TARGET            2       // EverQuestSpell::FocusTraits: an EQ self only spell.  Must match SpellFocusTraits.SelfTarget in the converter's ItemFocusEffect.cs
+// 34-A4: the effect traits only AA focus limits ask for (SPA 137).  Must match SpellFocusTraits in the converter's ItemFocusEffect.cs
+#define EQ_SPELL_FOCUS_TRAIT_SUCCOR_EFFECT          8192    // SPA 88: Succor and the evacuations (Quick Evacuation)
+#define EQ_SPELL_FOCUS_TRAIT_SUMMON_PLAYER_EFFECT   16384   // SPA 82: summoning a player (Quick Summoning)
+#define EQ_SPELL_FOCUS_TRAIT_TEMPORARY_PET_EFFECT   32768   // SPA 152: a temporary pet (Quick Summoning)
+// 34-A4: Nathan 2026-12-17 (DIRECTION D27, "Add them together"; supersedes D1628's best-of): the best AA focus of a type adds to the best worn
+// item focus of that type.  0 would be the best of the two.  .eqaa focus prints the rule in use.  The AA values are uncapped (O-335): today's
+// highest cast time sum is 70% (an item's 20 cap + Deftness 3's 50), under the 100% the cast paths treat as instant
+#define EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS              1
 
 // The reagents a reagent focus never keeps (TAKP's Mob::HasSpellReagent, from EQ's client).  These are the WoW item IDs the converter's WorldData
 // ItemTemplates.csv gives EQ items 9963 (Essence Emerald), 10092 (Fuligan Soulstone of Innoruuk) and 10094 (Cloudy Stone of Veeshan).  The mod's item
@@ -1130,22 +1139,6 @@ public:
     bool WasAlive = false;
     bool Unlocked = false;
     uint32 RecheckRemainingMS = 0;
-};
-
-class EverQuestItemFocus
-{
-public:
-    uint32 FocusType = 0;
-    uint32 Percent = 0;
-    uint32 MaxSpellLevel = 255;
-    uint32 SpellType = 0;
-    uint32 ResistType = 0;
-    uint32 MinDurationInMS = 0;
-    uint32 InstantType = 0;
-    uint32 MinCastTimeInMS = 0;
-    uint32 RequiredTraits = 0;      // Every one of these has to be in the spell's FocusTraits
-    uint32 ExcludedTraits = 0;      // None of these can be
-    uint32 RequiredEQSpellID = 0;   // A focus for one spell
 };
 
 class EverQuestItemTemplate
@@ -2260,6 +2253,13 @@ public:
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
     // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
     uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    // 34-A5 group C: the combat skill spells an EverQuest AA handler reads (0: skills off, or a world converted before group C)
+    uint32 ConfigSystemCombatSkillBashSpellID = 0;
+    uint32 ConfigSystemCombatSkillPiercingBackstabSpellID = 0;
+    uint32 ConfigSystemCombatSkillPiercingBackstabFeralSpellID = 0;
+    uint32 ConfigSystemCombatSkillFeignDeathSpellID = 0;
+    uint32 ConfigSystemCombatSkillMendSpellID = 0;
+    bool IsPiercingBackstabSpell(uint32 spellID) const { return spellID != 0 && (spellID == ConfigSystemCombatSkillPiercingBackstabSpellID || spellID == ConfigSystemCombatSkillPiercingBackstabFeralSpellID); }
     // The converter always writes these from its configuration (research 38-T); the defaults here match its accepted defaults (T444)
     uint32 ConfigSystemCombatSkillDoubleAttackChanceScalePercent = 50; // Scales TAKP's 0-499 double attack roll value
     uint32 ConfigSystemCombatSkillRiposteChanceScalePercent = 100;
@@ -2293,6 +2293,7 @@ public:
     uint32 ConfigAABonusSharePercent = 50;          // D1999: the Bonus's AA share of the raw award at the Primary's top (OnPlayerGiveXPToProgression)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
+    bool ConfigAASellUnhandledScripts = true;       // 34-A5 (D1629): 0 withholds a script ability no handler covers (latched with the catalog)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;
@@ -3195,9 +3196,27 @@ public:
     // EQ horses: they stay on EQ maps and off indoor zones, and fade where they can't go
     bool HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
 
-    // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ
+    // Worn item focus effects: the best worn focus of a type that covers the spell, as a percent.  Only the strongest counts, as in EQ.  34-A4
+    // (research 34 D1628, D27): the AA ranks in effect are a second source beside the worn items, the best AA focus added to the best item focus
+    // (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS); the name stays, every caller asks it for "the focus" of a type
     void LoadItemFocusDataFromDB();
     uint32 GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo);
+    // 34-A4: the same lookup with where its answer came from (.eqaa focus).  Skipped names the gate that gave 0 before any source was read
+    struct FocusBreakdown
+    {
+        uint32 Percent = 0;
+        uint32 ItemPercent = 0;
+        uint32 ItemTemplateID = 0;
+        uint32 AAPercent = 0;
+        uint16 AAID = 0;
+        uint8 AARank = 0;
+        char const* Skipped = nullptr;
+    };
+    void GetFocusBreakdownForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo, FocusBreakdown& out);
+    // Whether a focus's limits cover a spell (the spell level and the duration at the caster's level worked out by the caller)
+    // (D28: an AA focus passes the spell's cast time before the buff cap, which a minimum cast time limit is checked against when longer)
+    static bool DoesFocusCoverSpell(EverQuestItemFocus const& focus, SpellInfo const* spellInfo, EverQuestSpell const& spellData, uint32 spellLevel,
+        int32 durationAtCasterLevel, uint32 castTimeForMinimumInMS = 0);
     bool IsReagentExemptFromConservation(uint32 itemTemplateID);
     uint32 GetSpellLevelForPlayerEQClasses(Player* player, SpellInfo const* spellInfo, EverQuestSpell const& spellData);
     int32 GetEQSpellAuraDurationInMSForLevel(EverQuestSpell const& spellData, uint8 level);

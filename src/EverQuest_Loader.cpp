@@ -17,6 +17,8 @@
 #include "EQAreaTriggerHooks.h"
 #include "EQMovementHooks.h"
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
@@ -127,6 +129,14 @@ static int32 GetEverQuestExclusiveAuraAmount(Unit const* target, AuraEffect cons
     return EverQuest->GetExclusiveAuraAmountForEffect(target, auraEffect);
 }
 
+// 34-A5 group C, 263 Bandage Wound (DIRECTION D32): damage leaves the bandage of a player who has the AA alone (EverQuest_AltAdvancementCombat.cpp)
+static bool IsEverQuestDamageInterruptExempt(Unit const* unit, SpellInfo const* spellInfo)
+{
+    if (EverQuest->IsEnabled == false)
+        return false;
+    return EverQuestAA->IsBandageDamageExempt(unit, spellInfo);
+}
+
 // EverQuest spells cost a flat amount of mana whoever casts them, but the converter writes it as a percent of base mana, and base mana differs by class (a
 // Death Knight's is far above a Mage's, with a smaller pool).  So every class pays the percent of the Mage's base mana at its level.  The client does the same
 // for the same spell ID range (Spell_C_GetPowerCost)
@@ -214,6 +224,7 @@ void Addmod_everquestScripts()
     AddEverQuestDamageShieldMarkScripts();
     AddEverQuestIntenseHealingExhaustionScripts();
     AddEverQuestClassAuraScripts();
+    AddEverQuestMetaMechanicScripts();
     AddEverQuestRainTargetBudgetScripts();
     AddEverQuestIntensifyingPeriodicAuraScripts();
     AddEverQuestTalentInteractionScripts();
@@ -235,6 +246,7 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::HealTickThreatless = IsEverQuestHealTickThreatless;
     EverQuestMovementHooks::ExclusiveAuraAmount = GetEverQuestExclusiveAuraAmount;
     EverQuestMovementHooks::SpellBaseMana = GetEverQuestSpellBaseMana;
+    EverQuestMovementHooks::DamageInterruptExempt = IsEverQuestDamageInterruptExempt;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;
