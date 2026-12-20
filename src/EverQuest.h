@@ -3040,6 +3040,8 @@ public:
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
     void HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData);
     void DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID);
+    // MW-DEV 18.27a: the guise spells of eqRaceID's guise items, or with everyRaceBut of every other race's (startup data only)
+    void CollectRacialGuiseSpellIDs(uint32 eqRaceID, bool everyRaceBut, std::vector<uint32>& spellIDsOut);
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
@@ -3674,9 +3676,14 @@ public:
     // CanCreateCharacterWithSections (world thread, startup data only).  AppendCreateBlockRows: the hook OnPlayerCreateSave, the module's rows in the
     // creation's transaction.  IsClassSetMadeAtCreate: MW_CHARACTER_FLAG_SET_AT_CREATE in memory.  GetEQStartGateClassForPlayer: the WoW class the
     // module's start data goes by (a set made at creation: its seated Azeroth class, never an EverQuest Primary's stand-in byte; else the class byte).
-    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it)
-    bool ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason);
+    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it).
+    // MW-DEV 18.27a: ValidateCreateBlockForEQ takes the block and the EQ bytes, so the character service's Full reset (the hook CanMWCharacterService)
+    // checks by the same rule (subject names the character in its log line).  AppendFullResetRows: the hook OnMWCharacterService for a Full reset, the
+    // module's read-free rows in the service's transaction (the look, the identity, the start class, the EQ bind unless bound, the other
+    // races' guise auras) and the controller cache entry dropped
+    bool ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vector<uint8> const& modData, std::string const& subject, std::string& reason);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
+    void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans);
     bool IsClassSetMadeAtCreate(Player* player) const;
     uint8 GetEQStartGateClassForPlayer(Player* player) const;
     // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at

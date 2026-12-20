@@ -77,10 +77,12 @@
 #include "EverQuest.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
 #include <random>
+#include <set>
 #include <thread>
 
 using namespace std;
@@ -909,13 +911,14 @@ uint8 EverQuestMod::GetEQIdentityGenderForCharacter(uint32 lowGuid, uint8 native
     return queryResult->Fetch()[0].Get<uint8>();
 }
 
-// The saved auras of a race's guise, for a character that isn't in the world
-void EverQuestMod::DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID)
+// MW-DEV 18.27a (PLAN-1827a 2.2 step 5): the guise spells (each guise item's EQ spell and its two form spells) of eqRaceID's guise items, or with
+// everyRaceBut of every other race's guise items, in EQRaceIDsByGuiseItemID's order, duplicates kept.  Split out of DeleteRacialGuiseAurasForCharacter
+// so the Full reset, which cannot know the old race without a read, can take every race's but the new one's.  Startup data only
+void EverQuestMod::CollectRacialGuiseSpellIDs(uint32 eqRaceID, bool everyRaceBut, std::vector<uint32>& spellIDsOut)
 {
-    std::string spellList;
     for (auto const& guiseItemPair : EQRaceIDsByGuiseItemID)
     {
-        if (guiseItemPair.second != eqRaceID)
+        if ((guiseItemPair.second == eqRaceID) == everyRaceBut)
             continue;
         ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemPair.first);
         if (guiseItemTemplate == nullptr)
@@ -930,11 +933,23 @@ void EverQuestMod::DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqR
             {
                 if (spellID == 0)
                     continue;
-                if (spellList.empty() == false)
-                    spellList += ',';
-                spellList += std::to_string(spellID);
+                spellIDsOut.push_back(spellID);
             }
         }
+    }
+}
+
+// The saved auras of a race's guise, for a character that isn't in the world
+void EverQuestMod::DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID)
+{
+    std::vector<uint32> spellIDs;
+    CollectRacialGuiseSpellIDs(eqRaceID, false, spellIDs);
+    std::string spellList;
+    for (uint32 spellID : spellIDs)
+    {
+        if (spellList.empty() == false)
+            spellList += ',';
+        spellList += std::to_string(spellID);
     }
     if (spellList.empty() == false)
         CharacterDatabase.DirectExecute("DELETE FROM `character_aura` WHERE `guid` = {} AND `spell` IN ({})", lowGuid, spellList);
@@ -1155,10 +1170,11 @@ uint8 EverQuestMod::GetMWAlignmentForEQAlignment(uint8 eqAlignment) const
 // The hook CanCreateCharacterWithSections: the world thread (the creation's query callback), startup data only, no lock.  World 5 not in the block
 // (not offered, so the core dropped it): nothing to check.  The EQ bytes after the block give the race, the start choice and the look; their Secondary
 // byte is not read (world 5's class is the block's).  The look is not checked here: AppendCreateBlockRows zeroes a bad one, as the old page's creation
-// does.  Reasons avoid the error gate's words
-bool EverQuestMod::ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason)
+// does.  Reasons avoid the error gate's words.  MW-DEV 18.27a (PLAN-1827a 2.1): it takes the block and the EQ bytes rather than the creation's info, so
+// the character service's Full reset (CanMWCharacterService) checks by the same rule; subject names the character in the one log line (creation:
+// "character creation <name>", as before; the Full reset has no name, so "character <guid> Full reset")
+bool EverQuestMod::ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vector<uint8> const& modData, std::string const& subject, std::string& reason)
 {
-    MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
     if (eqClass == nullptr)
         return true;
@@ -1171,11 +1187,11 @@ bool EverQuestMod::ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std
     if (EQRaceStartsByKey.empty() == true)
     {
         // No EverQuest page in this world database (mod_everquest_eqrace_start is empty): the client sends no EQ bytes, and the class start is the core's
-        LOG_INFO("module.EverQuest", "EverQuestMod character creation {}: no EverQuest page starts are loaded, so its EverQuest choices are not checked", info.GetName());
+        LOG_INFO("module.EverQuest", "EverQuestMod {}: no EverQuest page starts are loaded, so its EverQuest choices are not checked", subject);
         return true;
     }
     EverQuestPlayerCreateData createData;
-    if (ReadPlayerCreateData(info.GetModData(), createData) == false)
+    if (ReadPlayerCreateData(modData, createData) == false)
     {
         reason = "no EverQuest choices beside the block";
         return false;
@@ -1268,6 +1284,149 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
         uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice),
         isEQPrimary == true ? Acore::StringFormat("starts at map {} ({}, {}, {})", startInfo.MapID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ)
                             : std::string("the stock start (an Azeroth Primary)"));
+}
+
+// MW-DEV 18.27a (PLAN-1827a 2.2): the hook OnMWCharacterService for a Full reset (type 1), inside the service's transaction, after the core's rows
+// (Player::Customize, the section-4 identities, the service picks) and before its at_login update.  The character is offline, so there is no Player:
+// everything comes from the block and the EQ bytes, which CanMWCharacterService already passed (ValidateCreateBlockForEQ), so only the parse is
+// repeated here.  Every statement is read-free: where the old value matters (the issued guise item, a held class's start, an existing EQ bind) the
+// condition is in the SQL.  Nobody is moved: characters' position and character_homebind are never touched (Q1, as the race change's "nobody is
+// moved"; the arrival is 1C's landing).  The secondary class columns are not written (Q3): the landing's class switch sets them.  World 5 with no
+// section-5 class: nothing is written, and the settings row stays as the record (Q4)
+void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans)
+{
+    MWCreateBlock const& block = info.GetMWCreate();
+    MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
+    if (eqClass == nullptr)
+        return;
+    uint32 lowGuid = guid.GetCounter();
+    uint8 eqClassID = uint8(eqClass->classId);
+
+    // The start row as create keys it: world 5's class and the start choice without the World of Warcraft flag (beside the block the Primary decides)
+    EverQuestPlayerCreateData createData;
+    bool hasCreateData = ReadPlayerCreateData(info.GetModData(), createData);
+    uint8 startChoice = createData.StartChoice & ~EQ_START_CHOICE_WOW_FLAG;
+    auto eqRaceStartItr = hasCreateData == true ? EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, eqClassID, startChoice)) : EQRaceStartsByKey.end();
+    if (eqRaceStartItr == EQRaceStartsByKey.end())
+    {
+        // Only with no EverQuest page starts loaded (ValidateCreateBlockForEQ passed it without reading the bytes): there is no start row to take the
+        // town, the guise item or the bind from, so the settings row is left as it is
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} Full reset with EQ class {} and no EverQuest page start: its EverQuest settings are kept",
+            lowGuid, uint32(eqClassID));
+        return;
+    }
+    EverQuestPlayerCreateInfo const& startInfo = eqRaceStartItr->second;
+
+    // 1. The look's gender is the Norrath identity's, taken from the block's section 4 (world 5's entry), not the WoW gender (Q7), and never read:
+    // GetEQIdentityGender is a blocking query, and inside this transaction it would return the committed, old gender (the core's section-4 upsert is
+    // not committed yet; Lane CoH's E1).  No database read is made anywhere in this function.  Section 4 lacks world 5 only for a world never set up
+    // (the core's Q12 check), and then the WoW gender stands in
+    MWCreateIdentity const* eqIdentity = block.GetIdentity(MW_WORLD_NORRATH);
+    uint8 lookGender = eqIdentity != nullptr ? eqIdentity->gender : info.GetGender();
+    ValidatePlayerCreateLook(createData.EQRaceID, lookGender, createData);
+
+    // 2. The EverQuest identity: the start, the race and the look.  A guise item already given stays only when it is the new start's (as the race change
+    // keeps it).  The row can be missing for a character never in the world: every column left out has a default (the secondary class columns 0)
+    trans->Append("INSERT INTO `mod_everquest_character_settings` (`guid`, `startOption`, `illusionFaceId`, `issuedIllusionItemId`, `eqRace`, `eqStartChoice`, `eqStartSecondClass`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`, `eqStartClass`) "
+        "VALUES ({0}, {1}, {2}, 0, {3}, {4}, 0, {5}, {6}, {7}, {8}, {10}) ON DUPLICATE KEY UPDATE `startOption` = {1}, `illusionFaceId` = {2}, "
+        "`issuedIllusionItemId` = IF(`issuedIllusionItemId` = {9}, `issuedIllusionItemId`, 0), `eqRace` = {3}, `eqStartChoice` = {4}, `eqStartSecondClass` = 0, "
+        "`eqHairStyle` = {5}, `eqHairColor` = {6}, `eqFacialHair` = {7}, `eqEyeColor` = {8}, `eqStartClass` = {10}",
+        lowGuid, uint32(startInfo.StartOption), uint32(createData.Face), uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.HairStyle),
+        uint32(createData.HairColor), uint32(createData.FacialHair), uint32(createData.EyeColor), startInfo.IllusionItemID, uint32(eqClassID));
+
+    // 3. (Lane RO at the build, a departure from PLAN-1827a 2.2 step 3) eqStartClass is written with the upsert above, always world 5's picked class.  The
+    // start row is keyed by (eqRace, eqStartClass, eqStartChoice) (FindEQRaceStartForPlayer), and the upsert changes eqRace and eqStartChoice: keeping an
+    // older eqStartClass for a held class could leave a key with no start row, and the Can hook validated the new race against the picked class.  A held
+    // Norrath class keeps its record through the bind (step 4, only when never bound) and nobody being moved; its mw_character_class row is never touched
+
+    // 4. The EQ bind from the new start, only for a character never bound in Norrath (Q2; TryGetEQBindHomePosition reads homebindMapId NULL as
+    // that).  The same start row the first login binds to (GetPlayerCreateInfoForPlayer); an existing EQ bind is kept.  As the first login, never to
+    // the empty start row (map 0 at 0, 0: EverQuest_PlayerScript.cpp's first-login bind), and not for a World of Warcraft start (the 0x80 flag), whose
+    // character starts and binds in Azeroth (Lane CoH's review)
+    bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
+    bool isEmptyStart = startInfo.MapID == 0 && startInfo.PositionX == 0 && startInfo.PositionY == 0;
+    if (isWoWStart == false && isEmptyStart == false)
+        trans->Append("UPDATE `mod_everquest_character_settings` SET `homebindMapId` = {}, `homebindZoneId` = {}, `homebindPosX` = {}, `homebindPosY` = {}, `homebindPosZ` = {} "
+            "WHERE `guid` = {} AND `homebindMapId` IS NULL",
+            startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ, lowGuid);
+
+    // 5. A guise still worn shows over the EverQuest identity, so the old race's comes off.  The old race is not known without a read, so the list is a
+    // set difference (Q6, Lane CoH's E2): every race's guise ids minus every id of the new race's own guise, so a form spell two races share is never
+    // taken from the new race.  The new race's own form for the other gender is stale after a gender change and goes too, unless the look's gender
+    // uses the same id
+    std::vector<uint32> newRaceSpellIDs;
+    CollectRacialGuiseSpellIDs(createData.EQRaceID, false, newRaceSpellIDs);
+    std::vector<uint32> otherRaceSpellIDs;
+    CollectRacialGuiseSpellIDs(createData.EQRaceID, true, otherRaceSpellIDs);
+    std::set<uint32> keptSpellIDs(newRaceSpellIDs.begin(), newRaceSpellIDs.end());
+    std::set<uint32> staleFormSpellIDs;
+    for (auto const& guiseItemPair : EQRaceIDsByGuiseItemID)
+    {
+        if (guiseItemPair.second != createData.EQRaceID)
+            continue;
+        ItemTemplate const* guiseItemTemplate = sObjectMgr->GetItemTemplate(guiseItemPair.first);
+        if (guiseItemTemplate == nullptr)
+            continue;
+        for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+        {
+            int32 guiseSpellID = guiseItemTemplate->Spells[i].SpellId;
+            if (guiseSpellID <= 0 || IsSpellAnEQSpell(uint32(guiseSpellID)) == false)
+                continue;
+            EverQuestSpell const& guiseSpell = GetSpellDataForSpellID(uint32(guiseSpellID));
+            uint32 lookForm = lookGender == GENDER_FEMALE ? guiseSpell.FemaleFormSpellID : guiseSpell.MaleFormSpellID;
+            uint32 otherForm = lookGender == GENDER_FEMALE ? guiseSpell.MaleFormSpellID : guiseSpell.FemaleFormSpellID;
+            if (otherForm != 0 && otherForm != lookForm && otherForm != uint32(guiseSpellID))
+                staleFormSpellIDs.insert(otherForm);
+        }
+    }
+    std::set<uint32> removedSpellIDs(staleFormSpellIDs.begin(), staleFormSpellIDs.end());
+    uint32 sharedCount = 0;
+    for (uint32 spellID : otherRaceSpellIDs)
+    {
+        if (keptSpellIDs.count(spellID) == 0)
+            removedSpellIDs.insert(spellID);
+        else
+            ++sharedCount;
+    }
+    // Once per server run: how many guise ids the data shares across races (the proof of E2's set difference when it has none)
+    static std::atomic<bool> sharedNoted { false };
+    if (sharedNoted.exchange(true) == false)
+        LOG_INFO("module.EverQuest", "EverQuestMod Full reset: {} shared guise spells between EQ race {} and the other races (kept by the set difference)",
+            sharedCount, uint32(createData.EQRaceID));
+    if (removedSpellIDs.empty() == false)
+    {
+        std::string spellList;
+        for (uint32 spellID : removedSpellIDs)
+        {
+            if (spellList.empty() == false)
+                spellList += ',';
+            spellList += std::to_string(spellID);
+        }
+        trans->Append("DELETE FROM `character_aura` WHERE `guid` = {} AND `spell` IN ({})", lowGuid, spellList);
+    }
+
+    // 6. The controller cache keeps the settings row from the character's last time in the world, and these rows change it underneath, so its entry
+    // goes (as the race change drops it).  There is no after-commit module hook, so it goes here, before the commit (Q5, Lane Core's approval):
+    //   - no Player can exist for the character: 1A refuses the service while it is online or under an offline session, and refuses the login while
+    //     MW_AT_LOGIN_FULL_RESET is set, which only this transaction's commit clears; every loader needs a Player* (GetOrLoadActivePlayerClassControllerData);
+    //   - T799 stays balanced: the role is noted to NONE here, and GetOrLoadActivePlayerClassControllerData notes NONE to the loaded role on its next load
+    //     (EverQuest_Classes.cpp, the emplace);
+    //   - so a failed commit only means the entry is absent, and the next load reads the old rows again
+    {
+        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+        unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
+        if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
+        {
+            NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
+            ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
+        }
+    }
+
+    // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} Full reset: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
+        lowGuid, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
+        isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)" : "from the start unless bound",
+        uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
 }
 
 bool EverQuestMod::IsClassSetMadeAtCreate(Player* player) const
