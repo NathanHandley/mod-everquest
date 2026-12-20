@@ -1919,7 +1919,7 @@ public:
     int32 ExpansionID = 0;
     float MaxAgroZDistance = -1.0f;
     bool AllowEQMount = true;
-    bool AllowOutdoorCast = true; // EQ's castoutdoor: whether outdoor only spells can be cast here
+    bool AllowOutdoorCast = true; // EQ's castoutdoor.  Unread since MW-DEV round 40 (only mounts keep an indoor rule: AllowEQMount); kept loaded
     bool AllowEQLevitate = true;
     bool IsAirless = false;
     uint32 InstanceRaidLowMapID = 0;
@@ -2483,7 +2483,8 @@ public:
     uint32 IllusionMaxFaceIndex; // Highest selectable illusion face index across the dressable character models
     unordered_set<uint32> IllusionFormSpellIDs;
     unordered_set<uint32> IdentityTraitSpellIDs; // Filled with the spell data and only read after
-    unordered_set<uint32> OutdoorOnlySpellIDs; // EQ outdoor only spells, from the custom spell attribute load.  Filled at startup and only read after
+    unordered_set<uint32> OutdoorOnlySpellIDs; // EQ outdoor only spells (mounts only since MW-DEV round 40), from the custom spell attribute load.  Filled at startup and only read after
+    uint32 OutdoorOnlyStrippedSpellCount = 0; // MW-DEV round 40: non-mount spells whose SPELL_ATTR0_ONLY_OUTDOORS came off at the load (older convert data)
     unordered_map<uint32, vector<EverQuestIllusionObject>> IllusionObjectsByMapID;
     unordered_map<ObjectGuid, EverQuestPlayerIllusionState> PlayerIllusionStatesByPlayerGUID;
     unordered_map<uint32, uint8> CarriedLightTypesByItemTemplateID; // EQ light type of every item that is a light source (nonzero only), loaded once at startup, read-only after

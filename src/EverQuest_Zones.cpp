@@ -972,26 +972,33 @@ static bool IsEQHorseSpell(SpellInfo const* spellInfo)
     return false;
 }
 
-// EQ's outdoor only spells (its zone type 1: Spirit of Wolf, the wolf forms, Summon Horse) are refused where EQ can't cast them, and nothing more: EQ never
-// takes one off because its owner went inside.  The core takes off any aura of a SPELL_ATTR0_ONLY_OUTDOORS spell on going indoors, so the attribute comes off
-// the server's copy and this module refuses the cast instead.  Mounts keep it (they don't ride indoors), and so do bard songs: a song is cast over and over
-// for as long as it is sung, so it stops where it can't be cast.  The client's own data keeps the attribute
+// EQ's outdoor only spells (its zone type 1).  MW-DEV round 40 (Nathan 2026-12-18): only mounts keep the indoor rule; Spirit of Wolf, the wolf forms,
+// Selo's and every other zone type 1 spell or song is cast anywhere, as a WoW spell is.  Since that round's convert only a mount carries
+// SPELL_ATTR0_ONLY_OUTDOORS; data from an older convert still has it on the others, so it comes off every non-mount here (the core would take such an
+// aura off indoors).  A mount keeps it and is registered: HandleEQMountOnCheckCast refuses it where EQ's zone allows no horse
 void EverQuestMod::RegisterOutdoorOnlySpell(SpellInfo* spellInfo)
 {
     if (spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == false)
         return;
-    OutdoorOnlySpellIDs.insert(spellInfo->Id);
-    if (spellInfo->HasAura(SPELL_AURA_MOUNTED) == false && GetSpellDataForSpellID(spellInfo->Id).PeriodicAuraSpellID == 0)
+    if (spellInfo->HasAura(SPELL_AURA_MOUNTED) == false)
+    {
         spellInfo->Attributes &= ~SPELL_ATTR0_ONLY_OUTDOORS;
+        ++OutdoorOnlyStrippedSpellCount;
+        return;
+    }
+    OutdoorOnlySpellIDs.insert(spellInfo->Id);
 }
 
-// EQ decides indoors by the zone: its castoutdoor flag, with Sanctus Seru also refusing horses.  WoW can't tell, as every EQ zone is built as outdoors.  Off
-// EQ's maps the building the caster stands in decides, as for any WoW spell
+// Mounts only (MW-DEV round 40): EQ decides where a horse rides by the zone (its AllowEQMount: an indoor zone, and Sanctus Seru, refuse it).  WoW can't
+// tell, as every EQ zone is built as outdoors.  Off EQ's maps the building the caster stands in decides, as for any WoW mount.  Every other spell of EQ's
+// zone type 1 is no longer refused indoors
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
     SpellInfo const* spellInfo = spell->GetSpellInfo();
-    bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
     bool isMountSpell = spellInfo->HasAura(SPELL_AURA_MOUNTED);
+    if (isMountSpell == false)
+        return false;
+    bool isEQHorseSpell = IsEQHorseSpell(spellInfo);
     bool isOutdoorOnlySpell = spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) == true || OutdoorOnlySpellIDs.find(spellInfo->Id) != OutdoorOnlySpellIDs.end();
     if (isEQHorseSpell == false && isOutdoorOnlySpell == false)
         return false;
@@ -1003,7 +1010,7 @@ bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellC
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
     }
-    if ((isMountSpell == true ? zoneIter->second.AllowEQMount : zoneIter->second.AllowOutdoorCast) == false)
+    if (zoneIter->second.AllowEQMount == false)
     {
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -1020,23 +1027,11 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
-// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps.  Arriving there also ends an outdoor only song, which can't
-// be sung on.  Every other outdoor only effect stays
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps.  Every other effect stays, songs too (MW-DEV round 40:
+// a song is no longer ended on arriving in an indoor zone)
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
-    if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowOutdoorCast == false)
-    {
-        std::vector<uint32> songSpellIDs;
-        for (auto const& appliedAuraItr : player->GetAppliedAuras())
-        {
-            uint32 spellID = appliedAuraItr.second->GetBase()->GetId();
-            if (OutdoorOnlySpellIDs.find(spellID) != OutdoorOnlySpellIDs.end() && GetSpellDataForSpellID(spellID).PeriodicAuraSpellID != 0)
-                songSpellIDs.push_back(spellID);
-        }
-        for (uint32 spellID : songSpellIDs)
-            player->RemoveAurasDueToSpell(spellID);
-    }
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
     if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
