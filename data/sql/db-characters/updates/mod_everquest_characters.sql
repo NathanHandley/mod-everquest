@@ -1,5 +1,6 @@
-DROP TABLE IF EXISTS `mod_everquest_characters`;
-CREATE TABLE `mod_everquest_characters` (
+-- MW-DEV EQ-GSQL (2026-12-20): was DROP TABLE IF EXISTS + CREATE TABLE.  The updater reruns a file whose bytes change, so any edit wiped
+-- this table's player data; a rerun of this file is now a no-op on an existing table.  Never add a DROP or TRUNCATE here (sqldroplint.sh)
+CREATE TABLE IF NOT EXISTS `mod_everquest_characters` (
 	`guid` INT(10) UNSIGNED NOT NULL DEFAULT '0' COMMENT 'Global Unique Identifier',
 	`class` TINYINT(3) UNSIGNED NOT NULL DEFAULT '0',
 	`eqclass` TINYINT(3) UNSIGNED NOT NULL DEFAULT '0',
