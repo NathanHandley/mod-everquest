@@ -370,6 +370,9 @@ void EverQuestMod::HandleClassAuraRogueLuckyStrikeOnCheckCast(Player* player, Sp
 {
     if (player == nullptr || spell == nullptr)
         return;
+    // CoH-Q3: a dry check (29-L C6) comes between another cast's check and its hit, and must leave that cast's helper on
+    if (spell->IsMWDryCheck() == true)
+        return;
     RemoveClassAuraRogueLuckyStrikeHelper(player);
     if (spell->IsTriggered() == true || player->IsInWorld() == false || IsClassAuraSystemEnabled() == false)
         return;

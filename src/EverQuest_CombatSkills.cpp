@@ -210,12 +210,17 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     // except DONT_REPORT (MergedWorldClient Spell_C.cpp Spell_C_SpellFailed returns before RemoveStartCooldown for reason 27), so a DONT_REPORT refusal left a 1.5 s
     // dead time on every other combat skill (s23d rig B2).  The strict check sends the chat line and SPELL_FAILED_CUSTOM_ERROR with custom id 0, which has no client
     // text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line is the only message (EQ-GCD-refusal).  The non-strict check sends no chat
-    // line, so it keeps the stock reason and its red text rather than refuse in silence
-    auto refuse = [&](SpellCastResult reason, char const* text)
+    // line, so it keeps the stock reason and its red text rather than refuse in silence.  CoH-Q3: a dry check (29-L C6) answers as the strict check, with logText in
+    // the log in place of the chat line
+    bool const isDryCheck = spell->IsMWDryCheck();
+    auto refuse = [&](SpellCastResult reason, char const* text, char const* logText)
     {
         if (strict == true)
         {
-            ChatHandler(player->GetSession()).SendSysMessage(text);
+            if (isDryCheck == true)
+                LogQuietSpellCheck(player, spellInfo->Id, logText);
+            else
+                ChatHandler(player->GetSession()).SendSysMessage(text);
             res = SPELL_FAILED_CUSTOM_ERROR;
         }
         else
@@ -226,7 +231,7 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     // Research 38 D3807: the spell can be known (bought as another class) while no seated class has the skill
     uint16 skillValue = GetEQSkillValue(player, eqSkill);
     if (skillValue == 0)
-        return refuse(SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW, "You do not know how to use that skill.");
+        return refuse(SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW, "You do not know how to use that skill.", "no seated class has the skill");
 
     if (eqSkill != EQ_SKILL_ID_DISARM)
         return false;
@@ -234,10 +239,10 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     // Disarm (research 38 D3815, D3816)
     if (ConfigSystemCombatSkillDisarmDebuffSpellID == 0 || sSpellMgr->GetSpellInfo(ConfigSystemCombatSkillDisarmDebuffSpellID) == nullptr)
     {
-        if (strict == true)
+        if (strict == true && isDryCheck == false)
             LOG_ERROR("module.EverQuest", "EverQuestMod::HandleCombatSkillOnCheckCast: Disarm {} has no debuff spell (systemconfigs CombatSkillDisarmDebuffSpellID {})", spellInfo->Id,
                 ConfigSystemCombatSkillDisarmDebuffSpellID);
-        return refuse(SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW, "You cannot disarm right now.");
+        return refuse(SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW, "You cannot disarm right now.", "Disarm has no debuff spell set (systemconfigs CombatSkillDisarmDebuffSpellID)");
     }
     Unit* target = spell->m_targets.GetUnitTarget();
     // No target, or a dead one (a corpse, whose looted weapon is gone from its main-hand slot): the core refuses with its own reason after this hook.  Before this
@@ -245,27 +250,27 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     if (target == nullptr || target->IsAlive() == false)
         return false;
     if (target->IsPlayer() == true || target->IsCharmedOwnedByPlayerOrPlayer() == true)
-        return refuse(SPELL_FAILED_BAD_TARGETS, "You cannot disarm that target.");
+        return refuse(SPELL_FAILED_BAD_TARGETS, "You cannot disarm that target.", "Disarm takes a creature no player controls");
     Creature* creature = target->ToCreature();
     if (creature == nullptr)
-        return refuse(SPELL_FAILED_BAD_TARGETS, "You cannot disarm that target.");
+        return refuse(SPELL_FAILED_BAD_TARGETS, "You cannot disarm that target.", "Disarm takes a creature no player controls");
     // Only EverQuest creatures, and not their raid bosses and minibosses (TAKP's DisarmImmunity stand-in, plan Q6 and design check M4)
     if (HasCreatureDataForCreatureTemplateID(creature->GetEntry()) == false || IsEQBossTierCreature(creature) == true)
-        return refuse(SPELL_FAILED_IMMUNE, "Your target cannot be disarmed.");
+        return refuse(SPELL_FAILED_IMMUNE, "Your target cannot be disarmed.", "the target is no EverQuest creature, or a raid boss or miniboss");
     SpellInfo const* debuffInfo = sSpellMgr->GetSpellInfo(ConfigSystemCombatSkillDisarmDebuffSpellID);
     if (creature->IsImmunedToSpell(debuffInfo) == true)
-        return refuse(SPELL_FAILED_IMMUNE, "Your target cannot be disarmed.");
+        return refuse(SPELL_FAILED_IMMUNE, "Your target cannot be disarmed.", "the target is immune to the Disarm debuff");
     // A disarmed creature has no weapon to take, as TAKP's (so the debuff can't be chained)
     LOG_DEBUG("module.EverQuest", "EverQuestMod Disarm check: {} ({}) on {} ({} guid {}): alive {}, main hand {}, debuff {}", player->GetName(), player->GetGUID().GetCounter(),
         creature->GetName(), creature->GetEntry(), creature->GetGUID().GetCounter(), creature->IsAlive() == true ? 1 : 0, creature->GetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 0),
         creature->HasAura(ConfigSystemCombatSkillDisarmDebuffSpellID) == true ? 1 : 0);
     if (creature->HasAura(ConfigSystemCombatSkillDisarmDebuffSpellID) == true)
-        return refuse(SPELL_FAILED_TARGET_NO_WEAPONS, "Your target has no weapon.");
+        return refuse(SPELL_FAILED_TARGET_NO_WEAPONS, "Your target has no weapon.", "the target is disarmed already");
     // Armed means a weapon in the main-hand virtual item slot (SetVisualEquipment), by its item template's class.  A bow sits in the ranged slot and doesn't count
     uint32 mainHandItemID = creature->GetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 0);
     ItemTemplate const* mainHandItem = mainHandItemID != 0 ? sObjectMgr->GetItemTemplate(mainHandItemID) : nullptr;
     if (mainHandItem == nullptr || mainHandItem->Class != ITEM_CLASS_WEAPON)
-        return refuse(SPELL_FAILED_TARGET_NO_WEAPONS, "Your target has no weapon.");
+        return refuse(SPELL_FAILED_TARGET_NO_WEAPONS, "Your target has no weapon.", "the target has no weapon in the main hand");
     return false;
 }
 

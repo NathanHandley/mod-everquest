@@ -141,9 +141,13 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
         // always be turned off
         if (player->HasAura(spellID) == true)
         {
-            player->RemoveAurasDueToSpell(spellID);
-            if (spellID == Catalog.RangersFocusSpellID)
-                HandleRangersFocusOff(player);
+            // CoH-Q3: a dry check (29-L C6) leaves the toggle up, with no Ranger's Reflex and no lockout, and gives the same answer
+            if (spell->IsMWDryCheck() == false)
+            {
+                player->RemoveAurasDueToSpell(spellID);
+                if (spellID == Catalog.RangersFocusSpellID)
+                    HandleRangersFocusOff(player);
+            }
             res = SPELL_FAILED_DONT_REPORT;
             return true;
         }

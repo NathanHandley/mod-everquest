@@ -2887,7 +2887,10 @@ public:
     int32 GetWipeHateListChanceOnLanding(Unit* target, int32 baseChance);
     void RollWipeHateListOnUnit(Unit* caster, Unit* target, int32 chance);
     void TurnPlayerToFaceNorth(Player* player);
-    SpellCastResult GetCallPetCastResult(Unit* caster);
+    SpellCastResult GetCallPetCastResult(Unit* caster, bool quiet = false);
+    // CoH-Q3 (29-L C6): a cast check of a dry Spell (Spell::IsMWDryCheck) gives the same answer as a real one but sends, counts and removes nothing.  The reason a
+    // real cast would put in chat goes to the log here instead.  Word it without errgate's problem words
+    void LogQuietSpellCheck(Player* player, uint32 spellID, char const* reason);
     bool IsPvPEQCharmAuraApplication(Unit* target, Aura* aura);
     bool WouldAssistFlagUnflaggedPlayerForPvP(Player* caster, Unit* target);
     bool IsFriendlySpellTargetSkippedToAvoidPvPFlag(Spell* spell, Unit* target);

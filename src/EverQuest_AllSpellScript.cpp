@@ -179,7 +179,9 @@ public:
         std::string requiredKeyDeniedMessage;
         if (EverQuest->IsSummonPlayerSpellBlockedByRequiredKey(spell->GetSpellInfo(), target, casterUnit, requiredKeyDeniedMessage) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, "the target has no key to the zone it would be summoned into");
+            else if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage(requiredKeyDeniedMessage);
             // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
             // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
@@ -206,7 +208,9 @@ public:
         Unit* levitationTarget = (target != nullptr) ? target : casterUnit;
         if (EverQuest->IsLevitationBlockedByZone(spell->GetSpellInfo(), levitationTarget) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, "the zone allows no levitation");
+            else if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
             res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
@@ -215,7 +219,10 @@ public:
         // Levitation on top of an object illusion form crashes the client, so it is refused while the form is up
         if (EverQuest->IsLevitationBlockedByIllusionObjectForm(spell->GetSpellInfo(), levitationTarget) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, levitationTarget == spell->GetCaster() ?
+                    "no levitation while the caster is in the form of an object" : "no levitation while the target is in the form of an object");
+            else if (spell->GetCaster()->IsPlayer() == true)
             {
                 if (levitationTarget == spell->GetCaster())
                     ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You cannot levitate while in the form of an object.");

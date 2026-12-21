@@ -391,6 +391,10 @@ void EverQuestMetaMod::HandleCheckCast(Player* player, Spell* spell, bool strict
 {
     if (Loaded == false || player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || player->IsInWorld() == false)
         return;
+    // CoH-Q3: a dry check (29-L C6) of a linked partner comes between the trigger's own check, which put the helper below on, and its cast: nothing here may
+    // run for it (this never changes the check's answer)
+    if (spell->IsMWDryCheck() == true)
+        return;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
 
     // 26: the helper (the crit share) is put on for each check of a cast while the ready buff is up, and taken off at the cast
@@ -702,7 +706,8 @@ void EverQuestMetaMod::ModifyPowerCost(Spell* spell, int32& powerCost)
     if (IsDesperate(player, spellInfo) == false)
         return;
     powerCost = 0;
-    ++GetState(player)->Counters[EQ_META_COUNTER_DESPERATE_CASTS];
+    if (spell->IsMWDryCheck() == false) // CoH-Q3: a dry check is no cast
+        ++GetState(player)->Counters[EQ_META_COUNTER_DESPERATE_CASTS];
 }
 
 void EverQuestMetaMod::ModifyRuneCost(Spell* spell, bool& ignore)

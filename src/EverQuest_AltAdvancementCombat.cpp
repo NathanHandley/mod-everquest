@@ -188,15 +188,24 @@ bool EverQuestAAMod::CheckAACombatSkillCast(Player* player, Spell const* spell, 
         Item const* offHand = player->GetUseableItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
         Item const* mainHand = player->GetUseableItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
         EverQuestAAPlayerState* state = GetPlayerState(player);
+        bool const isDryCheck = spell->IsMWDryCheck(); // CoH-Q3: the same answers, with no count and no packet
         if (IsShield(offHand) == true)
         {
-            ++state->BashShieldAllowed;
+            if (isDryCheck == false)
+                ++state->BashShieldAllowed;
             return false;
         }
         if (IsTwoHandedWeapon(mainHand) == true && GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_TWO_HAND_BASH) > 0)
         {
-            ++state->BashTwoHandAllowed;
+            if (isDryCheck == false)
+                ++state->BashTwoHandAllowed;
             return false;
+        }
+        if (isDryCheck == true)
+        {
+            EverQuest->LogQuietSpellCheck(player, spellID, "Bash needs a shield in the off hand (or a two-handed weapon and 2 Hand Bash)");
+            res = SPELL_FAILED_DONT_REPORT;
+            return true;
         }
         ++state->BashRefused;
         // The refusal the client showed before (its Spell.dbc asked for a shield): SPELL_FAILED_EQUIPPED_ITEM_CLASS with the item class and

@@ -1264,7 +1264,16 @@ void EverQuestMod::TurnPlayerToFaceNorth(Player* player)
     player->NearTeleportTo(player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), 0.0f, true);
 }
 
-SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster)
+// CoH-Q3: see EverQuest.h
+void EverQuestMod::LogQuietSpellCheck(Player* player, uint32 spellID, char const* reason)
+{
+    if (player == nullptr)
+        return;
+    LOG_INFO("module.EverQuest", "Dry check of spell {} for {} ({}) turned down: {}", spellID, player->GetName(), player->GetGUID().GetCounter(), reason);
+}
+
+// quiet: a dry check (CoH-Q3), the same answer with no chat line
+SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster, bool quiet)
 {
     if (caster == nullptr)
         return SPELL_FAILED_DONT_REPORT;
@@ -1273,8 +1282,10 @@ SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster)
         return SPELL_FAILED_NO_PET;
     if (pet->GetThreatMgr().IsThreateningAnyone() == true)
     {
-        if (Player* player = caster->ToPlayer())
-            ChatHandler(player->GetSession()).SendSysMessage("Your pet is the focus of something's attention.");
+        // CoH-Q3: a quiet check logs nothing here, since it has no spell ID; its script does
+        if (quiet == false)
+            if (Player* player = caster->ToPlayer())
+                ChatHandler(player->GetSession()).SendSysMessage("Your pet is the focus of something's attention.");
         // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
         // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
         return SPELL_FAILED_CUSTOM_ERROR;
@@ -1569,7 +1580,10 @@ bool EverQuestMod::HandleBardSongRangedSlotInstrumentOnCheckCast(Player* player,
     if (IsBardSongPlayableWithInstrumentMask(spellID, allowedInstrumentMask) == true)
         return false;
 
-    ChatHandler(player->GetSession()).PSendSysMessage("The instrument in your ranged slot only lets you play songs of its own instrument type, of an instrument in your hands, and sung ones.");
+    if (spell->IsMWDryCheck() == true) // CoH-Q3
+        LogQuietSpellCheck(player, spellID, "the instrument in the ranged slot allows only songs of its own type, of an instrument in hand, and sung ones");
+    else
+        ChatHandler(player->GetSession()).PSendSysMessage("The instrument in your ranged slot only lets you play songs of its own instrument type, of an instrument in your hands, and sung ones.");
     // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no client text
     // (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message.  A song's triggered pulses still go back quiet (the core
     // turns a TRIGGERED_DONT_REPORT_CAST_ERROR cast's result into DONT_REPORT)

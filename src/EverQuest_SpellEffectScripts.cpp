@@ -238,7 +238,12 @@ class EverQuest_CallPetSpellScript : public SpellScript
     {
         if (EverQuest->IsEnabled == false)
             return SPELL_CAST_OK;
-        return EverQuest->GetCallPetCastResult(GetCaster());
+        // CoH-Q3: a dry check (29-L C6) gets the same answer with no chat line
+        bool const isDryCheck = GetSpell()->IsMWDryCheck();
+        SpellCastResult const result = EverQuest->GetCallPetCastResult(GetCaster(), isDryCheck);
+        if (isDryCheck == true && result == SPELL_FAILED_CUSTOM_ERROR)
+            EverQuest->LogQuietSpellCheck(GetCaster()->ToPlayer(), GetSpellInfo()->Id, "the pet is the focus of something's attention");
+        return result;
     }
 
     void Register() override

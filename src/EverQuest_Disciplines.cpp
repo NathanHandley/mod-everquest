@@ -114,7 +114,10 @@ bool EverQuestMod::HandleDisciplineOnCheckCast(Player* player, Spell* spell, Spe
         return false;
     if (ConfigSpellDisciplinesEnabled == false)
     {
-        ChatHandler(player->GetSession()).PSendSysMessage("Disciplines are turned off on this server.");
+        if (spell->IsMWDryCheck() == true) // CoH-Q3
+            LogQuietSpellCheck(player, spellID, "disciplines are turned off on this server");
+        else
+            ChatHandler(player->GetSession()).PSendSysMessage("Disciplines are turned off on this server.");
         res = SPELL_FAILED_DONT_REPORT;
         return true;
     }
@@ -122,7 +125,10 @@ bool EverQuestMod::HandleDisciplineOnCheckCast(Player* player, Spell* spell, Spe
     {
         if (disciplineEntry.second.IsTimed == true && player->HasAura(disciplineEntry.first) == true)
         {
-            ChatHandler(player->GetSession()).PSendSysMessage("You must wait before using this discipline.");
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                LogQuietSpellCheck(player, spellID, "another timed discipline is still up");
+            else
+                ChatHandler(player->GetSession()).PSendSysMessage("You must wait before using this discipline.");
             res = SPELL_FAILED_DONT_REPORT;
             return true;
         }
