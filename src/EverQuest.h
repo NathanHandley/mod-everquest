@@ -2929,6 +2929,7 @@ public:
     bool HasPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     const EverQuestPet& GetPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     void TryResummonTemporaryUnsummonedEQPet(Player* player);
+    void TryResummonTemporaryUnsummonedEQClassPets(Player* player);   // 24-P2b: its MW.ClassPets.Enable 1 branch, by Player::ResummonTempUnsummonedPet
     void FixInvalidCharacterPetModelIDs();
     void RemoveStaleSavedPetSpells();
     bool CanPetCreatureTemplateTeachSpell(uint32 creatureTemplateID, uint32 spellID);

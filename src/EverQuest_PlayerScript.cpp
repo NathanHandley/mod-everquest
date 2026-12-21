@@ -216,6 +216,11 @@ public:
                     for (PetStable::PetInfo const& unslottedPet : petStable->UnslottedPets)
                         if (unslottedPet.PetNumber == petNumber)
                             creatureTemplateID = unslottedPet.CreatureId;
+                // 24-P2b (row 20): a held class pet's row (ClassPets, always empty with class pets off)
+                if (creatureTemplateID == 0)
+                    for (PetStable::PetInfo const& classPet : petStable->ClassPets)
+                        if (classPet.PetNumber == petNumber)
+                            creatureTemplateID = classPet.CreatureId;
             }
             else if (petStable->CurrentPet)
                 creatureTemplateID = petStable->CurrentPet->CreatureId;
@@ -612,8 +617,8 @@ public:
         EverQuestAA->UpdateAAStateSends(player);   // 34-A3 C5: the pending 0x578 push (only after the client's first 0x57A, 13.M6)
 
         // Bring back an EQ pet the core declined to resummon after a zone change, dismount or vehicle exit (not to a game identity form, which
-        // has none of the character's pets)
-        if (player->GetTemporaryUnsummonedPetNumber() != 0 && EverQuest->IsInGameIdentityForm(player) == false)
+        // has none of the character's pets).  24-P2b: any class's put-away pet (with class pets off the one number, as before)
+        if (player->HasAnyTempUnsummonedPet() == true && EverQuest->IsInGameIdentityForm(player) == false)
             EverQuest->TryResummonTemporaryUnsummonedEQPet(player);
 
         // The adventurer aura back after a game identity form took it off with the character's buffs

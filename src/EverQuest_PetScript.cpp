@@ -96,6 +96,8 @@ public:
         // Make sure the real name shows, and generate when the pet still carries the random placeholder
         if (petData.NamingType == EQ_PET_NAMING_TYPE_RANDOM && pet->GetName() == pet->GetCreatureTemplate()->Name)
             pet->SetName(sObjectMgr->GeneratePetName(pet->GetCreatureTemplate()->Entry));
+        // The pet number (HasPetUI and the pet bar on the client).  24-P2b (T312 O-a): kept on purpose.  The core sets it only for a permanent pet, and an EQ pet
+        // with no owning class (Bane of Tunare, the sourceless pet spells, T312 O-c) is not permanent, so without this line it would lose its frame's bar
         if (pet->GetCharmInfo() != nullptr && pet->GetCharmInfo()->GetPetNumber() != 0)
             pet->SetUInt32Value(UNIT_FIELD_PETNUMBER, pet->GetCharmInfo()->GetPetNumber());
 
