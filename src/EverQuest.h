@@ -2029,6 +2029,10 @@ struct EverQuestPlayerControllerData
     uint8 CurrentSecondClass = 0;
     uint8 NextSecondClass = 0;
     uint32 SecondaryExpPool = 0;
+    // POOL-KEEP (Nathan 2026-12-21; Lane Core's review M1): the kept bonus experience pool's balance, read from the settings row once, when this cache
+    // entry loads.  Each `.class poolspend` lowers it before its transaction is queued, so a second command never reads a balance the first
+    // has not committed yet.  Never SecondaryExpPool, which stays 0 (PlayerSettings, Classes SetInitialEQClassesForPlayer)
+    uint32 BonusPoolBalance = 0;
     uint32 IllusionFaceID = 0;
     bool ShowBardPulse = true;
     uint32 IssuedIllusionItemID = 0;
@@ -3495,6 +3499,8 @@ public:
     // feed50 / O-315 (T957): a seated EverQuest Secondary or Bonus can still use experience while the Primary is at its maximum (below its level top, or at
     // it and below its AA top), so a quest pays experience, not money (the core's OnPlayerCanUseExperienceAtMax).  A query only
     bool CanUseExperienceAtMaxForPlayer(Player const* player);
+    // POOL-KEEP: `.class poolspend`; the experience spent (0 on a refusal); messageOut is the line for the player either way
+    uint32 SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut);
     // The Integrator's ruling (a) (EQ Bonus AA, 2026-12-15): the Primary's real level at its top (the server's max and its class's), not the LevelCap
     // park's reported cap, the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
     bool IsPrimaryAtRealTopForPlayer(Player* player);

@@ -819,9 +819,6 @@ EQ_EQUIPSTORAGE_PENDING_EXPIRY_MS
 
 [EverQuest_PlayerSettings.cpp] Player settings kept per character and the options sent to the client
 EverQuestMod::GetPlayerControllerData
-EverQuestMod::GetSecondaryExpPoolForPlayer
-EverQuestMod::AddToSecondaryExpPoolForPlayer
-EverQuestMod::SaveSecondaryExpPoolForPlayer
 EverQuestMod::GetIllusionFaceIDForPlayer
 EverQuestMod::SetIllusionFaceIDForPlayer
 EverQuestMod::SaveIllusionFaceIDForPlayer

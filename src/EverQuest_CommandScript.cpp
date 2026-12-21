@@ -112,6 +112,7 @@ public:
             { "change",      HandleMultiClassChangeClass,       SEC_PLAYER, Console::No },
             { "info",        HandleMultiClassInfo,              SEC_PLAYER, Console::No },
             { "uiinfo",      HandleMultiClassUIInfo,            SEC_PLAYER, Console::No },
+            { "poolspend",   HandleBonusPoolSpend,              SEC_PLAYER, Console::No },   // POOL-KEEP: as on Live, no UI
         };
 
         static ChatCommandTable adventurerCommandTable =
@@ -1577,6 +1578,20 @@ public:
 
         // Pushes the current EQ class state to the client UI (the EQ Class character tab) as an addon message
         EverQuest->SendClassInfoAddonMessageToPlayer(handler->GetPlayer());
+        return true;
+    }
+
+    // POOL-KEEP (Nathan 2026-12-21): the kept bonus experience pool, spent on the seated Primary (EverQuestMod::SpendBonusPoolOnPrimaryForPlayer)
+    static bool HandleBonusPoolSpend(ChatHandler* handler, const char* /*args*/)
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        Player* player = handler->GetPlayer();
+        std::string message;
+        EverQuest->SpendBonusPoolOnPrimaryForPlayer(player, message);
+        handler->PSendSysMessage("{}", message);
+        EverQuest->SendClassInfoAddonMessageToPlayer(player);   // as on Live (the experience bar); the pool fields stay 0|0
         return true;
     }
 
