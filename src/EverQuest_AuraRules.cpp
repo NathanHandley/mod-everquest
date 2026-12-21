@@ -420,7 +420,7 @@ bool EverQuestMod::IsHighestOnlyAttackPowerSpell(uint32 spellID)
     if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
 
-    // Worn item effects are their own additive bucket in EverQuest and stack with spell attack power, and passives (the class auras) are not buffs a player stacked on themselves
+    // Worn item effects are their own additive bucket in EverQuest and stack with spell attack power, and passives are not buffs a player stacked on themselves
     if (IsWornEffectSpell(spellID) == true)
         return false;
     if (spellInfo->IsPassive() == true)
@@ -911,7 +911,7 @@ void EverQuestMod::PreserveEQAuraAmountsThroughSaveAndLoadOnAuraApply(Aura* aura
         if (auraEffect == nullptr || auraEffect->CanBeRecalculated() == false)
             continue;
 
-        // The haste cap, highest only attack power, boss slow reduction and class aura cast speed handling rewrite these amounts and count on the load recalculation to hand back the natural amount
+        // The haste cap, highest only attack power, boss slow reduction and cast speed helper handling rewrite these amounts and count on the load recalculation to hand back the natural amount
         switch (auraEffect->GetAuraType())
         {
             case SPELL_AURA_MOD_MELEE_HASTE:

@@ -587,10 +587,7 @@ void EverQuestMod::ApplyMovementCastSnareForPlayer(Player* player, Spell* spell)
         return;
     if (player->HasAura(ConfigSystemMovementCastSnareSpellID) == true)
         return;
-    // The Wizard class aura casts on the move at full speed
-    if (IsMovementCastSnareExemptForPlayer(player) == true)
-        return;
-    // So does a rider on an EverQuest horse with horse inertia on: the horse carries the speed, and its ramp already holds it back
+    // A rider on an EverQuest horse with horse inertia on casts on the move at full speed: the horse carries the speed, and its ramp already holds it back
     if (player->IsMounted() == true && EQMount::IsRidingEQHorse(player) == true && IsMountInertiaEnabledForPlayer(player) == true)
         return;
     // A character that turned casting on the move off has the cast broken instead

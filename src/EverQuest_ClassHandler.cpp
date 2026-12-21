@@ -41,7 +41,6 @@ using namespace std;
 //   (MWClassMgr::BuildWorldClassTrainerOwnership, TRAINER level rows), so nothing here adds them;
 // - the spells it learns from a class scroll (ScrollLearnLevelByEQClassIDBySpellID: the scroll items limited to that class, AllowedEQClassMask);
 // - its disciplines (mod_everquest_discipline.EQClassID);
-// - its class aura spells (the EQ_CLASSAURA_* spell types named for the class: its passive, its aura and the procs and toggles of it);
 // and the skill lines of its rows in mod_everquest_playerautolearnskills (all weapon and armor lines today: since stage 3a-2 they belong to the classes
 // that grant them, DESIGN.md B.0 ruling 1).  Ruling 2: the converter opens Subtlety (39), Lockpicking (633) and Marksmanship (163) to every class; the EQ
 // Rogue also owns 39 and 633 and the EQ Ranger 163, with every spell on those lines (Stealth, Pick Lock and the like follow the EQ class as well as the
@@ -51,23 +50,23 @@ using namespace std;
 // CanSwitch keeps the legacy rules (eligible secondary mask, no change in a game identity form), judged against the request's Primary (stage 4);
 // PrepareClassImport reads a class's (or None's) legacy profile for the engine to bring over the first time it is switched to (stage 3a-3; read
 // only, see PrepareLegacyClassImportForPlayer); OnClassDeactivated ends what the outgoing class was doing, and OnPrimaryClassChanging (stage 4) does
-// the same when the Primary changes, whatever EQ classes are held (the module derives its class auras, tracking and mentorship from the class byte);
+// the same when the Primary changes, whatever EQ classes are held (the module derives its tracking and mentorship from the class byte);
 // OnClassActivated owes a new secondary class its start items; OnClassSwitchEnded runs the module's share of a login
 // (RefreshPlayerAfterSecondaryClassChange) or undoes the deactivation of a switch that did not commit.  AddClassSwitchKeptAuras names the auras that stay through a switch (AuraStaysOnSecondaryClassSwitch, the Adventurer aura).
-// AddClassSwitchDerivedAuras (stage 6 chunk 6.5) names the class auras the module works out itself, which no class combination parks.
-// OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, class auras, discipline reuse, tracking range).
+// AddClassSwitchDerivedAuras (stage 6 chunk 6.5) names the auras the module works out itself, which no class combination parks.
+// OnClassLevelChanged (stage 3b-1) gives a class what it has at its new level (autolearn, discipline reuse, tracking range).
 // GetEquipmentGroupMask and ClassMayWearItem (stage 8 chunk 8.2, MWDevNotes research 12 sections 4.1 and 4.2) are Norrath's equipment answers: an
 // EverQuest class has the stock groups 0 to 18 but the shirt (3) and the tabard (18) (the owner's Y10), and Face and Arms, 19 and 20 (chunk 8.5b),
 // and may wear an item whose AllowedEQClassMask is 0 (or which has no module row) or names it, and whose proficiency line it can have
 // (MWClassMgr::CanClassHaveSkill, which asks ClassOwnsSkill below: a line no EverQuest class owns, such as Cloth, every class can have).
 //
 // Thread safety: Build runs once, on the world thread at startup (OnAfterConfigLoad, not on a reload), from module tables that are themselves loaded
-// only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the class aura spell ids, the
-// SkillLineAbility store).  The handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread; nor do
+// only at startup and read lock free by every thread today (the autolearn lists, the scroll levels, the disciplines, the SkillLineAbility
+// store).  The handler's masks are never written after, so ClassOwnsSpell and ClassOwnsSkill take no lock from any thread; nor do
 // GetEquipmentGroupMask and ClassMayWearItem (stage 8 chunk 8.2), which the core asks on players' map threads at any time: they read a constant, the
 // item class masks Build copies from mod_everquest_item_template (ItemTemplatesByEntryID, loaded once at startup before Build and never reloaded) and
 // the core's skill ownership (startup data).  The switch
-// calls touch only the player's own state (its controller cache entry, its class aura state) on the player's thread, and read the database
+// calls touch only the player's own state (its controller cache entry, its cast speed helper) on the player's thread, and read the database
 class EverQuestNorrathClassHandler : public MWClassWorldHandler
 {
 public:
@@ -347,16 +346,14 @@ public:
         uint32 autoLearnSpellCount = 0;
         uint32 scrollSpellCount = 0;
         uint32 disciplineCount = 0;
-        uint32 classAuraSpellCount = 0;
 
         // MW-DEV stage 6 chunk 6.1 (MWDevNotes research 11 sections 3.2 and 7 item 1): each grant that makes a class own a spell here is also that
         // class's LEVEL ROW in the core's class-spell registry (MWClassMgr::RegisterClassSpellLevel), from the same three tables in the same pass, so
         // ownership and level rows cannot disagree and nothing is derived twice: an autolearn row at its level (auto; also conditional when the
         // module grants it to that class only under a further condition: a row naming a WoW class, or the class's rows for the spell naming fewer races
         // than the table's rows do, e.g. 86911 Slam, 4 of 10 races; the table has one row per race), a class scroll at its RequiredLevel (item; the module's own scroll level map,
-        // built with the item focus data), a discipline at its UseLevel (discipline).  The class aura spells get no row: they are worked out from known
-        // spells, never learned.  The core joins two rows of one class and spell (the lower level, both flags).  Thread safety: startup only, the
-        // world thread in OnAfterConfigLoad (never on a reload); it reads the module's startup tables and writes only the core's registry, which the
+        // built with the item focus data), a discipline at its UseLevel (discipline).  The core joins two rows of one class and
+        // spell (the lower level, both flags).  Thread safety: startup only, the world thread in OnAfterConfigLoad (never on a reload); it reads the module's startup tables and writes only the core's registry, which the
         // core freezes later in the same startup (BuildClassSpellLevels) and every thread then reads with no lock
         uint32 levelRowCount = 0;
         set<uint8> autoLearnRaces;                                          // Every race the autolearn table names
@@ -411,12 +408,6 @@ public:
                 }
             }
         }
-        for (uint32 spellType = 0; spellType < EQ_CLASSAURA_SPELL_TYPE_COUNT; ++spellType)
-        {
-            EverQuestClassAuraSpellType classAuraSpellType = EverQuestClassAuraSpellType(spellType);
-            if (AddSpell(everQuest->GetClassAuraSpellID(classAuraSpellType), everQuest->GetEQClassForClassAuraSpellType(classAuraSpellType)))
-                ++classAuraSpellCount;
-        }
         for (auto const& classPair : everQuest->PlayerAutoLearnSkillsByEQClassID)
         {
             if (classPair.first == EQ_EQCLASS_NONE || classPair.first > 32)
@@ -434,9 +425,9 @@ public:
         for (auto const& linePair : RulingTwoSkillClassMask)
             SkillClassMask[linePair.first] |= linePair.second;
 
-        LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants, {} class aura spells), {} skill lines "
+        LOG_INFO("module.EverQuest", "EverQuestMod Norrath class ownership: {} spells owned ({} autolearn rows, {} class scroll grants, {} discipline grants), {} skill lines "
             "(lines 39 and 633 for the Rogue, 163 for the Ranger, with their spells); {} class spell level registrations",
-            SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, classAuraSpellCount, SkillClassMask.size(), levelRowCount);
+            SpellClassMask.size(), autoLearnSpellCount, scrollSpellCount, disciplineCount, SkillClassMask.size(), levelRowCount);
 
         // MW-DEV stage 8 chunk 8.2: the items limited to some EverQuest classes, for ClassMayWearItem (mod_everquest_item_template is loaded before this,
         // at the same startup, and never reloaded)
@@ -988,7 +979,6 @@ void EverQuestMod::HandleNorrathClassLevelChangedForPlayer(Player* player, uint8
     }
 
     ApplyAutoLearnedClassSkillsAndSpells(player);
-    RefreshClassAurasForPlayer(player);
     SendDisciplineReusesToPlayer(player);
     HandleTrackingRangeChangeForPlayer(player);
     SendClassInfoAddonMessageToPlayer(player);

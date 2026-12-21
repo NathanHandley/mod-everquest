@@ -81,9 +81,6 @@ public:
         // Pets do not play idle (fidget) sounds while under player control
         EverQuest->UpdatePetFidgetSilence(pet);
 
-        // A Magician or Beastlord class aura holder's pet carries the pet side of the bond
-        EverQuest->ApplyClassPetAurasToPet(pet);
-
         // Skip non-EQ pets
         if (EverQuest->HasPetDataForCreatureTemplateID(pet->GetCreatureTemplate()->Entry) == false)
             return;

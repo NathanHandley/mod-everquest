@@ -656,8 +656,6 @@ enum EverQuestLossOfControlCategory
 #define EQ_ITEM_ENCHANT_MEMORY_MAX_PER_CHARACTER    100     // Ceiling on enchantments one character can have owed back to them
 #define EQ_SLOTSHIFT_MAX_RING_SIZE                  16      // More versions than any slotshift ring has, so a bad ring in the data can't loop forever
 #define EQ_QUEST_FACTION_RECHECK_INTERVAL_IN_MS     1000
-#define EQ_CLASS_AURA_GEAR_REFRESH_INTERVAL_MS      2000    // Gear and pet based class auras rescan on this interval since some ways they change have no hook
-#define EQ_CLASS_AURA_MANA_CHECK_INTERVAL_MS        500     // How often the Enchanter mana threshold is checked
 #define EQ_SPELL_ID_AUTO_SHOT                       75
 #define EQ_SPELL_ID_BLOCK                           107     // The WoW passive that grants the block skill (the only spell with SPELL_EFFECT_BLOCK)
 
@@ -1405,15 +1403,6 @@ public:
     std::vector<EverQuestRememberedItemEnchant> RememberedEnchants;
 };
 
-// A rain's later waves are a spell of their own that the rain's cloud casts every few seconds, long after the cast itself was priced
-struct EverQuestNaturesBalanceRainPayout
-{
-    uint32 WaveSpellID = 0;
-    uint32 Percent = 0;
-    uint64 CastAtMS = 0;
-    uint32 PayoutWindowInMS = 0;
-};
-
 // Research 38-P: a combat skill passive holder's queued swings, run on the holder's own update (UpdateCombatSkillsForPlayer), never inside the swing that
 // earned them.  InModuleSwing is set while one of them swings, so that swing rolls no Double Attack and the victim no Riposte (Lane Core's M1)
 class EverQuestPlayerCombatSkillState : public DataMap::Base
@@ -1497,41 +1486,8 @@ public:
 class EverQuestPlayerClassAuraState : public DataMap::Base
 {
 public:
-    uint32 GearRefreshTimerMS = 0;
-    uint32 ManaCheckTimerMS = 0;
-    bool WasMoving = false;
-    uint32 MovingAccumulatedMS = 0;
-    uint32 StillAccumulatedMS = 0;
-    uint32 PendingCastAdjustSpellID = 0;        // The spell whose successful cast spends the readied cleric / shadow knight charge
-    bool PendingCadenceConsume = false;
-    bool PendingEdgeConsume = false;
-    bool PendingChiSurgeConsume = false;
-    uint32 PendingEdgeNoGlobalCooldownSpellID = 0; // An instant cast readied by Spellsword's Edge, whose global cooldown is lifted once the cast is prepared
-    uint32 PendingToggleOffSpellID = 0;            // A toggle that turns off through its own cast (Spellsword's Focus), taken off once that cast goes through
-    uint32 PendingFocusSpellID = 0;                // A cast Spellsword's Focus applies to, which picks up the added cooldown once it goes off
-    bool PendingFocusIsStockSpell = false;         // That cast is a stock WoW spell, which the mod makes instant itself (EQ spells get that from a spell mod)
-    uint64 ChiSurgeReadyAtMS = 0;
-    uint64 LuckyStrikeReadyAtMS = 0;
     uint64 NextUnrelentingAssaultStackAtMS = 0;
     ObjectGuid PendingRiposteTargetGUID;
-    uint32 NaturesBalancePendingSpellID = 0;
-    uint32 NaturesBalancePendingPercent = 0;
-    uint64 NaturesBalancePendingAtMS = 0;
-    uint32 NaturesBalancePendingGrantType = EQ_CLASSAURA_SPELL_TYPE_COUNT;
-    std::vector<EverQuestNaturesBalanceRainPayout> NaturesBalanceRainPayouts; // Rains still falling, whose later waves are paid what their cast was priced at
-    uint64 BloodDebtDamageTaken = 0;            // Raw damage taken since the last spend or timeout (the stored percent and cap are applied when read)
-    uint64 BloodDebtLastDamageTakenAtMS = 0;
-    bool BloodDebtFullVisualPlayed = false;
-    bool BloodDebtChargeTimerSynced = false;    // The charge buff's timer was last set from the hit at BloodDebtChargeTimerHitAtMS
-    uint64 BloodDebtChargeTimerHitAtMS = 0;
-    bool PaladinFullBlockSwingPending = false;      // A melee swing at the paladin was sized in ModifyMeleeDamage and its outcome roll is still to come
-    ObjectGuid PaladinFullBlockSwingAttackerGUID;
-    bool PaladinFullBlockSwingForced = false;       // That swing was chosen as a full block, and its damage was zeroed
-    uint8 PaladinFullBlockSwingDamageIndex = 0;     // Damage types of the swing seen so far (a player's weapon can carry two)
-    uint32 PaladinFullBlockSwingAmount = 0;         // What the zeroed swing would have done after armor
-    float PaladinFullBlockSwingBlockScale = 1.0f;   // Applied to the ordinary block chance when the swing was not chosen, so the overall block rate holds
-    ObjectGuid PaladinFullBlockLandedAttackerGUID;  // A forced full block waiting on its proc for the combat log line and the deflection
-    uint32 PaladinFullBlockLandedAmount = 0;
 };
 
 class EverQuestPlayerTrackingState : public DataMap::Base
@@ -2257,46 +2213,9 @@ public:
     uint32 ConfigSystemClassAuraSpellIDs[EQ_CLASSAURA_SPELL_TYPE_COUNT] = { 0 };
     uint32 ConfigSystemClassAuraSpellIDMin = 0;
     uint32 ConfigSystemClassAuraSpellIDMax = 0;
-    uint32 ConfigSystemClassAuraPrivateSpellFamilyID = 0;
-    uint32 ConfigSystemClassAuraEnchanterFocusManaThresholdPercent = 80;
-    uint32 ConfigSystemClassAuraBardInstrumentMeleeAutoAttackDamagePercent = 33;
-    uint32 ConfigSystemClassAuraMonkChiSurgeCastTimeReductionPercent = 50;
-    uint32 ConfigSystemClassAuraMonkChiSurgeMaxBaseCastTimeInMS = 5000;
-    uint32 ConfigSystemClassAuraMonkChiSurgeReturnInMS = 10000;
-    uint32 ConfigSystemClassAuraRogueLuckyStrikeCritPercent = 100;
-    uint32 ConfigSystemClassAuraRogueLuckyStrikeCooldownInMS = 8000;
     uint32 ConfigSystemClassAuraMonkDoubleToTripleAttackChancePercent = 50;
-    uint32 ConfigSystemClassAuraRangerCompoundInjuryDamagePercentPerStack = 1;
-    uint32 ConfigSystemClassAuraRangerFocusReactivateCooldownInMS = 20000;
-    uint32 ConfigSystemClassAuraPaladinHealSelfPercent = 15;
-    uint32 ConfigSystemClassAuraPaladinBlockDeflectionDamagePercent = 15;
-    uint32 ConfigSystemClassAuraPaladinFullBlockPercent = 10;
-    uint32 ConfigSystemClassAuraPaladinUndeadDemonDoubleDamageChancePercent = 20;
     uint32 ConfigSystemClassAuraWarriorRiposteChancePercent = 5;
     uint32 ConfigSystemClassAuraWarriorUnrelentingAssaultStackIntervalInMS = 4000;
-    uint32 ConfigSystemClassAuraWizardFocusStacksLostPerMovementEvent = 1;
-    uint32 ConfigSystemClassAuraWizardFocusMovementIntervalInMS = 1000;
-    uint32 ConfigSystemClassAuraWizardFocusStillIntervalInMS = 2000;
-    uint32 ConfigSystemClassAuraNecromancerShadowExchangeMaxDistanceInYards = 100;
-    uint32 ConfigSystemClassAuraMagicianDetonateSummonedPetHealthCostPercent = 50;
-    uint32 ConfigSystemClassAuraNecromancerMarkDirectDamagePercentPerStack = 1;
-    uint32 ConfigSystemClassAuraNecromancerMarkDotDamagePercentPerStack = 2;
-    uint32 ConfigSystemClassAuraClericCadenceReductionPercent = 33;
-    uint32 ConfigSystemClassAuraClericRadianceDamagePercent = 10;
-    uint32 ConfigSystemClassAuraClericRadianceFreeManaHealthPercent = 20;
-    uint32 ConfigSystemClassAuraDruidDirectHealRegenPercent = 20;
-    uint32 ConfigSystemClassAuraDruidDirectHealRegenTickCount = 4;
-    uint32 ConfigSystemClassAuraDruidNaturesBalanceDamagePercentPerStack = 10;
-    uint32 ConfigSystemClassAuraDruidNaturesBalanceMinBaseCastTimeInMS = 500;
-    uint32 ConfigSystemClassAuraDruidEntangleStrikeDamageTakenPercentPerStack = 1;
-    uint32 ConfigSystemClassAuraDruidEntangleStrikeBehindDamagePercentPerStack = 2;
-    uint32 ConfigSystemClassAuraShamanDotExtendInMS = 3000;
-    uint32 ConfigSystemClassAuraShadowKnightBloodDebtDamageTakenStoredPercent = 5;
-    uint32 ConfigSystemClassAuraShadowKnightBloodDebtMaxHealthPercent = 50;
-    uint32 ConfigSystemClassAuraShadowKnightBloodDebtStoreDurationInMS = 20000;
-    uint32 ConfigSystemClassAuraShadowKnightBloodDebtFullSpellVisualKitID = 0;
-    uint32 ConfigSystemClassAuraShadowKnightFocusSpellFamilyFlag = 0;
-    uint32 ConfigSystemClassAuraShadowKnightFocusCooldownFromBaseCastTimePercent = 150;
     float ConfigSystemSlowBossEffectivenessMod = 0.5f;
     uint32 ConfigSystemRaidBossRespawnVarianceInSec;
     uint32 ConfigSystemRaidMiniBossRespawnVarianceInSec = 0;
@@ -2392,7 +2311,6 @@ public:
     bool ConfigSpellNoSwingTimerResetForWoWSpells;
     bool ConfigSpellMovementCastSnareEnabled;
     bool ConfigSpellMovementCastJumpCancelEnabled;
-    bool ConfigSpellClassAurasEnabled = true;
     bool ConfigSpellDisciplinesEnabled = true;
     bool ConfigCombatSkillsDisableBashKickStunOnPlayers;
     bool ConfigCombatSkillsItemFocusExcludesMeleeAbilities = true; // O-278 (Nathan: on, as EverQuest): no item focus on any EQ melee or ranged ability (Bash, Slam, Piercing Backstab), as TAKP
@@ -2928,78 +2846,20 @@ public:
     void ClearEQCastTimeForPlayer(Player* player);
     void HandleEQCastTimeOnCast(Player* player, Spell* spell);
 
-    // EQ Class Auras (EverQuest_ClassAuras.cpp)
+    // What is left of the retired EQ class aura code until 36-X2 B (EverQuest_ClassAuras.cpp)
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
     uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
-    void AddModOwnedClassAuraSpellIDs(std::unordered_set<uint32>& spellIDs); // MW-DEV stage 6 chunk 6.5: the class switch's derived auras
-    uint8 GetEQClassForClassAuraSpellType(EverQuestClassAuraSpellType spellType);
-    bool IsClassAuraSpell(uint32 spellID);
     bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
     EverQuestPlayerClassAuraState* GetClassAuraStateForPlayer(Player* player);
-    Unit* GetActiveClassAuraPetForPlayer(Player* player);
-    void ReapplyClassAurasForPlayer(Player* player);
-    void RefreshClassAurasForPlayer(Player* player);
-    void RefreshClassAuraGearAurasForPlayer(Player* player);
     void UpdateClassAurasForPlayer(Player* player, uint32 diffInMS);
-    void ClearClassAuraStateForPlayer(Player* player);
-    void RefreshMonkArmorAuraForPlayer(Player* player);
-    void RefreshBardInstrumentAuraForPlayer(Player* player);
-    void UpdateEnchanterFocusForPlayer(Player* player);
     void UpdateWarriorClassAuraForPlayer(Player* player);
-    void UpdateMonkChiSurgeForPlayer(Player* player);
-    void UpdateRogueLuckyStrikeForPlayer(Player* player);
-    void UpdateClericUnbrokenRadianceForPlayer(Player* player);
-    void HandleClassAuraShadowKnightBloodDebtOnDamage(Unit* attacker, Unit* victim, uint32 damage);
-    void UpdateShadowKnightBloodDebtForPlayer(Player* player);
-    uint32 GetClassAuraShadowKnightBloodDebtAmount(Player* player);
-    uint32 SpendClassAuraShadowKnightBloodDebt(Player* player);
-    void SpendClassAuraRogueLuckyStrike(Player* player);
-    void HandleClassAuraRogueLuckyStrikeOnCheckCast(Player* player, Spell* spell, bool strict);
-    void RemoveClassAuraRogueLuckyStrikeHelper(Player* player);
     void HandleClassAuraWarriorMeleeAttackedOnRoll(Player* warrior, Unit const* attacker, int32& missChance, int32& dodgeChance, int32& parryChance, int32& blockChance, int32& critChance);
-    void HandleClassAuraPaladinFullBlockOnMeleeDamage(Unit* attacker, Unit* victim, uint32& damage);
-    bool HandleClassAuraPaladinFullBlockOnRoll(Player* paladin, Unit const* attacker, int32& blockChance);
-    uint32 ConsumeClassAuraPaladinFullBlockAmount(Player* paladin, Unit* attacker);
-    bool HandlePaladinFullBlockSwingLogPacketSend(WorldSession* session, WorldPacket const& packet);
-    void UpdateWizardFocusMovementForPlayer(Player* player, uint32 diffInMS);
-    void RefreshClassPetAurasForPlayer(Player* player);
-    void ApplyClassPetAurasToPet(Pet* pet);
-    void HandleClassAuraPetStrike(Unit* attacker, Unit* victim);
-    void HandleClassAuraRangerDirectDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
-    void HandleClassAuraShamanStrike(Unit* attacker, Unit* victim);
-    void ApplyClassAuraMeleeDamageMods(Unit* attacker, Unit* victim, uint32& damage);
     uint32 GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType);
     uint32 GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
     uint32 GetBanishEffectMask(SpellInfo const* spellInfo);
     bool IsCreatureBanishCast(Spell const* spell, SpellCastTargets const* targets);
-    void ApplyClassAuraDirectSpellDamageMods(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
-    void ApplyClassAuraCompoundInjuryDamageBonus(Unit* attacker, Unit* victim, int32& damage);
-    void ApplyClassAuraRangerCompoundInjury(Player* ranger, Unit* target);
-    void ApplyClassAuraPaladinUndeadDemonDamageBonus(Unit* attacker, Unit* victim, int32& damage);
-    void ApplyClassAuraClericUnbrokenRadianceDamageBonus(Unit* attacker, int32& damage);
-    void ApplyClassAuraEntangleStrikeDamageMods(Unit* attacker, Unit* victim, int32& damage, bool isMeleeDamage, bool isPhysicalDamage);
-    uint32 GetClassAuraDruidNaturesBalanceBonusPercent(Player* druid, uint32 castBalanceType);
-    void RecordClassAuraDruidNaturesBalanceRainPayout(EverQuestPlayerClassAuraState* state, SpellInfo const* rainSpellInfo, uint32 percent);
     uint32 GetRainWaveSpellID(uint32 rainSpellID, uint32& cloudDurationInMS);
-    void RemoveClassAuraDruidNaturesBalanceStacks(Player* druid, uint32 castBalanceType);
-    void ApplyClassAuraDruidNaturesBalanceDamageBonus(Unit* attacker, int32& damage, SpellInfo const* spellInfo);
-    void HandleClassAuraDruidNaturesBalanceOnCheckCast(Player* druid, SpellInfo const* spellInfo);
-    void HandleClassAuraDruidNaturesBalanceOnSpellCast(Player* druid, SpellInfo const* spellInfo);
-    void ApplyClassAuraPeriodicTickMods(Unit* target, Unit* attacker, uint32& amount, SpellInfo const* spellInfo);
-    Unit* GetClassAuraNecromancerShadowExchangePet(Player* player, bool& isOutOfRange);
-    void TransferClassAuraNecromancerDebuffsToPet(Player* player, Unit* pet);
-    void DoClassAuraNecromancerShadowExchange(Player* player);
-    Pet* GetClassAuraMagicianDetonatePet(Player* player);
-    void DoClassAuraMagicianDetonateSummoned(Player* player);
-    void ApplyClassAuraCastAdjustmentsOnCheckCast(Player* player, Spell* spell, bool strict);
-    void FinishClassAuraCastAdjustmentsOnPrepare(Player* player, Spell* spell);
-    void HandleClassAuraSpellCastCancel(Player* player, Spell* spell);
-    void ClearClassAuraCastAdjustmentsForPlayer(Player* player);
-    void HandleClassAuraSpellCast(Player* player, Spell* spell);
-    bool IsMovementCastSnareExemptForPlayer(Player* player);
-    void RefreshClassAuraTogglesForPlayer(Player* player);
-    bool HandleClassAuraToggleOnCheckCast(Player* player, Spell* spell, SpellCastResult& result);
     bool IsCrouchSpell(uint32 spellID);
     bool IsPlayerCrouched(Player* player);
     bool HasRoomToStandUpFromCrouch(Player* player);
@@ -3029,17 +2889,7 @@ public:
     void QueueCarriedLightCorpseRefreshForPlayer(Player* player, ObjectGuid corpseGUID);
     void UpdateCarriedLightForPlayer(Player* player, uint32 diffInMS);
     void ClearCarriedLightTrackingForPlayer(ObjectGuid playerGUID);
-    void HandleClassAuraShamanWarspiritRemove(Unit* unit, Aura* aura);
-    void HandleClassAuraShamanWarspiritApply(Player* player, Aura* aura);
     void HandleEQDeathKnightTalentsOnSpellCast(Player* player, Spell* spell);
-    bool IsClassAuraShadowKnightFocusSpell(SpellInfo const* spellInfo);
-    bool IsClassAuraShadowKnightFocusActiveForPlayer(Player* player);
-    bool IsClassAuraShadowKnightFocusStockSpell(Spell* spell, SpellInfo const* spellInfo);
-    bool HandleClassAuraShadowKnightFocusRangeOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& result);
-    void HandleClassAuraShadowKnightFocusApply(Player* player, Aura* aura);
-    void ApplyClassAuraShadowKnightFocusCooldown(Player* player, Spell* spell, SpellInfo const* spellInfo);
-    void HandleClassAuraRangerFocusIgnoreMinRange(Spell* spell, bool& ignoreMinRange);
-    void HandleClassAuraRangerFocusDeactivate(Player* player);
 
     void LoadQuestCompletionReputations();
     const list<EverQuestQuestCompletionReputation>& GetQuestCompletionReputationsForQuestTemplate(uint32 questTemplateID);

@@ -529,8 +529,6 @@ public:
         // Swapping a shield, mail or plate piece in or out changes how much armor bear/dire bear form should leave unmultiplied
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
-        // Armor type, shield and held instruments drive the Monk and Bard class auras
-        EverQuest->RefreshClassAuraGearAurasForPlayer(player);
         EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
 
         // Prevent any left over buffs from other gear
@@ -549,7 +547,6 @@ public:
         EverQuest->CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(player);
 
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
-        EverQuest->RefreshClassAuraGearAurasForPlayer(player);
         EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
         EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
@@ -1466,16 +1463,15 @@ public:
     }
 
     // MW-DEV stage 6 (chunk 6.2): the core's learned class spells changed in the world (a gated spell unlocked by a level, learned, unlearned, or taken
-    // out by a class set change).  What this module derives from the spells the character knows follows in one place: the EQ class auras (worked out
-    // from HasSpell of each class's passive) and the discipline reuse list the tooltips show.  A login and the class switch's end refresh both
-    // already.  Thread safety: the player's own thread (its map thread, or the world thread for a GM command while no map updates); both read the
-    // player's own spell map and auras and the module's startup tables (the class aura ids, DisciplinesBySpellID), and write only the player's own
-    // auras and packets to its own session: nothing shared between players, no lock needed (as at their other callers)
+    // out by a class set change).  What this module derives from the spells the character knows follows here: the discipline reuse list the tooltips
+    // show (the EQ class auras too, until 36-X2 removed them).  A login and the class switch's end refresh it already.  Thread safety: the player's own
+    // thread (its map thread, or the world thread for a GM command while no map updates); it reads the player's own spell map and the module's startup
+    // table (DisciplinesBySpellID), and writes only packets to the player's own session: nothing shared between players, no lock needed (as at its other
+    // callers)
     void OnPlayerClassSpellsChanged(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
-        EverQuest->RefreshClassAurasForPlayer(player);
         EverQuest->SendDisciplineReusesToPlayer(player);
     }
 
@@ -1511,9 +1507,6 @@ public:
 
         // Discipline reuse shortens with level, and the spell tooltips show it
         EverQuest->SendDisciplineReusesToPlayer(player);
-
-        // Autolearn may have just granted a class aura passive
-        EverQuest->RefreshClassAurasForPlayer(player);
 
         // Levels lost to death that have now been earned back no longer need their talent points held
         EverQuest->ClearRegainedDeathTalentLevelForPlayer(player);

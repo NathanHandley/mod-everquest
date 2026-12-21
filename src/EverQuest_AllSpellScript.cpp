@@ -80,10 +80,7 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // Class auras: the Ranger's Focus lets ranged attacks be made in melee
-        EverQuest->HandleClassAuraRangerFocusIgnoreMinRange(spell, ignoreMinRange);
-
-        // Research 36-X6: the same for the EverQuest AA Ranger's Focus
+        // Research 36-X6: the EverQuest AA Ranger's Focus lets ranged attacks be made in melee
         EverQuestAA->HandleRangersFocusIgnoreMinRange(spell, ignoreMinRange);
     }
 
@@ -138,14 +135,6 @@ public:
         // Research 36-X6: the hand-built EverQuest AAs.  Casting Ranger's Focus or Intensified Skyfall while it is up turns it off (after Crouch's refusal, which
         // must not take it off), and Shadow Exchange needs a pet in reach
         if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->HandleHandBuiltCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
-            return;
-
-        // Class auras: the Ranger's Focus and the Shaman's Warspirit are toggles, so casting one while it is up turns it off
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleClassAuraToggleOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
-            return;
-
-        // Class auras: a spell cast through the Shadow Knight's Spellsword's Focus only reaches melee range
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleClassAuraShadowKnightFocusRangeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
             return;
 
         // Research 36-X3: a cast Battlemage made instant only reaches melee range (Grid v2)

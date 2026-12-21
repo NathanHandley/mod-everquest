@@ -525,7 +525,7 @@ void EverQuestMod::HandleNorrathClassActivatedForPlayer(Player* player, uint8 sl
     if (IsEnabled == false || player == nullptr)
         return;
     SyncControllerFromClassRecordForPlayer(player, false);
-    // MW-DEV stage 5b (chunk 5b.2, D78): the Primary slot too (a picked class, unlike the Bonus, D27).  Its autolearn and class auras come from the
+    // MW-DEV stage 5b (chunk 5b.2, D78): the Primary slot too (a picked class, unlike the Bonus, D27).  Its autolearn comes from the
     // switch's refresh (RefreshPlayerAfterSecondaryClassChange), through the class list
     if (firstTime == true && (slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_PRIMARY)
         && PlayerClassStartItemWOWIDsByEQClassID.find(uint8(cls.id)) != PlayerClassStartItemWOWIDsByEQClassID.end())

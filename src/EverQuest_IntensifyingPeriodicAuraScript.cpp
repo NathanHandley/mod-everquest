@@ -36,8 +36,8 @@ class EverQuest_IntensifyingPeriodicAuraScript : public AuraScript
             return;
         BaseAmountByEffectIndex[effectIndex] = amount;
 
-        // A new or recast effect starts the ramp over (a recast restarts the tick count before the amount is recalculated).  A tick count the shaman
-        // class aura just restarted is also at 0 until the next tick, so a recalculation then only starts over if the duration was put back to full,
+        // A new or recast effect starts the ramp over (a recast restarts the tick count before the amount is recalculated).  A tick count the Meta
+        // mechanic 29 just restarted is also at 0 until the next tick, so a recalculation then only starts over if the duration was put back to full,
         // which a recast does and the time given back almost never does
         if (aurEff->GetTickNumber() == 0)
         {
@@ -49,8 +49,8 @@ class EverQuest_IntensifyingPeriodicAuraScript : public AuraScript
     }
 
 public:
-    // The shaman class aura restarts the tick count of an effect it gives time back to once that count runs out, and the ramp carries on from the ticks
-    // already done rather than starting over
+    // The Meta mechanic 29 (EverQuest_MetaMechanics.cpp) restarts the tick count of an effect it gives time back to once that count runs out, and the ramp
+    // carries on from the ticks already done rather than starting over
     void NoteTicksRestarting(AuraEffect const* aurEff)
     {
         uint8 effectIndex = aurEff->GetEffIndex();
