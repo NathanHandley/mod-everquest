@@ -453,39 +453,43 @@ bool EverQuestMod::CanPetCreatureTemplateTeachSpell(uint32 creatureTemplateID, u
 
 void EverQuestMod::TeachPetOverflowTemplateSpells(Player* player)
 {
-    if (player->GetPetGUID().IsEmpty() == true)
-        return;
-    Pet* pet = player->GetPet();
-    if (pet == nullptr || pet->IsInWorld() == false || pet->isBeingLoaded() == true)
-        return;
-    CreatureTemplate const* creatureTemplate = pet->GetCreatureTemplate();
-    if (creatureTemplate == nullptr || HasPetDataForCreatureTemplateID(creatureTemplate->Entry) == false)
+    if (player->GetPetGUID().IsEmpty() == true && player->HasAnyLiveClassPet() == false)
         return;
 
-    // Only walk the slots for a new pet object or after its level moves, since a slot spell can carry a SpellLevel gate
-    EverQuestPetOverflowSpellState* overflowState = pet->CustomData.GetDefault<EverQuestPetOverflowSpellState>(EQ_CREATURE_CUSTOMDATA_PETOVERFLOWSPELLS);
-    uint8 petLevel = pet->GetLevel();
-    if (overflowState->LastAppliedLevel == petLevel)
-        return;
-    overflowState->LastAppliedLevel = petLevel;
-
-    for (uint8 spellIndex = MAX_CREATURE_SPELL_DATA_SLOT; spellIndex < MAX_CREATURE_SPELLS; ++spellIndex)
+    // 24-P6 EQ-b: every EQ class pet out, a held one too (one that loads held is a new object nothing has taught yet).  Key 0: GetPet() only
+    for (Pet* pet : player->GetClassPetsOrPet())
     {
-        uint32 spellID = creatureTemplate->spells[spellIndex];
-        if (spellID == 0)
+        if (pet->IsInWorld() == false || pet->isBeingLoaded() == true)
             continue;
-        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
-        if (spellInfo == nullptr)
+        CreatureTemplate const* creatureTemplate = pet->GetCreatureTemplate();
+        if (creatureTemplate == nullptr || HasPetDataForCreatureTemplateID(creatureTemplate->Entry) == false)
             continue;
 
-        // The same level gate Pet::InitLevelupSpellsForLevel applies to the first four slots
-        if (spellInfo->SpellLevel > petLevel)
+        // Only walk the slots for a new pet object or after its level moves, since a slot spell can carry a SpellLevel gate
+        EverQuestPetOverflowSpellState* overflowState = pet->CustomData.GetDefault<EverQuestPetOverflowSpellState>(EQ_CREATURE_CUSTOMDATA_PETOVERFLOWSPELLS);
+        uint8 petLevel = pet->GetLevel();
+        if (overflowState->LastAppliedLevel == petLevel)
+            continue;
+        overflowState->LastAppliedLevel = petLevel;
+
+        for (uint8 spellIndex = MAX_CREATURE_SPELL_DATA_SLOT; spellIndex < MAX_CREATURE_SPELLS; ++spellIndex)
         {
-            if (pet->HasSpell(spellID) == true)
-                pet->unlearnSpell(spellID, false);
+            uint32 spellID = creatureTemplate->spells[spellIndex];
+            if (spellID == 0)
+                continue;
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+            if (spellInfo == nullptr)
+                continue;
+
+            // The same level gate Pet::InitLevelupSpellsForLevel applies to the first four slots
+            if (spellInfo->SpellLevel > petLevel)
+            {
+                if (pet->HasSpell(spellID) == true)
+                    pet->unlearnSpell(spellID, false);
+            }
+            else
+                pet->learnSpell(spellID);
         }
-        else
-            pet->learnSpell(spellID);
     }
 }
 

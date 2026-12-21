@@ -501,7 +501,8 @@ void EverQuestMod::ApplyMentorshipLevelForPlayer(Player* player, uint8 newLevel)
             player->SetPower(Powers(powerIndex), powers[powerIndex]);
     }
 
-    if (Pet* pet = player->GetPet())
+    // 24-P6 EQ-b: every class pet out, a held one too, as the core's GiveLevel (key 0: GetPet() only)
+    for (Pet* pet : player->GetClassPetsOrPet())
         pet->SynchronizeLevelWithOwner();
 
     if (Guild* guild = player->GetGuild())
