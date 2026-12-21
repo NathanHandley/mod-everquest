@@ -172,6 +172,7 @@ public:
             { "eqadventurer", adventurerCommandTable                                    },
             { "eqaa",   eqaaCommandTable                                                },
             { "eqmeta", HandleEQMetaCommand,                    SEC_GAMEMASTER, Console::No },
+            { "eqskill", HandleEQSkillCommand,                  SEC_GAMEMASTER, Console::No },
         };
 
         return commandTable;
@@ -213,6 +214,20 @@ public:
             "guise (item " + std::to_string(identity.GuiseItemID) + ", form spell " + std::to_string(identity.GuiseFormSpellID) + ")";
         handler->PSendSysMessage("{}: race {}, native gender {}, display {}, scale {:.3f}, source {}", targetPlayer->GetName(), identity.EQRaceID,
             uint32(identity.NativeGender), identity.Character->DisplayID, identity.Character->Scale, source);
+        return true;
+    }
+
+    // Research 38-P (PLAN-38P I): .eqskill [name] prints each EverQuest combat skill passive (Block Body, Riposte, Double Attack, Safe Fall) as the rolls
+    // read it now: the spell known and on, the value with the class and held level that gave it, the chance, the AA terms and the Safe Fall yards.  Read-only
+    static bool HandleEQSkillCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuest->BuildCombatSkillPassiveLines(targetPlayer, lines);
+        for (std::string const& line : lines)
+            handler->SendSysMessage(line);
         return true;
     }
 

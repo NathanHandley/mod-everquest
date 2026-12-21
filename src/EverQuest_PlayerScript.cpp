@@ -598,6 +598,8 @@ public:
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
         EverQuest->UpdateClassAurasForPlayer(player, p_time);
+        // Research 38-P: the queued counter swings and doubled off-hand swing
+        EverQuest->UpdateCombatSkillsForPlayer(player);
         // Research 36-X3: the Meta keystone mechanics' derived auras and the Lucky Strike clock, every body (game forms included)
         EverQuestMeta->UpdateForPlayer(player, p_time);
         EverQuestAA->UpdateAAScriptsForPlayer(player, p_time);
@@ -627,6 +629,16 @@ public:
             EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
         // A secondary class change whose cast has finished is carried out by the core's class switch engine, right after this hook (Player::Update)
+    }
+
+    // Research 38-P (Safe Fall; Lane Core's Q7 and M2): the core asks this at a landing that would hurt, on the player's thread, just before it reads
+    // the SPELL_AURA_SAFE_FALL total (Player::HandleFall), so the Safe Fall amount is set here, a side effect of a "can" hook: the amount is then right at
+    // every fall with no list of recalculation points.  Always true: this module never stops fall damage
+    bool OnPlayerCanTakeFallDamage(Player* player) override
+    {
+        if (EverQuest->IsEnabled == true && player != nullptr)
+            EverQuest->UpdateEQSafeFallAmountForPlayer(player);
+        return true;
     }
 
     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank /*newRank*/, ReputationRank /*oldRank*/, bool /*increased*/) override

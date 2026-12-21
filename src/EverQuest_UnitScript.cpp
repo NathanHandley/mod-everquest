@@ -59,6 +59,16 @@ public:
         return false; // Records only, the core works out the swing
     }
 
+    // Research 38-P (CORE-QUEUE 8n's seam): a white swing's rolled outcome, before the core applies it.  Block Body and Riposte at a holder, Double
+    // Attack for a holder's own swing (EverQuest_CombatSkills.cpp, where the accepted limits are: 8n's N5 script-calculated swings never come here,
+    // Lane Core's N1 Dancing Rune Weapon mirror swings do)
+    void OnAfterRollMeleeOutcome(Unit* attacker, Unit* victim, WeaponAttackType attType, MeleeHitOutcome& outcome, uint8& mwOutcomeFlags) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->HandleCombatSkillsOnMeleeOutcome(attacker, victim, attType, outcome, mwOutcomeFlags);
+    }
+
     bool TryHandleBashKickStunChance(Unit* defender, Aura* aura)
     {
         if (defender == nullptr || aura == nullptr)

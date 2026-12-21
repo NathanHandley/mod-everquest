@@ -536,6 +536,10 @@ public:
         // An enraged creature ripostes an on next swing ability aimed at it, the same as the swing the ability replaced
         if (EverQuest->IsSpellRipostedByCreatureEnrage(spell, target, targetInfo.missCondition) == true)
             targetInfo.missCondition = SPELL_MISS_PARRY;
+
+        // Research 38-P (D3821): a landed melee spell, any caster's, at a Block Body or Riposte holder (a player, so never the creature above).  The
+        // result is a bit field, so it goes in and comes back by value
+        targetInfo.missCondition = EverQuest->HandleCombatSkillsOnSpellHitResult(spell, target, SpellMissInfo(targetInfo.missCondition));
     }
 
     // Auras with a full duration over 20 seconds (or none at all) come off first, so short refreshing ones like Replenishment and bard song ticks don't soak up the dispels.

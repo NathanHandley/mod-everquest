@@ -470,6 +470,8 @@ static void DoClassAuraMonkDoubleAttack(Unit* monk, ProcEventInfo& eventInfo, ui
 {
     if (EverQuest->IsClassAuraSystemEnabled() == false || IsClassAuraPeriodicTickProc(eventInfo) == true)
         return;
+    if (monk != nullptr && monk->IsPlayer() == true && EverQuest->GetEQSkillValue(monk->ToPlayer(), EQ_SKILL_ID_DOUBLE_ATTACK) > 0) // 38-P D3843a: 36-X2 B deletes (the real Double Attack, no stand-in)
+        return;
     if (monk == nullptr || monk->IsPlayer() == false || monk->IsAlive() == false)
         return;
     // The proc row also catches every other melee ability, which swings on its own and leaves the autoattack alone, so only real swings roll here

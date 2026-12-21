@@ -591,6 +591,8 @@ void EverQuestMod::HandleClassAuraWarriorMeleeAttackedOnRoll(Player* warrior, Un
 {
     if (IsClassAuraSystemEnabled() == false)
         return;
+    if (GetEQSkillValue(warrior, EQ_SKILL_ID_RIPOSTE) > 0 || IsEQRiposteForced(warrior) == true) // 38-P D3843a: 36-X2 B deletes (the real Riposte, no stand-in)
+        return;
     if (warrior == nullptr || attacker == nullptr || attacker == warrior)
         return;
     if (PlayerHasClassAura(warrior, EQ_CLASSAURA_SPELL_WARRIOR_AURA) == false)
