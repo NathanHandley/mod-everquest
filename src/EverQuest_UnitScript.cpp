@@ -935,28 +935,19 @@ public:
         if (attType != RANGED_ATTACK && isPaladinFullBlock == false)
             EverQuest->HandleClassAuraWarriorMeleeAttackedOnRoll(const_cast<Unit*>(victim)->ToPlayer(), attacker, miss_chance, dodge_chance, parry_chance, block_chance, crit_chance);
 
-        // This is a bit 'hacky', but this logic will fold dodge and parry into 'miss' during the casting of a bard song to
-        // somewhat simulate how bard songs don't stop defensive/avoidance during combat. The only exception is that
-        // block is not converted AND since everything is turning into a 'miss' any combat abilities that fire on dodge
-        // or parry will simply not fire during the cast.
-        if (victim->IsNonMeleeSpellCast(false, false, true) == false)
-            return;
-        Spell* currentSongCast = victim->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-        if (currentSongCast == nullptr)
-            return;
-        if (EverQuest->IsSpellAnEQBardSong(currentSongCast->GetSpellInfo()->Id) == false)
-            return;
+        // A Bard song no longer folds dodge and parry into miss here: the core keeps a singing Bard's avoidance itself (CORE-QUEUE 8g, answered below)
+    }
 
-        if (dodge_chance > 0)
-        {
-            miss_chance += dodge_chance;
-            dodge_chance = 0;
-        }
-        if (parry_chance > 0)
-        {
-            miss_chance += parry_chance;
-            parry_chance = 0;
-        }
+    // CORE-QUEUE 8g / COH row 35 (T326 b): a player singing an EverQuest Bard song keeps full combat (swings, dodge, parry and block), as EverQuest's
+    // Bards fight while they sing.  Asked on every melee swing and avoidance roll that meets a casting unit: the generic spell's state and id only
+    bool IsUnitKeepingCombatWhileCasting(Unit const* unit) override
+    {
+        if (EverQuest->IsEnabled == false || unit == nullptr || unit->IsPlayer() == false)
+            return false;
+        Spell* currentCast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (currentCast == nullptr || currentCast->getState() == SPELL_STATE_FINISHED)
+            return false;
+        return EverQuest->IsSpellAnEQBardSong(currentCast->GetSpellInfo()->Id);
     }
 
     void OnUnitSetShapeshiftForm(Unit* unit, uint8 form) override
