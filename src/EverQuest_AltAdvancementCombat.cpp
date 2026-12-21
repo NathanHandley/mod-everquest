@@ -32,6 +32,7 @@
 #include "WorldPacket.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace
 {
@@ -78,6 +79,7 @@ bool EverQuestAAMod::IsMeleeScriptSPA(uint16 spa)
         case EQ_AA_SPA_SCRIPT_CRITICAL_MEND:
         case EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY:
         case EQ_AA_SPA_SCRIPT_BANDAGE_WOUND:
+        case EQ_AA_SPA_SCRIPT_FIRST_AID:            // group E
             return true;
         default:
             return false;
@@ -266,4 +268,23 @@ bool EverQuestAAMod::IsBandageDamageExempt(Unit const* unit, SpellInfo const* sp
         return false;
     ++GetPlayerState(player)->BandageDamageKept;
     return true;
+}
+
+// Group E: First Aid (SPA 269, D29) raises a WoW bandage's heal by its percent.  The core hands the caster to ModifyHealReceived as the healer on
+// a periodic heal tick (AuraEffect::HandlePeriodicHealAurasTick, after the healing bonuses and the crit), so the bandager's value counts, as EQ's
+// bind wound cap is the binder's, whoever is bandaged
+void EverQuestAAMod::ApplyAAFirstAid(Unit* healer, uint32& heal, SpellInfo const* spellInfo)
+{
+    if (Active == false || healer == nullptr || spellInfo == nullptr || heal == 0 || healer->IsPlayer() == false || spellInfo->Mechanic != MECHANIC_BANDAGE)
+        return;
+    Player* player = healer->ToPlayer();
+    int32 percent = GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_FIRST_AID);
+    if (percent <= 0)
+        return;
+    uint32 before = heal;
+    heal = uint32(std::min<uint64>(uint64(heal) * uint64(100 + percent) / 100, std::numeric_limits<uint32>::max()));
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    ++state->FirstAidTicks;
+    state->LastFirstAidHealBefore = before;
+    state->LastFirstAidHealAfter = heal;
 }

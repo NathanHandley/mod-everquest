@@ -310,6 +310,9 @@ public:
     uint32 LastFeignCooldownMS = 0;
     uint32 LastFeignCooldownCutMS = 0;
     uint32 BandageDamageKept = 0;                    // damage events a bandage (its aura or channel) outlasted through Bandage Wound
+    uint32 FirstAidTicks = 0;                        // 34-A5 group E: bandage heal ticks this player's First Aid raised, and the last one's heal
+    uint32 LastFirstAidHealBefore = 0;               // before and after
+    uint32 LastFirstAidHealAfter = 0;
     uint32 BashShieldAllowed = 0;                    // Bash casts the module let through: with a shield, with a two-hander (2 Hand Bash), refused
     uint32 BashTwoHandAllowed = 0;
     uint32 BashRefused = 0;
@@ -528,6 +531,8 @@ public:
     void OnAACombatSkillCast(Player* player, Spell const* spell, SpellInfo const* spellInfo);
     bool RollSuperiorMend(Player* player, uint32 spellID);
     bool IsBandageDamageExempt(Unit const* unit, SpellInfo const* spellInfo);
+    // 34-A5 group E (ModifyHealReceived): First Aid raises a bandage's heal tick by the bandager's value (D29)
+    void ApplyAAFirstAid(Unit* healer, uint32& heal, SpellInfo const* spellInfo);
     // .eqaa script: the player's script values and the regeneration ticks of this login
     void BuildScriptLines(Player* player, std::vector<std::string>& lines);
     // The carrier spells (startup data, any thread), for AddClassSwitchDerivedAuras: the switch never parks them, the switch end puts them back
@@ -576,6 +581,7 @@ public:
 #define EQ_AA_SPA_SCRIPT_CRITICAL_MEND           275     // % chance of a superior (double) Mend (Critical Mend)
 #define EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY         301     // % ranged damage (Archery Mastery)
 #define EQ_AA_SPA_SCRIPT_BANDAGE_WOUND           282     // damage does not end the player's bandage (Bandage Wound, D32; every rank the same)
+#define EQ_AA_SPA_SCRIPT_FIRST_AID               269     // 34-A5 group E: the player's bandages heal value % more (First Aid, D29)
 
 #define EverQuestAA EverQuestAAMod::instance()
 

@@ -317,7 +317,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 
 void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& lines)
 {
-    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272",
+    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269",
         Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount,
         EverQuest->ConfigAASellUnhandledScripts == true ? std::string("still sold: EverQuest.AA.SellUnhandledScripts 1")
             : fmt::format("{} withheld: EverQuest.AA.SellUnhandledScripts 0", Catalog.ScriptWithheldCount)));
@@ -348,9 +348,10 @@ void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& 
         player->GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, 1u << (CREATURE_TYPE_BEAST - 1)),
         std::max<int32>(EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT, GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY))));
     lines.push_back(fmt::format("{}: group C this login: finishing blows {}; flurry rounds {} of {} swings ({} extra attacks); dragon punch knockbacks {}; superior mends {}; "
-        "feign death cooldown cuts {} (last {} ms cut by {} ms); off-hand damage +{}%; bandage kept through damage {}; bash allowed {} with a shield, {} with a two-hander, turned away {}, cast {} (last at {}), damage events {}; channeling {}", player->GetName(), state->FinishingBlows, state->FlurryRounds, state->FlurryChances, state->FlurryExtraAttacks,
+        "feign death cooldown cuts {} (last {} ms cut by {} ms); off-hand damage +{}%; bandage kept through damage {}; first aid ticks {} (last {} -> {}); bash allowed {} with a shield, {} with a two-hander, turned away {}, cast {} (last at {}), damage events {}; channeling {}", player->GetName(), state->FinishingBlows, state->FlurryRounds, state->FlurryChances, state->FlurryExtraAttacks,
         state->DragonPunchKnockbacks, state->SuperiorMends, state->FeignCooldownCuts, state->LastFeignCooldownMS, state->LastFeignCooldownCutMS,
-        player->GetTotalAuraModifier(SPELL_AURA_MOD_OFFHAND_DAMAGE_PCT), state->BandageDamageKept, state->BashShieldAllowed, state->BashTwoHandAllowed, state->BashRefused, state->BashCast, state->LastBashTarget.empty() == true ? "none" : state->LastBashTarget, state->BashDamageEvents,
+        player->GetTotalAuraModifier(SPELL_AURA_MOD_OFFHAND_DAMAGE_PCT), state->BandageDamageKept, state->FirstAidTicks, state->LastFirstAidHealBefore,
+        state->LastFirstAidHealAfter, state->BashShieldAllowed, state->BashTwoHandAllowed, state->BashRefused, state->BashCast, state->LastBashTarget.empty() == true ? "none" : state->LastBashTarget, state->BashDamageEvents,
         player->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr ? player->GetCurrentSpell(CURRENT_CHANNELED_SPELL)->GetSpellInfo()->Id : 0));
 }
 
