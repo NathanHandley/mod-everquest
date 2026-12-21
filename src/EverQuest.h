@@ -3258,7 +3258,7 @@ public:
     void ExecuteGateReturn(const EverQuestPendingGateReturn& pendingGateReturn);
     bool IsGateReturnInstanceStillAvailableForPlayer(Player* player, uint32 mapID, uint32 instanceID);
     void SendPlayerToGateReturnFallback(Player* player, uint8 tetherType, uint32 mapID, float x, float y, float z, float orientation);
-    bool TryGetEQBindHomePosition(Player* player, uint32& mapIDOut, float& xOut, float& yOut, float& zOut);
+    bool TryGetEQBindHomePosition(Player const* player, uint32& mapIDOut, float& xOut, float& yOut, float& zOut);
     void SendPlayerToEQBindHome(Player* player);
     void SetNewBindHome(Player* player);
     void SetNewBindHome(Player* player, uint32 playerGUIDCounter, int mapID, int zoneID, float playerX, float playerY, float playerZ);
