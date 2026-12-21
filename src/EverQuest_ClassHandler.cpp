@@ -103,6 +103,13 @@ public:
         return itr != SkillClassMask.end() && (itr->second & (1u << (classId - 1))) != 0;
     }
 
+    // The Ability Link (research 29, 29-L C7, CoH-Q1; T326 a, PLAN-29L R4): every continuous bard song (PERIODIC_DUMMY types 9-14) can be the partner of any
+    // ability.  A song is always an EverQuest spell, so no other world's spell answers yes.  Only reads what startup loaded: asked on any thread
+    bool IsLinkFreeSpell(uint32 spellId) const override
+    {
+        return EverQuest->IsSpellAnEQBardSong(spellId);
+    }
+
     void OnClassActivated(Player* player, uint8 slot, MWClassId cls, bool firstTime) override
     {
         EverQuest->HandleNorrathClassActivatedForPlayer(player, slot, cls, firstTime);
