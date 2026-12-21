@@ -37,6 +37,7 @@
 #include "LootMgr.h"
 #include "Mail.h"
 #include "MWClasses.h"
+#include "MWMetaMgr.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -147,8 +148,8 @@ void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* a
         return;
     if (IsSpellAnEQSpell(spellID) == false)
         return;
-    // The class auras' haste is exempt from the cap by design
-    if (IsClassAuraSpell(spellID) == true)
+    // The Meta mechanic spells' haste is exempt from the cap by design (research 36 D1743, as the class auras' was)
+    if (MWMetaMechanics::IsMechanicSpell(spellID) == true)
         return;
 
     // Only positive melee/ranged haste effects count against the cap (slows stay untouched)

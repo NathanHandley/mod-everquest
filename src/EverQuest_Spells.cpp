@@ -37,6 +37,7 @@
 #include "LootMgr.h"
 #include "Mail.h"
 #include "MWClasses.h"
+#include "MWMetaMgr.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -251,7 +252,7 @@ void EverQuestMod::BuildPerCasterDoTSpells()
             uint32 castSpellID = spellItr->first;
             if (chainedSpellIDs.find(castSpellID) != chainedSpellIDs.end())
                 continue;
-            if (IsWornEffectSpell(castSpellID) == true || IsClassAuraSpell(castSpellID) == true)
+            if (IsWornEffectSpell(castSpellID) == true || MWMetaMechanics::IsMechanicSpell(castSpellID) == true)
                 continue;
             SpellInfo const* castSpellInfo = sSpellMgr->GetSpellInfo(castSpellID);
             if (castSpellInfo == nullptr || castSpellInfo->IsPassive() == true)
@@ -349,7 +350,7 @@ void EverQuestMod::BuildPerCasterDoTSpells()
 
             for (uint32 blockSpellID : perCasterBlockSpellIDs)
             {
-                if (IsWornEffectSpell(blockSpellID) == true || IsClassAuraSpell(blockSpellID) == true)
+                if (IsWornEffectSpell(blockSpellID) == true || MWMetaMechanics::IsMechanicSpell(blockSpellID) == true)
                     continue;
 
                 // Only converted spells that apply an aura were remembered

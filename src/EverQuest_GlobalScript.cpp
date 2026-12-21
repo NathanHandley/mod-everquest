@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "LootMgr.h"
+#include "MWMetaMgr.h"
 #include "ScriptMgr.h"
 #include "SpellInfo.h"
 
@@ -151,19 +152,10 @@ public:
         if (hasAuraEffect == true)
             EverQuest->RememberLoadedEQSpellInfo(spell);
 
-        // EQ class aura effects can keep one shared copy per target no matter who applied it
-        if (EverQuest->IsClassAuraSpell(spell->Id) == true)
-        {
-            if (spell->Id == EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_DRUID_REGROWTH))
-                spell->AttributesCu &= ~SPELL_ATTR0_CU_SINGLE_AURA_STACK;
-            else if (spell->Id == EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_RANGER_COMPOUND_INJURY) || spell->Id == EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_DRUID_ENTANGLE_STRIKE))
-            {
-                spell->AttributesCu &= ~SPELL_ATTR0_CU_SINGLE_AURA_STACK;
-                spell->AttributesEx3 |= SPELL_ATTR3_DOT_STACKING_RULE;
-            }
-            else if (hasAuraEffect == true)
-                spell->AttributesCu |= SPELL_ATTR0_CU_SINGLE_AURA_STACK;
-        }
+        // The Meta mechanic spells keep one shared copy per target no matter who applied it (research 36 D1743, as the class auras did).  The registry
+        // is filled at OnAfterConfigLoad, before this
+        if (MWMetaMechanics::IsMechanicSpell(spell->Id) == true && hasAuraEffect == true)
+            spell->AttributesCu |= SPELL_ATTR0_CU_SINGLE_AURA_STACK;
 
         // Self buffs that tick damage shouldn't break effects
         if (allSelfTargeted && hasHarmfulPeriodic)
