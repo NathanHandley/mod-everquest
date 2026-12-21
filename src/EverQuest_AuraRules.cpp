@@ -75,6 +75,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -150,6 +151,9 @@ void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* a
         return;
     // The Meta mechanic spells' haste is exempt from the cap by design (research 36 D1743, as the class auras' was)
     if (MWMetaMechanics::IsMechanicSpell(spellID) == true)
+        return;
+    // So is the hand-built AAs' (36-X6: Ranger's Reflex)
+    if (EverQuestAA->IsHandBuiltExemptSpell(spellID) == true)
         return;
 
     // Only positive melee/ranged haste effects count against the cap (slows stay untouched)

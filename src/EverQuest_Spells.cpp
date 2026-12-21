@@ -261,6 +261,8 @@ void EverQuestMod::BuildPerCasterDoTSpells()
                 continue;
             if (IsWornEffectSpell(castSpellID) == true || MWMetaMechanics::IsMechanicSpell(castSpellID) == true)
                 continue;
+            if (EverQuestAA->IsHandBuiltExemptSpell(castSpellID) == true)   // 36-X6
+                continue;
             SpellInfo const* castSpellInfo = sSpellMgr->GetSpellInfo(castSpellID);
             if (castSpellInfo == nullptr || castSpellInfo->IsPassive() == true)
                 continue;
@@ -358,6 +360,8 @@ void EverQuestMod::BuildPerCasterDoTSpells()
             for (uint32 blockSpellID : perCasterBlockSpellIDs)
             {
                 if (IsWornEffectSpell(blockSpellID) == true || MWMetaMechanics::IsMechanicSpell(blockSpellID) == true)
+                    continue;
+                if (EverQuestAA->IsHandBuiltExemptSpell(blockSpellID) == true)  // 36-X6
                     continue;
 
                 // Only converted spells that apply an aura were remembered

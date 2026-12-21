@@ -61,6 +61,9 @@ struct MWProgressionSummary;
 #define EQ_AA_CLASS_FLAG_FIRST_GRANT_DONE   0x00000001                  // mod_everquest_character_aa.flags bit 1 (D1858)
 #define EQ_AA_HAND_MADE_ID_MIN              64001                       // Research 36's hand-made AA band (36-X6, as kind 6): a slot naming one
 #define EQ_AA_HAND_MADE_ID_MAX              64999                       // with no ability row waits for 36-X6 (coordinator's ruling, 13.V)
+#define EQ_AA_HAND_BUILT_RANGERS_FOCUS      64001                       // 36-X6: the four hand-built abilities (64002 Spellsword needs no code
+#define EQ_AA_HAND_BUILT_INTENSIFIED_SKYFALL 64003                      // of its own: the carrier pass puts its two auras on)
+#define EQ_AA_HAND_BUILT_SHADOW_EXCHANGE    64004
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -104,7 +107,7 @@ enum EverQuestAAKind : uint8
     EQ_AA_KIND_SCRIPT           = 3,
     EQ_AA_KIND_ACTIVE           = 4,
     EQ_AA_KIND_ACTIVE_SCRIPT    = 5,
-    EQ_AA_KIND_ACTIVE_TOGGLE    = 6     // Reserved for 36-X6
+    EQ_AA_KIND_ACTIVE_TOGGLE    = 6     // 36-X6: an active whose spell is a toggle aura (cast it again to turn it off)
 };
 
 // Effect kind (mod_everquest_aa_effect.kind)
@@ -228,6 +231,13 @@ struct EverQuestAACatalog
     // 34-A5 group B: spell modifier carriers that reach heals only (Healing Gift, SPA 274's crit chance).  The converter gives them a family and
     // bit no spell carries; OnIsAffectedBySpellModCheck aims them
     std::unordered_set<uint32> HealOnlyModifierCarrierSpellIDs;
+    // 36-X6 (ResolveHandBuiltSpells, OnStartup): every active-toggle rank's spell, live or not (the sweep in RefreshAAEffects), every rank spell and
+    // carrier of the hand-built band, and the spells the hooks test (0: no such rank)
+    std::set<uint32> ToggleSpellIDs;
+    std::unordered_set<uint32> HandBuiltSpellIDs;
+    uint32 RangersFocusSpellID = 0;
+    uint32 IntensifiedSkyfallSpellID = 0;
+    uint32 ShadowExchangeSpellID = 0;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -369,6 +379,15 @@ private:
     std::vector<std::vector<uint8>> CatalogPages;
     bool CatalogPagesBuilt = false;
     void BuildCatalogPages();
+    // 36-X6: the hand-built abilities' systemconfigs rows (the converter writes them; not in Catalog, which LoadCatalog starts over after they are read)
+    uint32 HandBuiltRangersReflexSpellID = 0;
+    uint32 HandBuiltRangersFocusReactivateCooldownInMS = 20000;
+    uint32 HandBuiltShadowExchangeMaxDistanceInYards = 100;
+    void ResolveHandBuiltSpells();
+    bool IsAASpellGranted(Player* player, uint32 spellID);
+    void HandleRangersFocusOff(Player* player);
+    Unit* GetShadowExchangePet(Player* player, bool& isOutOfRange);
+    void MoveEnemyAurasToPet(Player* player, Unit* pet);
     // C5: one class's 0x578 block (and what the summary reads); false when the class has no trees
     bool AppendStateClassBlock(Player* player, EverQuestAAPlayerState* state, uint8 eqClass, std::vector<uint8>& out, uint16* unspentOut = nullptr,
         bool* canBuyRankOut = nullptr);
@@ -493,6 +512,23 @@ public:
     // 13.L10 (AllSpellScript::OnSpellCast, after the cast went through): a spell this module granted gets the catalog's reuse_s as its stock
     // cooldown, sent to the client
     void ApplyAASpellReuse(Player* player, uint32 spellID);
+
+    // The hand-built abilities 64001-64004 (research 36-X6, EverQuest_AltAdvancementHandBuilt.cpp).  Every entry does nothing while AA is off, and each
+    // tests its own spell id first, so another spell's cast creates no AA state
+    // LoadConfigurationSystemDataFromDB: true when the row is one of theirs (AAHandBuilt*)
+    bool HandleSystemConfigRow(std::string const& key, std::string const& value);
+    // An active-script ability this module handles without an effect row (MarkUnhandledAbilities)
+    static bool IsHandBuiltScriptHandled(uint16 aaID) { return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE; }
+    // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
+    bool IsHandBuiltExemptSpell(uint32 spellID) const;
+    // OnSpellCheckCast: an active-toggle spell cast while its aura is up turns it off, and Shadow Exchange needs a pet in reach.  True when refused (res set)
+    bool HandleHandBuiltCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
+    // OnSpellCast, after the cast went through: Shadow Exchange's swap
+    void HandleHandBuiltCast(Player* player, uint32 spellID);
+    // OnAuraRemove by the player's own cancel (a right click): Ranger's Focus turns off as by a recast
+    void HandleHandBuiltAuraCancel(Player* player, uint32 spellID);
+    void HandleRangersFocusIgnoreMinRange(Spell const* spell, bool& ignoreMinRange) const;
+    bool IsIntensifiedSkyfallOn(Unit const* caster) const;
 
     // Focus abilities (34-A4, EverQuest_AltAdvancementFocus.cpp; research 34 D1628).  The player's AA foci, read by EverQuestMod's focus lookup on the
     // player's own thread: nullptr while AA is off or the state is not loaded

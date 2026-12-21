@@ -432,6 +432,10 @@ public:
             if (mode == AURA_REMOVE_BY_CANCEL && unit->IsPlayer() == true && aurApp->GetBase()->GetId() == EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_RANGER_FOCUS))
                 EverQuest->HandleClassAuraRangerFocusDeactivate(unit->ToPlayer());
 
+            // Research 36-X6: the same for the EverQuest AA Ranger's Focus
+            if (mode == AURA_REMOVE_BY_CANCEL && unit->IsPlayer() == true)
+                EverQuestAA->HandleHandBuiltAuraCancel(unit->ToPlayer(), aurApp->GetBase()->GetId());
+
             // Standing up from a crouch lets the player attack and cast again, and a crouched player stays unable to when a real pacify or silence ends
             EverQuest->HandleCrouchAuraRemove(unit, aurApp->GetBase());
 

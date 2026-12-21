@@ -39,7 +39,7 @@ namespace
 {
     bool IsAAKindWithSpell(uint8 kind)
     {
-        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT;  // Kind 6 (active-toggle) is 36-X6's
+        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT || kind == EQ_AA_KIND_ACTIVE_TOGGLE;
     }
 
     // The spells of the active ranks in effect: spell id -> (aa_id, rank).  Only the rank in effect has its spell, so a lower rank's spell is
@@ -228,6 +228,18 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         ++takenBack;
     }
     uint32 granted = GrantWantedAASpells(player, state, wanted);
+
+    // 36-X6: a toggle aura whose rank is not in effect comes off.  The take-back above cannot see all of them: a login and a class switch rebuild
+    // GrantedSpellIDs for the classes seated now, while an aura saved or parked with its toggle on comes back by itself.  The toggles' readers test the
+    // aura alone, so this pass is what keeps them right
+    for (uint32 toggleSpellID : Catalog.ToggleSpellIDs)
+    {
+        if (wanted.count(toggleSpellID) != 0 || player->HasAura(toggleSpellID) == false)
+            continue;
+        player->RemoveAurasDueToSpell(toggleSpellID);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: toggle aura {} taken off (its rank is not in effect)", player->GetName(),
+            player->GetGUID().GetCounter(), why, toggleSpellID);
+    }
 
     // Carriers (D1627, 13.L5): every carrier of the catalog, so one whose sum fell to 0 (a reset, a held rank, a class unseated) comes off.
     // The aura there: its amount changed on effect 0; absent: added once, then the amount; a sum of 0: taken off.  The custom amount is kept

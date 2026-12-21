@@ -73,6 +73,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 
 #include <algorithm>
@@ -469,6 +470,9 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigWorldScale = (float)atof(value.c_str());
             // Research 36-X3: the Meta keystone mechanics' numbers and spell ids, for the core's MWMetaMechanics registry (EverQuest_MetaMechanics.cpp)
             else if (EverQuestMeta->HandleSystemConfigRow(key, value) == true)
+                continue;
+            // Research 36-X6: the hand-built EverQuest AAs' numbers and Ranger's Reflex's spell id (EverQuest_AltAdvancementHandBuilt.cpp)
+            else if (EverQuestAA->HandleSystemConfigRow(key, value) == true)
                 continue;
             else
             {

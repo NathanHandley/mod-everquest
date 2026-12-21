@@ -101,6 +101,8 @@ void EverQuestAAMod::MarkUnhandledAbilities()
         if (ability.Kind == EQ_AA_KIND_ACTIVE_SCRIPT)
             handled = false;    // No active-script handler yet (Area Taunt: group C; Dire Charm has no data, 34-A9)
         ability.NotYetAvailable = rows == 0 || handled == false;
+        if (IsHandBuiltScriptHandled(ability.ID) == true)
+            ability.NotYetAvailable = false;    // 36-X6: Shadow Exchange is its button alone, with no effect row
         if (ability.NotYetAvailable == false)
         {
             ++Catalog.ScriptHandledCount;

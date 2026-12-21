@@ -25,6 +25,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <mutex>
@@ -97,13 +98,10 @@ namespace
         return 0;
     }
 
-    // The Wizard toggle is read off the caster, and the toggle code already takes it away from anyone who is no longer a Wizard
+    // The Wizard's AA toggle (64003, 36-X6) is read off the caster, and the AA refresh takes it away from anyone whose rank is no longer in effect
     bool IsIntensifiedSkyfallOnForCaster(Unit* caster)
     {
-        if (caster == nullptr || caster->IsPlayer() == false || EverQuest->IsClassAuraSystemEnabled() == false)
-            return false;
-        uint32 skyfallSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_WIZARD_INTENSIFIED_SKYFALL);
-        return skyfallSpellID != 0 && caster->HasAura(skyfallSpellID) == true;
+        return EverQuestAA->IsIntensifiedSkyfallOn(caster);
     }
 
     // The same range test Spell::CheckRange puts a triggered wave through (strict, since triggered casts are checked at prepare)

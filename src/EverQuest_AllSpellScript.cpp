@@ -82,6 +82,9 @@ public:
 
         // Class auras: the Ranger's Focus lets ranged attacks be made in melee
         EverQuest->HandleClassAuraRangerFocusIgnoreMinRange(spell, ignoreMinRange);
+
+        // Research 36-X6: the same for the EverQuest AA Ranger's Focus
+        EverQuestAA->HandleRangersFocusIgnoreMinRange(spell, ignoreMinRange);
     }
 
     // Research 36-X3 (D1729): Desperate Casting, a harmful ability below the health threshold costs no power and no runes
@@ -130,6 +133,11 @@ public:
 
         // Crouch is a toggle, and nothing else can be cast while crouched
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCrouchOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
+            return;
+
+        // Research 36-X6: the hand-built EverQuest AAs.  Casting Ranger's Focus or Intensified Skyfall while it is up turns it off (after Crouch's refusal, which
+        // must not take it off), and Shadow Exchange needs a pet in reach
+        if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->HandleHandBuiltCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
         // Class auras: the Ranger's Focus and the Shaman's Warspirit are toggles, so casting one while it is up turns it off
@@ -592,6 +600,10 @@ public:
         // EverQuest AA (34-A5 group C): Bash casts are counted, and Rapid Feign shortens the cooldown the core just started
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
+
+        // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->HandleHandBuiltCast(caster->ToPlayer(), spellInfo->Id);
 
         // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
