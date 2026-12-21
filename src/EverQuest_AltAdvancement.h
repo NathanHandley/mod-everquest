@@ -291,6 +291,9 @@ public:
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
     std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
     std::map<uint16, int32> ScriptValues;            // 34-A5 (D1629): per handled SPA, the sum over the ranks in effect, rebuilt by RefreshAAEffects
+    // 34-A5 group D: SPA 260 (Instrument Mastery, Singing Mastery) per instrument type (the row's base2: 23 wind, 24 string, 25 brass,
+    // 26 percussion, 50 singing), never in ScriptValues, where the types would sum into a value no song has
+    std::map<int32, int32> InstrumentValues;
     uint32 RegenTimerMS = 0;                         // 34-A5 group A: time toward the next regeneration tick
     uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
     int32 LastRegenHealth = 0;
@@ -501,9 +504,20 @@ public:
     static bool IsSpellAHealForModifierCarrier(SpellInfo const* spellInfo);
     // The player's script value of a handled SPA (the sum over the ranks in effect), 0 while AA is off or the state is not loaded
     int32 GetPlayerScriptValue(Player* player, uint16 spa);
+    // 34-A5 group D: the player's SPA 260 value for one instrument type (EQ_AA_INSTRUMENT_TYPE_*), 0 while AA is off or the state is not loaded
+    int32 GetPlayerInstrumentValue(Player* player, int32 instrumentType);
+    // 34-A5 group D (Bard).  Each reads the caster's AA only for a player, and the song ones only for a bard song or what its pulses cast:
+    // Instrument Mastery and Singing Mastery added to a song's boost (CalculateSpellFocusBoostValue), Extended Notes' area song radius,
+    // and Jam Fest's levels for a song's level-scaled duration and amounts (Lane Core's C2: never another spell)
+    int32 GetAAInstrumentBoost(Unit* caster, uint32 focusBoostType, bool instrumentPlayed);
+    uint32 GetAASongRadius(Unit* caster, uint32 radius);
+    uint8 GetAASongLevels(Unit* caster, uint32 spellID);
+    int32 GetAASongLevelAmount(Unit* caster, SpellInfo const* spellInfo, uint8 effectIndex);
     // OnPlayerUpdate (the player's map thread): group A's regeneration tick
     void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
     void BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
+    // 34-A5 group D (.eqaa song): a spell's song boost, area radius and Jam Fest levels for the player, and the same for what its pulses cast
+    void BuildSongLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
     // 34-A5 group C (EverQuest_AltAdvancementCombat.cpp)
     static bool IsMeleeScriptSPA(uint16 spa);
     void ApplyAAMeleeScripts(Unit* attacker, Unit* target, WeaponAttackType attackType, uint32& damage);
@@ -540,6 +554,15 @@ public:
 
 // 34-A5 group B: Improved Reclaim Energy (SPA 241), the most mana a Reclaim Energy gives back, % of the summon's cost; read by ReclaimPetForPlayer
 #define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
+// 34-A5 group D (Bard): SPA 260 per instrument type (base2), SPA 270 song range percent, SPA 272 song levels
+#define EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD 260
+#define EQ_AA_SPA_SCRIPT_SONG_RANGE 270
+#define EQ_AA_SPA_SCRIPT_SONG_LEVELS 272
+#define EQ_AA_INSTRUMENT_TYPE_WIND 23
+#define EQ_AA_INSTRUMENT_TYPE_STRING 24
+#define EQ_AA_INSTRUMENT_TYPE_BRASS 25
+#define EQ_AA_INSTRUMENT_TYPE_PERCUSSION 26
+#define EQ_AA_INSTRUMENT_TYPE_SINGING 50
 // 34-A5 group B: Healing Gift (SPA 274), crit chance on heals, a spell modifier carrier the module aims (IsHealOnlyModifierCarrier)
 #define EQ_AA_SPA_HEAL_CRIT_CHANCE 274
 // 34-A5 group C (EverQuest_AltAdvancementCombat.cpp): the melee and combat skill script SPAs

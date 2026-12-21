@@ -137,6 +137,7 @@ public:
             { "focus", HandleEQAAFocusCommand, SEC_GAMEMASTER, Console::No },
             { "script", HandleEQAAScriptCommand, SEC_GAMEMASTER, Console::No },
             { "crit", HandleEQAACritCommand, SEC_GAMEMASTER, Console::No },
+            { "song", HandleEQAASongCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -260,6 +261,23 @@ public:
         {
             handler->SendSysMessage(line);
             LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa crit: {}", line);
+        }
+        return true;
+    }
+
+    // 34-A5 group D: .eqaa song <spell> [name]: the spell's song boost, area radius and Jam Fest levels for the character, and the same for what
+    // its pulses cast.  Logged at INFO too
+    static bool HandleEQAASongCommand(ChatHandler* handler, uint32 spellID, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildSongLines(targetPlayer, spellID, lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa song: {}", line);
         }
         return true;
     }

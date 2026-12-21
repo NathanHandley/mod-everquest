@@ -303,7 +303,8 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
         {
             spellLevel = GetSpellLevelForPlayerEQClasses(player, spellInfo, spellData);
             if (spellData.AuraDurationMaxInMS != 0)
-                durationAtCasterLevel = GetEQSpellAuraDurationInMSForLevel(spellData, GetLevelForEQRules(player));
+                durationAtCasterLevel = GetEQSpellAuraDurationInMSForLevel(spellData,
+                    uint8(std::min<uint32>(uint32(GetLevelForEQRules(player)) + EverQuestAA->GetAASongLevels(player, spellInfo->Id), 255)));   // 34-A5 group D: as the aura's own
             else
                 durationAtCasterLevel = spellInfo->GetMaxDuration();
             hasSpellLimitValues = true;

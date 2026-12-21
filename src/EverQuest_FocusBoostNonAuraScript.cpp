@@ -19,6 +19,7 @@
 #include "SpellScript.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -54,15 +55,21 @@ class EverQuest_FocusBoostNonAuraScript: public SpellScript
         }
 
         uint32 boostPercent = EverQuest->CalculateSpellFocusBoostValue(caster, spellID);
+        // 34-A5 group D: Jam Fest's levels on a song's level-scaled amount, before the boost (0 for every spell but a song with the AA)
+        int32 songLevelAmount = EverQuestAA->GetAASongLevelAmount(caster, GetSpellInfo(), uint8(effIndex));
         if (effect == SPELL_EFFECT_HEAL)
         {
             int32 healAmount = GetHitHeal();
+            if (healAmount != 0)
+                healAmount += songLevelAmount;
             if (healAmount != 0)
                 SetHitHeal(int32(std::ceil((float)healAmount * (1.0f + (float)boostPercent / 100.0f))));
         }
         else
         {
             int32 damageAmount = GetHitDamage();
+            if (damageAmount != 0)
+                damageAmount += songLevelAmount;
             if (damageAmount != 0)
                 SetHitDamage(int32(std::ceil((float)damageAmount * (1.0f + (float)boostPercent / 100.0f))));
         }

@@ -32,6 +32,7 @@
 
 #include "EverQuest.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -492,7 +493,8 @@ public:
             maxDuration = curSpell.AuraDurationMaxInMS;
             return;
         }
-        uint8 casterLevel = EverQuest->GetLevelForEQRules(caster);
+        // 34-A5 group D: Jam Fest's levels for a bard song or its pulses (0 for any other spell, Lane Core's C2)
+        uint8 casterLevel = uint8(std::min<uint32>(uint32(EverQuest->GetLevelForEQRules(caster)) + EverQuestAA->GetAASongLevels(caster, spellID), 255));
         if (casterLevel < curSpell.AuraDurationCalcMinLevel)
         {
             maxDuration = curSpell.AuraDurationBaseInMS;

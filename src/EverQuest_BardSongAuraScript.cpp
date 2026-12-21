@@ -27,6 +27,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -255,7 +256,7 @@ class EverQuest_BardSongAuraScript: public AuraScript
         }
 
         // Grab valid targets
-        uint32 radius = curSpell.PeriodicAuraSpellRadius;
+        uint32 radius = EverQuestAA->GetAASongRadius(caster, curSpell.PeriodicAuraSpellRadius);   // 34-A5 group D: Extended Notes
         list<Unit*> validTargets = GetTargets(caster, targetType, radius);
         uint32 effectSpellID = curSpell.PeriodicAuraSpellID;
 
