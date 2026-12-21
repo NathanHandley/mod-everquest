@@ -1987,35 +1987,6 @@ void EverQuestMod::ApplyClassAuraCastAdjustmentsOnCheckCast(Player* player, Spel
     ApplyCastSpeedHelperToPlayer(player, helperSpellID, castTimeMultiplier);
 }
 
-void EverQuestMod::ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier)
-{
-    if (helperSpellID == 0)
-        return;
-    if (castTimeMultiplier <= 0.0f || std::fabs(castTimeMultiplier - 1.0f) < 0.001f)
-        return;
-    SpellInfo const* helperSpellInfo = sSpellMgr->GetSpellInfo(helperSpellID);
-    if (helperSpellInfo == nullptr)
-        return;
-
-    // The helper's amounts are handed in at creation, found by effect type so the converter's effect order is not assumed.  Any cost modifier effect the helper carries is left at zero,
-    // since the cast being prepared has already been priced
-    int32 baseAmounts[MAX_SPELL_EFFECTS] = { 0, 0, 0 };
-    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
-    {
-        if (helperSpellInfo->Effects[i].ApplyAuraName == SPELL_AURA_MOD_CASTING_SPEED_NOT_STACK)
-        {
-            // A positive amount divides the cast speed and a negative one multiplies it (Unit::ApplyCastTimePercentMod), so each direction has its own formula
-            if (castTimeMultiplier < 1.0f)
-                baseAmounts[i] = (int32)std::lround(100.0f * ((1.0f / castTimeMultiplier) - 1.0f));
-            else
-                baseAmounts[i] = -(int32)std::lround(100.0f * (castTimeMultiplier - 1.0f));
-        }
-    }
-    Aura* helperAura = Aura::TryRefreshStackOrCreate(helperSpellInfo, MAX_EFFECT_MASK, player, player, baseAmounts);
-    if (helperAura != nullptr)
-        helperAura->ApplyForTargets();
-}
-
 void EverQuestMod::FinishClassAuraCastAdjustmentsOnPrepare(Player* player, Spell* spell)
 {
     if (player == nullptr || spell == nullptr)

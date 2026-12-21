@@ -153,14 +153,15 @@ public:
             spellIds.insert(spellID);
     }
 
-    // MW-DEV stage 6 chunk 6.5 (D105): the class auras the module works out from what the character has (EQ_CLASSAURA_MOD_OWNED_TYPES), which are no
-    // class combination's: the engine drops them at a switch and HandleNorrathClassSwitchEndedForPlayer's refresh (ReapplyClassAurasForPlayer) puts the
-    // right ones back.  Startup data; any thread
+    // MW-DEV stage 6 chunk 6.5 (D105): the auras the module works out from what the character has, which are no class combination's: the engine
+    // drops them at a switch and HandleNorrathClassSwitchEndedForPlayer's refresh puts the right ones back.  Startup data; any thread
     void AddClassSwitchDerivedAuras(std::unordered_set<uint32>& spellIds) const override
     {
         if (EverQuest->IsEnabled == false)
             return;
-        EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
+        // Research 36-X2: the cast speed helper (EverQuest_CastAdjustments.cpp), the only one left of the class auras the module owned outright
+        if (EverQuest->ConfigSystemCastSpeedHelperSpellID != 0)
+            spellIds.insert(EverQuest->ConfigSystemCastSpeedHelperSpellID);
         // Research 34 (34-A3 C4, D1624): the EverQuest AA carriers are derived too: never parked, put back at the switch end
         EverQuestAA->AddCarrierSpellIDs(spellIds);
         // Research 36-X3: the Meta keystone mechanics' carriers, the Lucky Strike ready buff and the Desperate Casting marker follow the vector, not the combination

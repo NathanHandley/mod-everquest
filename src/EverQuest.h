@@ -623,6 +623,7 @@ enum EverQuestLossOfControlCategory
 #define EQ_TRACKING_SCAN_MIN_INTERVAL_MS            2000    // Minimum time between track scans for one player (guards against command spam)
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
+#define EQ_PLAYER_CUSTOMDATA_GAMEFORM               "EQGameForm"    // Research 36-X2 (EverQuestPlayerGameFormState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
@@ -1457,12 +1458,18 @@ public:
     uint8 EyeColor = 0; // The skin byte
 };
 
+// Research 36-X2: moved out of EverQuestPlayerClassAuraState, so the class aura removal does not take the Adventurer's form flag with it
+class EverQuestPlayerGameFormState : public DataMap::Base
+{
+public:
+    bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
+};
+
 class EverQuestPlayerClassAuraState : public DataMap::Base
 {
 public:
     uint32 GearRefreshTimerMS = 0;
     uint32 ManaCheckTimerMS = 0;
-    bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
     bool WasMoving = false;
     uint32 MovingAccumulatedMS = 0;
     uint32 StillAccumulatedMS = 0;
@@ -2215,6 +2222,8 @@ public:
     uint32 ConfigSystemHearthstoneTetherSpellID;
     uint32 ConfigSystemPriestOfDiscordPortalCooldownSpellID;
     uint32 ConfigSystemClassChangeSpellID = 0;
+    uint32 ConfigSystemCastSpeedHelperSpellID = 0;      // Research 36-X2 (D1741): the cast speed helper aura (EverQuest_CastAdjustments.cpp)
+    uint32 ConfigSystemVahShirInstinctsSpellID = 0;     // Research 36-X2 (D1741): the Vah Shir racial passive
     bool ConfigSystemClassAuraEnabled = false;
     uint32 ConfigSystemClassAuraSpellIDs[EQ_CLASSAURA_SPELL_TYPE_COUNT] = { 0 };
     uint32 ConfigSystemClassAuraSpellIDMin = 0;
@@ -2877,6 +2886,14 @@ public:
     void RefreshBearFormArmorShiftForPlayer(Player* player);
     void ClearBearFormArmorShiftForPlayer(ObjectGuid playerGUID);
 
+    // EQ cast time: the worn cast time focus, the bard song rule and the cast speed helper (EverQuest_CastAdjustments.cpp; research 36-X2)
+    void ApplyEQCastTimeOnCheckCast(Player* player, Spell* spell, bool strict);
+    void ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier);
+    void FinishEQCastTimeOnPrepare(Player* player, Spell* spell);
+    void HandleEQCastTimeOnCancel(Player* player, Spell* spell);
+    void ClearEQCastTimeForPlayer(Player* player);
+    void HandleEQCastTimeOnCast(Player* player, Spell* spell);
+
     // EQ Class Auras (EverQuest_ClassAuras.cpp)
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
@@ -2942,7 +2959,6 @@ public:
     Pet* GetClassAuraMagicianDetonatePet(Player* player);
     void DoClassAuraMagicianDetonateSummoned(Player* player);
     void ApplyClassAuraCastAdjustmentsOnCheckCast(Player* player, Spell* spell, bool strict);
-    void ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier);
     void FinishClassAuraCastAdjustmentsOnPrepare(Player* player, Spell* spell);
     void HandleClassAuraSpellCastCancel(Player* player, Spell* spell);
     void ClearClassAuraCastAdjustmentsForPlayer(Player* player);

@@ -1351,7 +1351,7 @@ public:
         }
 
         // Vah Shir Instincts go with the people, which a race change can move a character into or out of
-        uint32 vahShirInstinctsSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS);
+        uint32 vahShirInstinctsSpellID = EverQuest->ConfigSystemVahShirInstinctsSpellID;
         if (vahShirInstinctsSpellID != 0 && EverQuest->HasStartDataForPlayer(player, player->getRace()) == true)
         {
             bool isVahShir = EverQuest->GetPlayerCreateInfoForPlayer(player).StartOption == EQ_START_OPTION_SHAR_VAHL;
@@ -1449,8 +1449,8 @@ public:
         // A saved bear/dire bear form comes back with the character, and armor is rebuilt from scratch on login
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
-        // Rebuild the EQ class auras from what the character knows and wears
-        EverQuest->ReapplyClassAurasForPlayer(player);
+        // A saved cast speed helper and the instant flag start clean
+        EverQuest->ClearEQCastTimeForPlayer(player);
     }
 
     // MW-DEV stage 6 (chunk 6.2): the core's learned class spells changed in the world (a gated spell unlocked by a level, learned, unlearned, or taken
@@ -1596,8 +1596,8 @@ public:
         // Stop tracking any bear form armor shift
         EverQuest->ClearBearFormArmorShiftForPlayer(player->GetGUID());
 
-        // Drop the class aura cast helper and per-player state
-        EverQuest->ClearClassAuraStateForPlayer(player);
+        // Drop the cast speed helper
+        EverQuest->ClearEQCastTimeForPlayer(player);
 
         // Drop any cross-zone summon that never got picked up, so it cannot fire on a later login
         EverQuest->ClearPendingSummonRequestForPlayer(player->GetGUID());
