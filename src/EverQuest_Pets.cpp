@@ -572,6 +572,10 @@ void EverQuestMod::TryResummonTemporaryUnsummonedEQClassPets(Player* player)
         if (petNumber == 0 || player->GetClassPet(bucket) != nullptr)
             continue;
 
+        // A held pet left behind out of range waits for the core's next trigger (a dismount, a teleport), as a held Warcraft pet does
+        if (player->GetTempUnsummonedPet(bucket).waitsForTrigger == true)
+            continue;
+
         // Its row: the current pet (the focused class's), else a held class's (a hold can move the focused row into ClassPets)
         uint32 creatureTemplateID = 0;
         if (petStable->CurrentPet.has_value() == true && petStable->CurrentPet->PetNumber == petNumber)
