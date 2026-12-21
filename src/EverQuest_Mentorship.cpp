@@ -515,8 +515,9 @@ void EverQuestMod::GetHunterPetToRestoreAfterMentorshipForPlayer(Player* player,
     if (player == nullptr)
         return;
 
-    // A summoned pet is the one about to be dragged down, so it is the one to remember.  Only a hunter pet carries a level of its own, since a summoned pet is always handed the owner's
-    Pet* pet = player->GetPet();
+    // A summoned pet is the one about to be dragged down, so it is the one to remember.  Only a hunter pet carries a level of its own, since a summoned pet is always handed the owner's.
+    // 24-P6 EQ (row 18): the live hunter pet, focused or held (with class pets off, or no WoW Hunter seated, the one pet as before)
+    Pet* pet = player->GetHunterClassPet();
     if (pet != nullptr && pet->getPetType() == HUNTER_PET && pet->GetCharmInfo() != nullptr && pet->GetCharmInfo()->GetPetNumber() != 0)
     {
         outPetNumber = pet->GetCharmInfo()->GetPetNumber();
@@ -524,21 +525,13 @@ void EverQuestMod::GetHunterPetToRestoreAfterMentorshipForPlayer(Player* player,
         return;
     }
 
-    // Nothing out, so the pet a call would bring back is the one that gets dragged down the moment it is summoned
-    PetStable* petStable = player->GetPetStable();
-    if (petStable == nullptr)
-        return;
-    if (petStable->CurrentPet.has_value() == true && petStable->CurrentPet->Type == HUNTER_PET && petStable->CurrentPet->PetNumber != 0)
+    // Nothing out, so the pet a call would bring back is the one that gets dragged down the moment it is summoned: the current pet if it is a hunter pet,
+    // then the held hunter pet's row (ClassPets, always empty with class pets off), then the one unslotted hunter pet (Player::FindHunterPetInfo)
+    PetStable::PetInfo const* hunterPetInfo = player->FindHunterPetInfo();
+    if (hunterPetInfo != nullptr && hunterPetInfo->PetNumber != 0)
     {
-        outPetNumber = petStable->CurrentPet->PetNumber;
-        outPetLevel = petStable->CurrentPet->Level;
-        return;
-    }
-    PetStable::PetInfo const* unslottedHunterPet = petStable->GetUnslottedHunterPet();
-    if (unslottedHunterPet != nullptr && unslottedHunterPet->PetNumber != 0)
-    {
-        outPetNumber = unslottedHunterPet->PetNumber;
-        outPetLevel = unslottedHunterPet->Level;
+        outPetNumber = hunterPetInfo->PetNumber;
+        outPetLevel = hunterPetInfo->Level;
     }
 }
 
@@ -553,10 +546,12 @@ void EverQuestMod::RestorePetLevelAfterMentorshipForPlayer(Player* player, uint3
     if (targetLevel == 0)
         return;
 
-    // Out right now, so the live pet is what has to move.  Pet::SavePetToDB writes both the row and the stable entry
-    Pet* pet = player->GetPet();
-    if (pet != nullptr && pet->GetCharmInfo() != nullptr && pet->GetCharmInfo()->GetPetNumber() == petNumber)
+    // Out right now, so the live pet is what has to move.  Pet::SavePetToDB writes both the row and the stable entry.  24-P6 EQ (row 18): any live class pet,
+    // a held one too (its save keeps its held row); with class pets off the one pet, as before
+    for (Pet* pet : player->GetClassPetsOrPet())
     {
+        if (pet->GetCharmInfo() == nullptr || pet->GetCharmInfo()->GetPetNumber() != petNumber)
+            continue;
         if (pet->GetLevel() >= targetLevel)
             return;
         pet->GivePetLevel(targetLevel);
@@ -589,6 +584,17 @@ void EverQuestMod::RestorePetLevelAfterMentorshipForPlayer(Player* player, uint3
                 if (unslottedPetInfo.PetNumber != petNumber)
                     continue;
                 petInfo = &unslottedPetInfo;
+                break;
+            }
+        }
+        // 24-P6 EQ (row 18): a held pet put away (ClassPets, always empty with class pets off)
+        if (petInfo == nullptr)
+        {
+            for (PetStable::PetInfo& classPetInfo : petStable->ClassPets)
+            {
+                if (classPetInfo.PetNumber != petNumber)
+                    continue;
+                petInfo = &classPetInfo;
                 break;
             }
         }

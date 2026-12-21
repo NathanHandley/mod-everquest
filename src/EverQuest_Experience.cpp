@@ -1086,10 +1086,11 @@ void EverQuestMod::RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLev
         player->SetClassTalentHoldLevel(oldLevel);
 
     // Pet::SynchronizeLevelWithOwner pulls a hunter pet down to its owner's level, either right away or whenever it is next called, and Pet::InitTalentForLevel then wipes its talents the same way.
-    // The pet is normally not out at a spirit release, so the stable is where its level is found
-    Pet* pet = player->GetPet();
-    if (pet != nullptr && pet->getPetType() == HUNTER_PET && pet->GetCharmInfo() != nullptr)
-        RecordDeathPetTalentLevelForPlayer(player, pet->GetCharmInfo()->GetPetNumber(), pet->GetLevel(), newLevel);
+    // The pet is normally not out at a spirit release, so the stable is where its level is found.  24-P6 EQ (row 17): every live class pet, a held one
+    // too (with class pets off that is the one pet, as before), and the held pets' rows (ClassPets, always empty with class pets off)
+    for (Pet* pet : player->GetClassPetsOrPet())
+        if (pet->getPetType() == HUNTER_PET && pet->GetCharmInfo() != nullptr)
+            RecordDeathPetTalentLevelForPlayer(player, pet->GetCharmInfo()->GetPetNumber(), pet->GetLevel(), newLevel);
 
     PetStable* petStable = player->GetPetStable();
     if (petStable == nullptr)
@@ -1105,6 +1106,11 @@ void EverQuestMod::RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLev
     {
         if (unslottedPetInfo.Type == HUNTER_PET)
             RecordDeathPetTalentLevelForPlayer(player, unslottedPetInfo.PetNumber, unslottedPetInfo.Level, newLevel);
+    }
+    for (PetStable::PetInfo const& classPetInfo : petStable->ClassPets)
+    {
+        if (classPetInfo.Type == HUNTER_PET)
+            RecordDeathPetTalentLevelForPlayer(player, classPetInfo.PetNumber, classPetInfo.Level, newLevel);
     }
 }
 
