@@ -195,6 +195,13 @@ void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInf
 {
     // 24-P6: the pet the spell means, the casting class's own even when another class's pet is focused (GetPetForSpell; key 0: GetPet())
     Pet* pet = player->GetPetForSpell(spellInfo);
+    // The caster's own pet of no class (a sourceless pet spell's) is still taken when the casting class has none out; another class's never is
+    if (pet == nullptr)
+    {
+        Pet* focusedPet = player->GetPet();
+        if (focusedPet != nullptr && player->BucketForMinion(focusedPet) == MW_PET_BUCKET_CHARACTER)
+            pet = focusedPet;
+    }
     if (pet == nullptr || pet->IsAlive() == false || pet->getPetType() != SUMMON_PET)
         return;
 
