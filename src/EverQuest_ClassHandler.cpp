@@ -94,6 +94,14 @@ public:
         return false;
     }
 
+    // 29-L C4b (PLAN-29L 2.17): the Ability Link's question.  With .eqmovecast off, moving breaks a movement-cast spell, an EverQuest one or a stock
+    // class cast, so it breaks a joint cast it is part of too (CancelMovementCastForMovingPlayer does it for the cast in progress)
+    bool IsCastStoppedByMovement(Player const* player, SpellInfo const* spell) const override
+    {
+        return EverQuest->IsEnabled == true && player != nullptr && spell != nullptr && EverQuest->IsMovementCastSpell(spell->Id) == true
+            && EverQuest->IsMoveWhileCastingEnabledForPlayer(player) == false;
+    }
+
     bool ClassOwnsSkill(uint16 classId, uint32 skillId) const override
     {
         if (classId == 0 || classId > 32)

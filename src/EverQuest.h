@@ -2690,6 +2690,7 @@ public:
     void LoadSpellMovementCastSnareData();
     bool IsMovementCastSpell(uint32 spellID);
     bool IsMovementCastSnareSpell(uint32 spellID);
+    bool IsMovementCastInProgress(Spell const* spell); // The cast's own spell or, for an Ability Link's joint cast, its partner is a movement-cast one
     Spell* GetActiveMovementCastSpellForPlayer(Player* player);
     bool IsMovementCastStartBlockedForPlayer(Player* player, Spell* spell);
     void CancelMovementCastForJumpingPlayer(Player* player);
@@ -3451,7 +3452,7 @@ public:
     void SetMoveWhileCastingForPlayer(Player* player, bool moveWhileCasting);
     void SaveMoveWhileCastingForPlayer(Player* player);
     void RefreshMoveWhileCastingStateForPlayer(Player* player);
-    bool IsMoveWhileCastingEnabledForPlayer(Player* player);
+    bool IsMoveWhileCastingEnabledForPlayer(Player const* player);
     bool GetMountInertiaForPlayer(Player* player);
     void SetMountInertiaForPlayer(Player* player, bool mountInertia);
     void SaveMountInertiaForPlayer(Player* player);
