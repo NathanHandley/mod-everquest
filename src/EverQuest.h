@@ -3146,7 +3146,7 @@ public:
     bool IsDestroySpellBlockedByTarget(SpellInfo const* spellInfo, Unit* target);
     bool HandleDestroySpellHit(Spell* spell, Unit* target);
     void ShadowStepPlayer(Player* player);
-    void ReclaimPetForPlayer(Player* player);
+    void ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo);
     void UpdateEQMountRulesForPlayer(Player* player);
     void LoadTrapData();
     void UpdateTrapsForPlayer(Player* player, uint32 diffInMS);

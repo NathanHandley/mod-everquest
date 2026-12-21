@@ -191,9 +191,10 @@ void EverQuestMod::ShadowStepPlayer(Player* player)
         player->NearTeleportTo(x, y, z, player->GetOrientation());
 }
 
-void EverQuestMod::ReclaimPetForPlayer(Player* player)
+void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo)
 {
-    Pet* pet = player->GetPet();
+    // 24-P6: the pet the spell means, the casting class's own even when another class's pet is focused (GetPetForSpell; key 0: GetPet())
+    Pet* pet = player->GetPetForSpell(spellInfo);
     if (pet == nullptr || pet->IsAlive() == false || pet->getPetType() != SUMMON_PET)
         return;
 
