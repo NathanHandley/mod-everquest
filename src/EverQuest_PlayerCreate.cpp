@@ -36,6 +36,7 @@
 #include "LFGMgr.h"
 #include "LootMgr.h"
 #include "Mail.h"
+#include "MWCharacterService.h"
 #include "MWClasses.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
@@ -1474,4 +1475,67 @@ bool EverQuestMod::WereFirstLoginStartItemsGivenForPlayer(Player* player, uint8 
 void EverQuestMod::ClearFirstLoginStartItemsForPlayer(Player* player)
 {
     player->CustomData.Erase(EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS);
+}
+
+// MW-DEV 18.27a2 (BUILD-PLAN-27a2; Lane Core and Lane CoH APPROVED): EverQuest's section of the character service's state answer, so the glue can
+// prefill a Full reset with what is stored.  Section 16 (the Integrator's Q-D5), version 1, 14 bytes:
+//   u8 version, u8 flags (EQ_STATE_FLAG_*), then the create bytes' fields in their order (u8 eqRace, startChoice, secondClass, face, hairStyle,
+//   hairColor, facialHair, eyeColor), u8 startOption, u8 eqStartClass, u16 homebindZoneId (0 when not bound in Norrath)
+// No settings row: flags 0 and zeros (the module is on, nothing is stored).  eqRace 0 is resolved from the guise item as the rest of the module does
+// (Lane CoH M1).  The read: one primary-key lookup, blocking, on the world thread holding no module lock, once per op 0 request (Lane Core Q-A1, on
+// mod-rowow's terms for its list read; moves to the holder's phase 1 once the core lets a module add a statement)
+void EverQuestMod::AppendCharacterServiceState(ObjectGuid guid, std::vector<MWStateSection>& sections)
+{
+    uint32 const startMSTime = getMSTime();
+    uint32 const lowGuid = guid.GetCounter();
+    MWStateSection section;
+    section.id = EQ_STATE_SECTION_ID;
+    section.bytes.assign(EQ_STATE_SECTION_SIZE, 0);
+    section.bytes[0] = EQ_STATE_SECTION_VERSION;
+    uint32 rows = 0;
+    if (QueryResult result = CharacterDatabase.Query("SELECT `eqRace`, `eqStartChoice`, `eqStartSecondClass`, `illusionFaceId`, `eqHairStyle`, `eqHairColor`, "
+        "`eqFacialHair`, `eqEyeColor`, `startOption`, `eqStartClass`, `homebindMapId`, `homebindZoneId`, `issuedIllusionItemId` "
+        "FROM `mod_everquest_character_settings` WHERE `guid` = {}", lowGuid))
+    {
+        rows = 1;
+        Field* fields = result->Fetch();
+        uint8 flags = EQ_STATE_FLAG_ROW;
+        uint32 eqRaceID = fields[0].Get<uint16>();
+        if (eqRaceID == 0)
+        {
+            eqRaceID = GetEQRaceIDForGuiseItem(fields[12].Get<uint32>());
+            if (eqRaceID != 0)
+                flags |= EQ_STATE_FLAG_RACE_FROM_GUISE;
+        }
+        // Lane CoH Q-A2: one byte each, as the create bytes; a stored value past a byte is sent as 0 with one ERROR, never cut
+        auto asByte = [lowGuid](char const* column, int64 value) -> uint8
+        {
+            if (value < 0 || value > 255)
+            {
+                LOG_ERROR("module.EverQuest", "EverQuestMod character {} state answer: {} {} does not fit a byte; sent as 0", lowGuid, column, value);
+                return 0;
+            }
+            return uint8(value);
+        };
+        bool const bound = !fields[10].IsNull();
+        if (bound)
+            flags |= EQ_STATE_FLAG_BOUND;
+        uint16 const zoneID = bound && !fields[11].IsNull() ? fields[11].Get<uint16>() : 0;
+        section.bytes[1] = flags;
+        section.bytes[2] = asByte("eqRace", eqRaceID);
+        section.bytes[3] = fields[1].Get<uint8>();
+        section.bytes[4] = fields[2].Get<uint8>();
+        section.bytes[5] = asByte("illusionFaceId", fields[3].Get<int32>());
+        section.bytes[6] = fields[4].Get<uint8>();
+        section.bytes[7] = fields[5].Get<uint8>();
+        section.bytes[8] = fields[6].Get<uint8>();
+        section.bytes[9] = fields[7].Get<uint8>();
+        section.bytes[10] = fields[8].Get<uint8>();
+        section.bytes[11] = fields[9].Get<uint8>();
+        section.bytes[12] = uint8(zoneID & 0xFF);
+        section.bytes[13] = uint8(zoneID >> 8);
+    }
+    sections.push_back(std::move(section));
+    LOG_DEBUG("module.EverQuest", "EverQuestMod character {} state answer: section {} from {} settings rows in {} ms", lowGuid, uint32(EQ_STATE_SECTION_ID), rows,
+        getMSTimeDiff(startMSTime, getMSTime()));
 }

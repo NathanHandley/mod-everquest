@@ -43,6 +43,8 @@
 #include <vector>
 #include <limits>
 
+struct MWStateSection;      // MW-DEV 18.27a2 (core Handlers/MWCharacterService.h)
+
 using namespace std;
 
 static uint32 ConfigMaxSkillIDCheck = 1000;         // The highest level of skill ID it will look for when doing copies
@@ -348,6 +350,13 @@ struct BuildValuesCachePosPointers;
 #define EQ_FACTION_ALIGNMENT_EVIL                   3
 #define EQ_PLAYER_CREATE_DATA_VERSION               2
 #define EQ_PLAYER_CREATE_DATA_SIZE                  9
+// MW-DEV 18.27a2: EverQuest's section of the character service's state answer (op 0 of MSG_MW_CHARACTER_SERVICE; SHARED: id 16, the Integrator's Q-D5)
+#define EQ_STATE_SECTION_ID                         16
+#define EQ_STATE_SECTION_VERSION                    1
+#define EQ_STATE_SECTION_SIZE                       14
+#define EQ_STATE_FLAG_ROW                           0x01    // a settings row exists
+#define EQ_STATE_FLAG_BOUND                         0x02    // bound in Norrath (homebindMapId not NULL)
+#define EQ_STATE_FLAG_RACE_FROM_GUISE               0x04    // eqRace was 0 and the race is the guise item's (Lane CoH M1)
 #define EQ_CHARACTER_ORIGIN_SIZE                    8 // Per character in the character list's block
 #define EQ_PLAYABLE_RACE_MASK                       1791 // Every WoW race a player can be
 #define EQ_RACE_VAH_SHIR                            130
@@ -3684,6 +3693,8 @@ public:
     bool ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vector<uint8> const& modData, std::string const& subject, std::string& reason);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
     void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans);
+    // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
+    void AppendCharacterServiceState(ObjectGuid guid, std::vector<MWStateSection>& sections);
     bool IsClassSetMadeAtCreate(Player* player) const;
     uint8 GetEQStartGateClassForPlayer(Player* player) const;
     // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at

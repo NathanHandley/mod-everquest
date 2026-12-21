@@ -1006,6 +1006,15 @@ public:
         EverQuest->AppendFullResetRows(guid, info, trans);
     }
 
+    // MW-DEV 18.27a2: section 16 of the state answer (phase 2 of 1D's seam; phase 1 is not used: a module has no prepared statement, Lane Core Q-A1)
+    void OnMWCharacterServiceState(MWCharacterServiceStateHolder const& /*holder*/, ObjectGuid guid, std::vector<MWStateSection>& sections) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCharacterServiceState(guid, sections);
+    }
+
     void OnPlayerCreate(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
