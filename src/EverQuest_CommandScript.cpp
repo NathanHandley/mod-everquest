@@ -113,6 +113,7 @@ public:
             { "info",        HandleMultiClassInfo,              SEC_PLAYER, Console::No },
             { "uiinfo",      HandleMultiClassUIInfo,            SEC_PLAYER, Console::No },
             { "poolspend",   HandleBonusPoolSpend,              SEC_PLAYER, Console::No },   // POOL-KEEP: as on Live, no UI
+            { "pool",        HandleBonusPoolShow,               SEC_PLAYER, Console::No },   // POOL-KEEP: the balance, nothing spent
         };
 
         static ChatCommandTable adventurerCommandTable =
@@ -1592,6 +1593,16 @@ public:
         EverQuest->SpendBonusPoolOnPrimaryForPlayer(player, message);
         handler->PSendSysMessage("{}", message);
         EverQuest->SendClassInfoAddonMessageToPlayer(player);   // as on Live (the experience bar); the pool fields stay 0|0
+        return true;
+    }
+
+    // POOL-KEEP (the Integrator's readout): the kept balance, with nothing spent
+    static bool HandleBonusPoolShow(ChatHandler* handler, const char* /*args*/)
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        handler->PSendSysMessage("{}", EverQuest->GetBonusPoolReadoutForPlayer(handler->GetPlayer()));
         return true;
     }
 

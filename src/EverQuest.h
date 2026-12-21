@@ -3501,6 +3501,8 @@ public:
     bool CanUseExperienceAtMaxForPlayer(Player const* player);
     // POOL-KEEP: `.class poolspend`; the experience spent (0 on a refusal); messageOut is the line for the player either way
     uint32 SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut);
+    // POOL-KEEP (the Integrator's readout): `.class pool`, the balance and where it can go, with nothing spent
+    std::string GetBonusPoolReadoutForPlayer(Player* player);
     // The Integrator's ruling (a) (EQ Bonus AA, 2026-12-15): the Primary's real level at its top (the server's max and its class's), not the LevelCap
     // park's reported cap, the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
     bool IsPrimaryAtRealTopForPlayer(Player* player);

@@ -728,6 +728,21 @@ std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, u
 // OnPlayerBeforeGetLevelForXPGain (no MW module uses it for levels); a level it gains reaches Meta Points through GiveLevel like any other.  The
 // balance is the controller cache's, read once (review M1); the row only ever goes down, by the conditional decrement, in one transaction with the
 // character save (and the AA state row for a spill).  Every refusal leaves the balance alone
+// POOL-KEEP (the Integrator's readout, 2026-12-21): the addon line's pool fields stay 0|0 (no UI), so `.class pool` tells the player what they hold.  It
+// reads the same per-login balance the spend lowers; it changes nothing
+std::string EverQuestMod::GetBonusPoolReadoutForPlayer(Player* player)
+{
+    uint32 const balance = GetOrLoadActivePlayerClassControllerData(player)->BonusPoolBalance;
+    if (balance == 0)
+        return "Your bonus experience pool is empty.";
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (player->GetClassSet().loaded == true && primary.IsSet() == true &&
+        (primary.cls.world == MW_WORLD_AZEROTH || primary.cls.world == MW_WORLD_NORRATH))
+        return Acore::StringFormat("Your bonus experience pool holds |cff4CFF00{}|r experience. .class poolspend applies up to a level of it to your |cff4CFF00{}|r.",
+            balance, sMWClassMgr->GetClassName(primary.cls));
+    return Acore::StringFormat("Your bonus experience pool holds |cff4CFF00{}|r experience. It can only be spent on an EverQuest or World of Warcraft Primary class.", balance);
+}
+
 uint32 EverQuestMod::SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut)
 {
     messageOut.clear();
