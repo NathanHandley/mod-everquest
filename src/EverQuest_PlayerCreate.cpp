@@ -1482,20 +1482,40 @@ void EverQuestMod::ClearFirstLoginStartItemsForPlayer(Player* player)
 //   u8 version, u8 flags (EQ_STATE_FLAG_*), then the create bytes' fields in their order (u8 eqRace, startChoice, secondClass, face, hairStyle,
 //   hairColor, facialHair, eyeColor), u8 startOption, u8 eqStartClass, u16 homebindZoneId (0 when not bound in Norrath)
 // No settings row: flags 0 and zeros (the module is on, nothing is stored).  eqRace 0 is resolved from the guise item as the rest of the module does
-// (Lane CoH M1).  The read: one primary-key lookup, blocking, on the world thread holding no module lock, once per op 0 request (Lane Core Q-A1, on
-// mod-rowow's terms for its list read; moves to the holder's phase 1 once the core lets a module add a statement)
-void EverQuestMod::AppendCharacterServiceState(ObjectGuid guid, std::vector<MWStateSection>& sections)
+// (Lane CoH M1).  The read: one primary-key lookup, in the service's one async read (CORE-MODSTMT; it was a blocking one on the world thread).  With its
+// statement not ready there is no section, so op 1's guard refuses rather than let defaults be written over what is stored
+namespace
 {
-    uint32 const startMSTime = getMSTime();
+    CharacterDatabaseStatements StateSettingsStatement = MW_MODULE_STATEMENT_NONE;
+}
+
+void EverQuestMod::RegisterCharacterStatements()
+{
+    StateSettingsStatement = RegisterMWModuleStatement("mod-everquest", "state settings", "SELECT `eqRace`, `eqStartChoice`, `eqStartSecondClass`, "
+        "`illusionFaceId`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`, `startOption`, `eqStartClass`, `homebindMapId`, `homebindZoneId`, "
+        "`issuedIllusionItemId` FROM `mod_everquest_character_settings` WHERE `guid` = ?", CONNECTION_ASYNC);
+}
+
+void EverQuestMod::AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid)
+{
+    if (IsMWModuleStatementReady(StateSettingsStatement) == false)
+        return;
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(StateSettingsStatement);
+    stmt->SetData(0, guid.GetCounter());
+    holder.AddModuleQuery(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID, stmt);
+}
+
+void EverQuestMod::AppendCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections)
+{
+    if (IsMWModuleStatementReady(StateSettingsStatement) == false)
+        return;
     uint32 const lowGuid = guid.GetCounter();
     MWStateSection section;
     section.id = EQ_STATE_SECTION_ID;
     section.bytes.assign(EQ_STATE_SECTION_SIZE, 0);
     section.bytes[0] = EQ_STATE_SECTION_VERSION;
     uint32 rows = 0;
-    if (QueryResult result = CharacterDatabase.Query("SELECT `eqRace`, `eqStartChoice`, `eqStartSecondClass`, `illusionFaceId`, `eqHairStyle`, `eqHairColor`, "
-        "`eqFacialHair`, `eqEyeColor`, `startOption`, `eqStartClass`, `homebindMapId`, `homebindZoneId`, `issuedIllusionItemId` "
-        "FROM `mod_everquest_character_settings` WHERE `guid` = {}", lowGuid))
+    if (PreparedQueryResult result = holder.GetModuleResult(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID))
     {
         rows = 1;
         Field* fields = result->Fetch();
@@ -1536,6 +1556,5 @@ void EverQuestMod::AppendCharacterServiceState(ObjectGuid guid, std::vector<MWSt
         section.bytes[13] = uint8(zoneID >> 8);
     }
     sections.push_back(std::move(section));
-    LOG_DEBUG("module.EverQuest", "EverQuestMod character {} state answer: section {} from {} settings rows in {} ms", lowGuid, uint32(EQ_STATE_SECTION_ID), rows,
-        getMSTimeDiff(startMSTime, getMSTime()));
+    LOG_DEBUG("module.EverQuest", "EverQuestMod character {} state answer: section {} from {} settings rows", lowGuid, uint32(EQ_STATE_SECTION_ID), rows);
 }

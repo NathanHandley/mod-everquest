@@ -43,6 +43,7 @@
 #include <vector>
 #include <limits>
 
+class MWCharacterServiceStateHolder; // CORE-MODSTMT (core Handlers/MWCharacterService.h)
 struct MWStateSection;      // MW-DEV 18.27a2 (core Handlers/MWCharacterService.h)
 
 using namespace std;
@@ -3625,7 +3626,9 @@ public:
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
     void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans);
     // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
-    void AppendCharacterServiceState(ObjectGuid guid, std::vector<MWStateSection>& sections);
+    static void RegisterCharacterStatements(); // CORE-MODSTMT: the module's prepared statements, from the loader (before the databases open)
+    void AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid);
+    void AppendCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections);
     bool IsClassSetMadeAtCreate(Player* player) const;
     uint8 GetEQStartGateClassForPlayer(Player* player) const;
     // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at

@@ -200,6 +200,7 @@ void AddEverQuestSpellEffectScripts();
 
 void Addmod_everquestScripts()
 {
+    EverQuestMod::RegisterCharacterStatements(); // CORE-MODSTMT: before the databases open
     AddEverQuestWorldScripts();
     AddEverQuestPlayerScripts();
     AddEverQuestUnitScripts();
