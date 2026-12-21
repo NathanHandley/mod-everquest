@@ -912,8 +912,14 @@ void EverQuestMod::OnEQRiposte(Player* holder, Unit* attacker)
         }
         LOG_DEBUG("module.EverQuest", "EQCombatSkill ReturnKick holder {} other {} chance {} roll {} -> {}{}", holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter(),
             returnKickChance, roll, isKicked == false ? "none" : (refusal == nullptr ? "kick" : "refused "), refusal != nullptr ? refusal : "");
+        // The kick is one of the module's swings too, so a holder it lands on rolls no Riposte against it (Lane Core's M1)
         if (isKicked == true && refusal == nullptr)
+        {
+            EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(holder);
+            state->InModuleSwing = true;
             holder->CastSpell(attacker, flyingKickSpellID, true);
+            state->InModuleSwing = false;
+        }
     }
 }
 
