@@ -45,6 +45,7 @@
 
 class MWCharacterServiceStateHolder; // CORE-MODSTMT (core Handlers/MWCharacterService.h)
 struct MWStateSection;      // MW-DEV 18.27a2 (core Handlers/MWCharacterService.h)
+struct MWOldWorldClasses;   // MW-DEV 18.27 old profiles (the same file)
 
 using namespace std;
 
@@ -3602,10 +3603,7 @@ public:
     // loaded (being created) the class map's base EQ class of its WoW class, as before.  MW-DEV stage 5b (chunk 5b.2): no site asks it any more; the
     // grants and the permissions ask the class list (GetEQClassesForPlayer)
     uint8 GetBonusEQClassForPlayer(Player* player);
-    bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut);
-    // The refusal when a pre-rewrite profile (eqClassID, EQ_EQCLASS_NONE for having no Secondary) was made under another WoW class than the
-    // current Primary (stage 4, step 0i, TODO T40; EverQuest_ClassHandler.cpp)
-    std::string GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID);
+    bool PrepareLegacyClassImportForPlayer(Player* player, MWClassId cls, MWClassImport& importOut);
     void HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 slot, MWClassId cls);
     void HandleNorrathClassActivatedForPlayer(Player* player, uint8 slot, MWClassId cls, bool firstTime);
     void HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 outcome);
@@ -3628,6 +3626,7 @@ public:
     // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
     static void RegisterCharacterStatements(); // CORE-MODSTMT: the module's prepared statements, from the loader (before the databases open)
     void AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid);
+    void AppendCharacterServiceOldClasses(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWOldWorldClasses>& oldClasses) const;
     void AppendCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections);
     bool IsClassSetMadeAtCreate(Player* player) const;
     uint8 GetEQStartGateClassForPlayer(Player* player) const;

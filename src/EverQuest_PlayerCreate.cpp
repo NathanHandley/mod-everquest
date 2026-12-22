@@ -1487,13 +1487,20 @@ void EverQuestMod::ClearFirstLoginStartItemsForPlayer(Player* player)
 namespace
 {
     CharacterDatabaseStatements StateSettingsStatement = MW_MODULE_STATEMENT_NONE;
+    CharacterDatabaseStatements StateOldClassesStatement = MW_MODULE_STATEMENT_NONE;
+    constexpr uint8 EQ_STATE_OLD_CLASSES_TAG = 1;       // MW-DEV 18.27 old profiles: its key among the module's queries of the state read (no section id)
 }
 
 void EverQuestMod::RegisterCharacterStatements()
 {
     StateSettingsStatement = RegisterMWModuleStatement("mod-everquest", "state settings", "SELECT `eqRace`, `eqStartChoice`, `eqStartSecondClass`, "
         "`illusionFaceId`, `eqHairStyle`, `eqHairColor`, `eqFacialHair`, `eqEyeColor`, `startOption`, `eqStartClass`, `homebindMapId`, `homebindZoneId`, "
-        "`issuedIllusionItemId` FROM `mod_everquest_character_settings` WHERE `guid` = ?", CONNECTION_ASYNC);
+        "`issuedIllusionItemId`, (SELECT n.`gender` FROM `mw_character_identity` n WHERE n.`guid` = `mod_everquest_character_settings`.`guid` AND n.`world` = 5) "
+        "FROM `mod_everquest_character_settings` WHERE `guid` = ?", CONNECTION_ASYNC);
+    // MW-DEV 18.27 old profiles: the class played before the class system and the classes with a pre-rewrite profile
+    StateOldClassesStatement = RegisterMWModuleStatement("mod-everquest", "state old classes", "SELECT s.`currentSecondaryClass`, c.`eqclass`, c.`level` FROM "
+        "`mod_everquest_character_settings` s LEFT JOIN `mod_everquest_characters` c ON c.`guid` = s.`guid` AND c.`eqclass` <> 0 WHERE s.`guid` = ? ORDER BY c.`eqclass`",
+        CONNECTION_ASYNC);
 }
 
 void EverQuestMod::AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid)
@@ -1503,6 +1510,44 @@ void EverQuestMod::AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(StateSettingsStatement);
     stmt->SetData(0, guid.GetCounter());
     holder.AddModuleQuery(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID, stmt);
+    if (IsMWModuleStatementReady(StateOldClassesStatement) == false)
+        return;
+    stmt = CharacterDatabase.GetPreparedStatement(StateOldClassesStatement);
+    stmt->SetData(0, guid.GetCounter());
+    holder.AddModuleQuery(MW_WORLD_NORRATH, EQ_STATE_OLD_CLASSES_TAG, stmt);
+}
+
+// MW-DEV 18.27 old profiles (PLAN-1827-OLD part B): Norrath's classes of a character from before the class system that has not logged in since (it has no
+// mw_character row): the class played (currentSecondaryClass, at the character's level) as its Secondary, and every class with a pre-rewrite profile at
+// the profile's level.  A profile of the class played is an older copy, so its level is not used
+void EverQuestMod::AppendCharacterServiceOldClasses(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWOldWorldClasses>& oldClasses) const
+{
+    if (holder.GetPreparedResult(MWCharacterServiceStateHolder::QUERY_CHARACTER))
+        return;
+    PreparedQueryResult result = holder.GetModuleResult(MW_WORLD_NORRATH, EQ_STATE_OLD_CLASSES_TAG);
+    if (!result)
+        return;
+    auto isClass = [](uint8 eqClassID) { return eqClassID != EQ_EQCLASS_NONE && sMWClassMgr->GetClassInfo(MWClassId(MW_WORLD_NORRATH, eqClassID)) != nullptr; };
+    MWOldWorldClasses norrath;
+    norrath.world = MW_WORLD_NORRATH;
+    uint8 const playedClassID = result->Fetch()[0].Get<uint8>();
+    if (isClass(playedClassID) == true)
+    {
+        norrath.pickSlot = MW_CREATE_SLOT_SECONDARY;
+        norrath.pickClassId = playedClassID;
+        norrath.held.push_back({ playedClassID, sCharacterCache->GetCharacterLevelByGuid(guid) });
+    }
+    do
+    {
+        Field* fields = result->Fetch();
+        if (fields[1].IsNull() == true)
+            continue;
+        uint8 const eqClassID = fields[1].Get<uint8>();
+        if (eqClassID != playedClassID && isClass(eqClassID) == true)
+            norrath.held.push_back({ eqClassID, std::max<uint8>(fields[2].Get<uint8>(), 1) });
+    } while (result->NextRow());
+    if (norrath.held.empty() == false)
+        oldClasses.push_back(std::move(norrath));
 }
 
 void EverQuestMod::AppendCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections)
@@ -1524,6 +1569,21 @@ void EverQuestMod::AppendCharacterServiceState(MWCharacterServiceStateHolder con
         if (eqRaceID == 0)
         {
             eqRaceID = GetEQRaceIDForGuiseItem(fields[12].Get<uint32>());
+            // MW-DEV 18.27 old profiles: a character from before the page and before the issued guise was stored: the guise its WoW race and class are given,
+            // as the world derives it
+            if (eqRaceID == 0)
+                if (PreparedQueryResult infoResult = holder.GetPreparedResult(MWCharacterServiceStateHolder::QUERY_INFO))
+                {
+                    Field* info = infoResult->Fetch();
+                    EverQuestEnumLookRow row;
+                    row.StartOption = fields[8].Get<uint8>();
+                    row.Race = info[1].Get<uint8>();
+                    row.Gender = info[2].Get<uint8>();
+                    row.Class = info[3].Get<uint8>();
+                    if (fields[13].IsNull() == false)
+                        row.Gender = fields[13].Get<uint8>();
+                    eqRaceID = GetEQIdentityRaceIDForCharacter(row);
+                }
             if (eqRaceID != 0)
                 flags |= EQ_STATE_FLAG_RACE_FROM_GUISE;
         }

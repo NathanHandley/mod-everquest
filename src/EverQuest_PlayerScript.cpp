@@ -1032,6 +1032,15 @@ public:
         EverQuest->AppendCharacterServiceState(holder, guid, sections);
     }
 
+    // MW-DEV 18.27 old profiles (PLAN-1827-OLD part B)
+    void OnMWCharacterServiceOldClasses(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWOldWorldClasses>& oldClasses) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCharacterServiceOldClasses(holder, guid, oldClasses);
+    }
+
     void OnPlayerCreate(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
