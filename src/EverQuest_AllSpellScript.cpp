@@ -16,6 +16,7 @@
 
 #include "Configuration/Config.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
 #include "Chat.h"
 #include "Creature.h"
@@ -90,6 +91,7 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuestMeta->ModifyPowerCost(spell, powerCost);
+        EverQuestMetaKeys::ModifyPowerCost(spell, powerCost);
     }
 
     void OnSpellIgnoreRuneCost(Spell* spell, bool& ignore) override
@@ -115,6 +117,14 @@ public:
         // EQ cast time (worn focus, bard song rule): the helper and the instant flag have to be set up before the core works the cast time out (strict check only)
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuest->ApplyEQCastTimeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
+
+        // T1314: the keystones of stats 64-77 (cast time changes, refusals), before Battlemage makes the cast instant
+        if (spell->GetCaster()->IsPlayer() == true)
+        {
+            EverQuestMetaKeys::CheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res);
+            if (res != SPELL_CAST_OK)
+                return;
+        }
 
         // Research 36-X3: the Meta keystone mechanics (Lucky Strike's crit share, Elemental Balance's price, Battlemage's instant cast), after the cast time
         if (spell->GetCaster()->IsPlayer() == true)
@@ -623,7 +633,10 @@ public:
 
         // Research 36-X3: Lucky Strike's crit share ends, Battlemage's added cooldown, Elemental Balance spends and builds
         if (caster != nullptr && caster->IsPlayer() == true)
+        {
             EverQuestMeta->HandleSpellCast(caster->ToPlayer(), spell);
+            EverQuestMetaKeys::SpellCast(caster->ToPlayer(), spell);
+        }
 
         // Death Knight talents that also reach EverQuest spells (runic power, runes, diseases and Bloodworms)
         if (caster != nullptr && caster->IsPlayer() == true)

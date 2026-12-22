@@ -25,6 +25,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
@@ -132,6 +133,7 @@ public:
 
         // Research 36-X3: Unstable Companion, a pet of a holder that falls to half health drops to 1 and blasts what is near it (every engine's damage)
         EverQuestMeta->HandleDamage(attacker, victim, damage);
+        EverQuestMetaKeys::HandleDamage(attacker, victim, damage);
     }
 
     void OnUnitUpdate(Unit* unit, uint32 /*diff*/) override
@@ -181,6 +183,7 @@ public:
         EverQuest->DisarmAdventurerKillReputationWatch();
 
         EverQuest->ClearPvPSnareDiminishingReturnState(unit);
+        EverQuestMetaKeys::HandleUnitDeath(unit, killer);
 
         // The killer is only knowable here, and the corpse flag the core leaves behind cannot tell a real player kill from a self inflicted one, so record which it was before the experience loss at spirit release has to decide
         if (Player* deadPlayer = unit->ToPlayer())
@@ -528,6 +531,7 @@ public:
 
         // Research 36-X3: a channel's ticks are paid the Elemental Balance price of its cast
         EverQuestMeta->ModifyPeriodicDamage(target, attacker, damage, spellInfo);
+        EverQuestMetaKeys::ModifyPeriodicDamage(target, attacker, damage, spellInfo);
 
         // A worn focus adds to the caster's periodic damage.  The same hook carries periodic heals, so a spell that does both only counts as damage on a non-friendly target,
         // as with the creature multiplier below
@@ -636,6 +640,7 @@ public:
         // A buff that raises maximum health never heals for more than it raised it, so this comes after everything that grows the heal.  The core hands over the
         // unit doing the healing as 'target'
         EverQuest->ClampHealToSpellMaximumHealthIncrease(target, heal, spellInfo);
+        EverQuestMetaKeys::ModifyHeal(target, healer, heal, spellInfo);
     }
 
     void ApplyTalentHealingMods(Unit* target, Unit* healer, uint32& heal, SpellInfo const* spellInfo)
@@ -789,6 +794,7 @@ public:
         EverQuestAA->ApplyAASpellDamageScripts(target, attacker, damage, spellInfo);
         // Research 36-X3: Elemental Balance's payout, and Continued Suffering for a physical single-target ability or a ranged autoattack
         EverQuestMeta->ModifyDirectSpellDamage(target, attacker, damage, spellInfo);
+        EverQuestMetaKeys::ModifySpellDamage(target, attacker, damage, spellInfo);
 
         if (EverQuest->ConfigSpellTalentAlignmentEnabled == false)
             return;
@@ -858,6 +864,7 @@ public:
 
         // EverQuest AA (34-A5 group C): Finishing Blow and Flurry on a player's swing
         EverQuestAA->ApplyAAMeleeScripts(attacker, target, swingAttackType, damage);
+        EverQuestMetaKeys::ModifyMeleeDamage(target, attacker, damage);
     }
 
     uint32 DealDamage(Unit* attacker, Unit* victim, uint32 damage, DamageEffectType damagetype) override
@@ -894,6 +901,7 @@ public:
             block_chance = 0;
             crit_chance = 0;
             parry_chance = 30000; // This makes parry always win the roll
+            EverQuestMetaKeys::ModifyMeleeRoll(attacker, victim, attType, crit_chance, miss_chance, dodge_chance, parry_chance, block_chance);
             return;
         }
 
@@ -901,12 +909,16 @@ public:
         crit_chance += EverQuest->GetDisciplineMeleeCritChanceBonus(attacker, victim);
 
         if (victim->IsPlayer() == false)
+        {
+            EverQuestMetaKeys::ModifyMeleeRoll(attacker, victim, attType, crit_chance, miss_chance, dodge_chance, parry_chance, block_chance);
             return;
+        }
 
         // The retired Warrior class aura's riposte, forced through this roll (until 36-X2 B).  Only the mod's own per-player state is written through the
         // const_cast, plus the roll values this hook exists to change
         if (attType != RANGED_ATTACK)
             EverQuest->HandleClassAuraWarriorMeleeAttackedOnRoll(const_cast<Unit*>(victim)->ToPlayer(), attacker, miss_chance, dodge_chance, parry_chance, block_chance, crit_chance);
+        EverQuestMetaKeys::ModifyMeleeRoll(attacker, victim, attType, crit_chance, miss_chance, dodge_chance, parry_chance, block_chance);
 
         // A Bard song no longer folds dodge and parry into miss here: the core keeps a singing Bard's avoidance itself (CORE-QUEUE 8g, answered below)
     }
