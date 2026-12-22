@@ -276,10 +276,11 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
 }
 
 // Which combat skill stuns may land.  Dragon Punch stuns only under Silentfist, as in TAKP (special_attacks.cpp TryBashKickStun): the punch that spends the
-// discipline still has it on, as a hit's auras come before its damage.  No caster (at spell load) is no Silentfist.  Hard Kick (EverQuest Kick, row 38-K) stuns only for a Warrior of 55 or more, as TAKP's.  Here that is a Warrior seat (Primary, Secondary
-// or Bonus), or a WoW Primary whose class map base is Warrior, as for the skill value, whose level, read as the skill cap lookup reads it
-// (GetEQSkillLevelForEQClass), is at least EQ_KICKSTUN_WARRIOR_MIN_LEVEL, whatever the character's other classes.  As for the caps: under mentorship the seat's own
-// level counts, not the played level.  No creature or pet casts Hard Kick, so any other caster gets no stun
+// discipline still has it on, as a hit's auras come before its damage.  No caster (at spell load) is no Silentfist.  Hard Kick (EverQuest Kick, row 38-K) stuns only
+// for a Warrior of 55 or more, as TAKP's.  Here that is a Warrior seat (Primary, Secondary or Bonus), or a WoW Primary whose class map base is Warrior, as for the
+// skill value, whose level, read as the skill cap lookup reads it (GetEQSkillLevelForEQClass), is at least EQ_KICKSTUN_WARRIOR_MIN_LEVEL, whatever the character's
+// other classes.  As for the caps: under mentorship the seat's own level counts, not the played level.  No creature or pet casts Hard Kick, so any other caster gets
+// no stun
 bool EverQuestMod::IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill)
 {
     switch (eqSkill)
