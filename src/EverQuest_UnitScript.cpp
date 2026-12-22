@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "Chat.h"
+#include "MWMetaPetKeys.h"
 #include "Player.h"
 #include "Unit.h"
 #include "ScriptMgr.h"
@@ -879,8 +880,9 @@ public:
         if (damagetype != DIRECT_DAMAGE || damage == 0 || attacker == nullptr || victim == nullptr)
             return damage;
 
-        // Research 36-X3: Continued Suffering, a landed melee autoattack
-        EverQuestMeta->HandleMeleeStrike(attacker, victim);
+        // Research 36-X3: Continued Suffering, a landed melee autoattack.  T1314 (Meta 76): one the victim's pet or owner takes over is no second strike
+        if (MWMetaPetKeys::IsRedirecting() == false)
+            EverQuestMeta->HandleMeleeStrike(attacker, victim);
         return damage;
     }
 
