@@ -16,7 +16,7 @@
 
 // EQ cast time: the worn cast time focus (the AA cast time focus arrives with it, through GetItemFocusPercentForPlayer), the bard song rule, and the
 // cast speed helper aura that carries them.  Research 36-X2 (A2) moved these out of the retired class aura cast adjustments
-// (EverQuest_ClassAuras.cpp, ApplyClassAuraCastAdjustmentsOnCheckCast and the prepare, cancel, clear and cast hooks after it) with the same
+// (EverQuest_ClassAuras.cpp at 77828c6: the check cast, prepare, cancel, clear and cast hooks) with the same
 // behavior, and without the class parts, which were inert since 36-X1's convert.  The instant flag is reset at the strict check, the prepare and a
 // cancel, which the Meta mechanic 28 (EverQuest_MetaMechanics.cpp, HandleCheckCast) relies on.  The helper is a class switch derived aura
 // (EverQuest_ClassHandler.cpp, AddClassSwitchDerivedAuras), so a switch never parks it.  Threads: the player's map thread
@@ -33,7 +33,7 @@
 using namespace std;
 
 // The two spells left of the retired class aura id range (D1741), the helper itself and Vah Shir Instincts, are not adjusted, as when the class
-// aura range test (IsClassAuraSpell) covered them
+// aura id range test covered them
 static bool IsEQCastTimeKeptClassAuraSpell(uint32 spellID)
 {
     if (spellID == 0)

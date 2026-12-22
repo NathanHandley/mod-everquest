@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "Chat.h"
+#include "MWMetaPetKeys.h"
 #include "Player.h"
 #include "Unit.h"
 #include "ScriptMgr.h"
@@ -25,6 +26,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_SpellTalentAlignment.h"
 
@@ -59,6 +61,16 @@ public:
         return false; // Records only, the core works out the swing
     }
 
+    // Research 38-P (CORE-QUEUE 8n's seam): a white swing's rolled outcome, before the core applies it.  Block Body and Riposte at a holder, Double
+    // Attack for a holder's own swing (EverQuest_CombatSkills.cpp, where the accepted limits are: 8n's N5 script-calculated swings never come here,
+    // Lane Core's N1 Dancing Rune Weapon mirror swings do)
+    void OnAfterRollMeleeOutcome(Unit* attacker, Unit* victim, WeaponAttackType attType, MeleeHitOutcome& outcome, uint8& mwOutcomeFlags) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->HandleCombatSkillsOnMeleeOutcome(attacker, victim, attType, outcome, mwOutcomeFlags);
+    }
+
     bool TryHandleBashKickStunChance(Unit* defender, Aura* aura)
     {
         if (defender == nullptr || aura == nullptr)
@@ -83,7 +95,8 @@ public:
         if (attacker == nullptr)
             return true;
 
-        if (attacker->isSpellBlocked(defender, aura->GetSpellInfo(), BASE_ATTACK) == true)
+        // A Silentfist punch is never blocked (research 38 D3832), and its discipline is still on here: the hit's damage, which spends it, comes after its auras
+        if (EverQuest->IsDisciplineAttackNeverAvoided(attacker, aura->GetSpellInfo()) == false && attacker->isSpellBlocked(defender, aura->GetSpellInfo(), BASE_ATTACK) == true)
         {
             defender->RemoveAura(aura);
             return true;
@@ -117,14 +130,12 @@ public:
             return;
         EverQuest->ProcessCreatureRetaliationOnDamage(attacker, victim);
 
-        // Class auras: a shadow knight stores a share of the damage they take for Blood Debt
-        EverQuest->HandleClassAuraShadowKnightBloodDebtOnDamage(attacker, victim, damage);
-
         // Divine Intervention and Death Pact
         EverQuest->HandleDeathSaveOnDamage(attacker, victim, damage);
 
         // Research 36-X3: Unstable Companion, a pet of a holder that falls to half health drops to 1 and blasts what is near it (every engine's damage)
         EverQuestMeta->HandleDamage(attacker, victim, damage);
+        EverQuestMetaKeys::HandleDamage(attacker, victim, damage);
     }
 
     void OnUnitUpdate(Unit* unit, uint32 /*diff*/) override
@@ -174,6 +185,7 @@ public:
         EverQuest->DisarmAdventurerKillReputationWatch();
 
         EverQuest->ClearPvPSnareDiminishingReturnState(unit);
+        EverQuestMetaKeys::HandleUnitDeath(unit, killer);
 
         // The killer is only knowable here, and the corpse flag the core leaves behind cannot tell a real player kill from a self inflicted one, so record which it was before the experience loss at spirit release has to decide
         if (Player* deadPlayer = unit->ToPlayer())
@@ -366,12 +378,6 @@ public:
         if (EverQuest->GetSpellDataForSpellID(spellID).IllusionFormEQRaceID != 0)
             EverQuest->RecalculateTemporaryFactionReactionsForPlayer(player);
 
-        // A Shaman turning Warspirit on gives up the vigor they gave themself by healing
-        EverQuest->HandleClassAuraShamanWarspiritApply(player, aura);
-
-        // A Shadow Knight turning Spellsword's Focus on gives up a readied edge
-        EverQuest->HandleClassAuraShadowKnightFocusApply(player, aura);
-
         // A silence landed by anyone else (a player, their pet or a creature) stops this player's oldest running song
         EverQuest->CancelBardSongsOnPvPSilenceAuraApply(player, aura);
 
@@ -415,12 +421,9 @@ public:
             // Losing a copy of a per caster damage over time spell hands its one-time effects to a copy that's left
             EverQuest->EnforcePerCasterDoTCopyRulesOnAuraRemove(unit, aurApp->GetBase());
 
-            // A Shaman turning Warspirit off loses the vigor it built
-            EverQuest->HandleClassAuraShamanWarspiritRemove(unit, aurApp->GetBase());
-
-            // A Ranger clicking Ranger's Focus off (rather than casting it off, which the toggle check handles) gets the same Ranger's Reflex and cooldown
-            if (mode == AURA_REMOVE_BY_CANCEL && unit->IsPlayer() == true && aurApp->GetBase()->GetId() == EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_RANGER_FOCUS))
-                EverQuest->HandleClassAuraRangerFocusDeactivate(unit->ToPlayer());
+            // Research 36-X6: a Ranger clicking the EverQuest AA Ranger's Focus off (rather than casting it off) gets its Ranger's Reflex and lockout too
+            if (mode == AURA_REMOVE_BY_CANCEL && unit->IsPlayer() == true)
+                EverQuestAA->HandleHandBuiltAuraCancel(unit->ToPlayer(), aurApp->GetBase()->GetId());
 
             // Standing up from a crouch lets the player attack and cast again, and a crouched player stays unable to when a real pacify or silence ends
             EverQuest->HandleCrouchAuraRemove(unit, aurApp->GetBase());
@@ -530,6 +533,7 @@ public:
 
         // Research 36-X3: a channel's ticks are paid the Elemental Balance price of its cast
         EverQuestMeta->ModifyPeriodicDamage(target, attacker, damage, spellInfo);
+        EverQuestMetaKeys::ModifyPeriodicDamage(target, attacker, damage, spellInfo);
 
         // A worn focus adds to the caster's periodic damage.  The same hook carries periodic heals, so a spell that does both only counts as damage on a non-friendly target,
         // as with the creature multiplier below
@@ -552,9 +556,6 @@ public:
         // A life-for-mana spell takes exactly what its tooltip says off its caster, so none of the adds below may touch it
         if (EverQuest->IsSpellDamageFixed(spellID) == true)
             return;
-
-        // Class auras: the Ranger's Compound Injury mark, the Paladin's double damage against undead and demons and the Necromancer's marks (any spell, EQ or WoW)
-        EverQuest->ApplyClassAuraPeriodicTickMods(target, attacker, damage, spellInfo);
 
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return;
@@ -641,6 +642,7 @@ public:
         // A buff that raises maximum health never heals for more than it raised it, so this comes after everything that grows the heal.  The core hands over the
         // unit doing the healing as 'target'
         EverQuest->ClampHealToSpellMaximumHealthIncrease(target, heal, spellInfo);
+        EverQuestMetaKeys::ModifyHeal(target, healer, heal, spellInfo);
     }
 
     void ApplyTalentHealingMods(Unit* target, Unit* healer, uint32& heal, SpellInfo const* spellInfo)
@@ -790,23 +792,11 @@ public:
         // A worn focus adds to the caster's own spells
         EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, damage);
 
-        // Class auras: the Ranger's Compound Injury mark, the Paladin's double damage against undead and demons, the Necromancer's marks and the Druid's impaired target bonus (any spell, EQ or WoW)
-        EverQuest->ApplyClassAuraDirectSpellDamageMods(target, attacker, damage, spellInfo);
-
         // EverQuest AA (34-A5 group C): Archery Mastery on a ranged attack, Chaotic Stab's Backstab bonus
         EverQuestAA->ApplyAASpellDamageScripts(target, attacker, damage, spellInfo);
         // Research 36-X3: Elemental Balance's payout, and Continued Suffering for a physical single-target ability or a ranged autoattack
         EverQuestMeta->ModifyDirectSpellDamage(target, attacker, damage, spellInfo);
-
-        // Compound Injury stacks only after the hit above was paid from the stacks already there, same as a melee swing.  Autoshots, abilities and spells, the ranger's or their pet's
-        if (damage > 0)
-        {
-            EverQuest->HandleClassAuraRangerDirectDamage(attacker, target, spellInfo);
-
-            // A Shaman's ranged autoattack (Auto Shot, Shoot, Throw) extends a damage over time effect the same as a melee swing
-            if (spellInfo->IsAutoRepeatRangedSpell() == true)
-                EverQuest->HandleClassAuraShamanStrike(attacker, target);
-        }
+        EverQuestMetaKeys::ModifySpellDamage(target, attacker, damage, spellInfo);
 
         if (EverQuest->ConfigSpellTalentAlignmentEnabled == false)
             return;
@@ -867,21 +857,16 @@ public:
         if (isOffHandRoundSwing == false)
             EverQuest->ApplyCombatSkillDisarmMeleeDamageCut(attacker, swingAttackType, damage);
 
-        // A weapon's bane damage against its creature type, which is part of the weapon's damage so the class auras below count it too
+        // A weapon's bane damage against its creature type, which is part of the weapon's damage so the AA scripts below count it too
         if (IsBanePending == true && damage > 0)
         {
             IsBanePending = false;
             damage += EverQuest->GetWeaponBaneDamage(attacker, target, BanePendingAttackType);
         }
 
-        // Class auras: the Bard's instrument bonus and the Paladin's double damage against undead and demons
-        EverQuest->ApplyClassAuraMeleeDamageMods(attacker, target, damage);
-
         // EverQuest AA (34-A5 group C): Finishing Blow and Flurry on a player's swing
         EverQuestAA->ApplyAAMeleeScripts(attacker, target, swingAttackType, damage);
-
-        // Class auras: a Paladin's full block zeroes the swing, so it has to come after everything else that sizes it
-        EverQuest->HandleClassAuraPaladinFullBlockOnMeleeDamage(attacker, target, damage);
+        EverQuestMetaKeys::ModifyMeleeDamage(target, attacker, damage);
     }
 
     uint32 DealDamage(Unit* attacker, Unit* victim, uint32 damage, DamageEffectType damagetype) override
@@ -895,13 +880,9 @@ public:
         if (damagetype != DIRECT_DAMAGE || damage == 0 || attacker == nullptr || victim == nullptr)
             return damage;
 
-        // Class auras: a controlled creature's strike (Necromancer mark), a Shaman's swing, and a Ranger's or their pet's swing (Compound Injury)
-        EverQuest->HandleClassAuraPetStrike(attacker, victim);
-        EverQuest->HandleClassAuraShamanStrike(attacker, victim);
-        EverQuest->HandleClassAuraRangerDirectDamage(attacker, victim, nullptr);
-
-        // Research 36-X3: Continued Suffering, a landed melee autoattack
-        EverQuestMeta->HandleMeleeStrike(attacker, victim);
+        // Research 36-X3: Continued Suffering, a landed melee autoattack.  T1314 (Meta 76): one the victim's pet or owner takes over is no second strike
+        if (MWMetaPetKeys::IsRedirecting() == false)
+            EverQuestMeta->HandleMeleeStrike(attacker, victim);
         return damage;
     }
 
@@ -923,20 +904,14 @@ public:
             block_chance = 0;
             crit_chance = 0;
             parry_chance = 30000; // This makes parry always win the roll
+            EverQuestMetaKeys::ModifyMeleeRoll(attacker, victim, attType, crit_chance, miss_chance, dodge_chance, parry_chance, block_chance);
             return;
         }
 
         // A discipline's crit chance against this kind of victim
         crit_chance += EverQuest->GetDisciplineMeleeCritChanceBonus(attacker, victim);
 
-        if (victim->IsPlayer() == false)
-            return;
-
-        // Class auras: a Paladin's full block (chosen when the swing's damage was sized) and a Warrior's riposte, forced through this roll.  Only the
-        // mod's own per-player state is written through the const_cast, plus the roll values this hook exists to change.  A full block wins over a riposte
-        bool isPaladinFullBlock = EverQuest->HandleClassAuraPaladinFullBlockOnRoll(const_cast<Unit*>(victim)->ToPlayer(), attacker, block_chance);
-        if (attType != RANGED_ATTACK && isPaladinFullBlock == false)
-            EverQuest->HandleClassAuraWarriorMeleeAttackedOnRoll(const_cast<Unit*>(victim)->ToPlayer(), attacker, miss_chance, dodge_chance, parry_chance, block_chance, crit_chance);
+        EverQuestMetaKeys::ModifyMeleeRoll(attacker, victim, attType, crit_chance, miss_chance, dodge_chance, parry_chance, block_chance);
 
         // A Bard song no longer folds dodge and parry into miss here: the core keeps a singing Bard's avoidance itself (CORE-QUEUE 8g, answered below)
     }

@@ -16,6 +16,7 @@
 
 #include "Configuration/Config.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
 #include "Chat.h"
 #include "Creature.h"
@@ -80,8 +81,8 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // Class auras: the Ranger's Focus lets ranged attacks be made in melee
-        EverQuest->HandleClassAuraRangerFocusIgnoreMinRange(spell, ignoreMinRange);
+        // Research 36-X6: the EverQuest AA Ranger's Focus lets ranged attacks be made in melee
+        EverQuestAA->HandleRangersFocusIgnoreMinRange(spell, ignoreMinRange);
     }
 
     // Research 36-X3 (D1729): Desperate Casting, a harmful ability below the health threshold costs no power and no runes
@@ -90,6 +91,15 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuestMeta->ModifyPowerCost(spell, powerCost);
+        EverQuestMetaKeys::ModifyPowerCost(spell, powerCost);
+    }
+
+    // T1314: Reckless Swings
+    void OnSpellDirectDamageDealt(Spell* spell, Unit* target, SpellNonMeleeDamage const& damageInfo) override
+    {
+        if (EverQuest->IsEnabled == false || spell == nullptr || spell->GetCaster() == nullptr || spell->GetCaster()->IsPlayer() == false)
+            return;
+        EverQuestMetaKeys::HandleSpellDamageDealt(spell->GetCaster()->ToPlayer(), spell, target, damageInfo);
     }
 
     void OnSpellIgnoreRuneCost(Spell* spell, bool& ignore) override
@@ -116,13 +126,17 @@ public:
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuest->ApplyEQCastTimeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
 
+        // T1314: the keystones of stats 64-77 (cast time changes, refusals), before Battlemage makes the cast instant
+        if (spell->GetCaster()->IsPlayer() == true)
+        {
+            EverQuestMetaKeys::CheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res);
+            if (res != SPELL_CAST_OK)
+                return;
+        }
+
         // Research 36-X3: the Meta keystone mechanics (Lucky Strike's crit share, Elemental Balance's price, Battlemage's instant cast), after the cast time
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuestMeta->HandleCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
-
-        // An instrument in the ranged slot holds a bard to songs of its type and sung ones
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleBardSongRangedSlotInstrumentOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
-            return;
 
         // EQ horses keep to outdoor EQ zones, and nothing outdoor only is cast in an indoor one
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleEQMountOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
@@ -132,12 +146,9 @@ public:
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleCrouchOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
-        // Class auras: the Ranger's Focus and the Shaman's Warspirit are toggles, so casting one while it is up turns it off
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleClassAuraToggleOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
-            return;
-
-        // Class auras: a spell cast through the Shadow Knight's Spellsword's Focus only reaches melee range
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleClassAuraShadowKnightFocusRangeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict, res) == true)
+        // Research 36-X6: the hand-built EverQuest AAs.  Casting Ranger's Focus or Intensified Skyfall while it is up turns it off (after Crouch's refusal, which
+        // must not take it off), and Shadow Exchange needs a pet in reach
+        if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->HandleHandBuiltCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
         // Research 36-X3: a cast Battlemage made instant only reaches melee range (Grid v2)
@@ -171,7 +182,9 @@ public:
         std::string requiredKeyDeniedMessage;
         if (EverQuest->IsSummonPlayerSpellBlockedByRequiredKey(spell->GetSpellInfo(), target, casterUnit, requiredKeyDeniedMessage) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, "the target has no key to the zone it would be summoned into");
+            else if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage(requiredKeyDeniedMessage);
             // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no
             // client text (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message
@@ -198,7 +211,9 @@ public:
         Unit* levitationTarget = (target != nullptr) ? target : casterUnit;
         if (EverQuest->IsLevitationBlockedByZone(spell->GetSpellInfo(), levitationTarget) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, "the zone allows no levitation");
+            else if (spell->GetCaster()->IsPlayer() == true)
                 ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You can't levitate in this zone.");
             res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: clears the client's start recovery lockout (DONT_REPORT doesn't), no client text; the chat line says why
             return;
@@ -207,7 +222,10 @@ public:
         // Levitation on top of an object illusion form crashes the client, so it is refused while the form is up
         if (EverQuest->IsLevitationBlockedByIllusionObjectForm(spell->GetSpellInfo(), levitationTarget) == true)
         {
-            if (spell->GetCaster()->IsPlayer() == true)
+            if (spell->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()->Id, levitationTarget == spell->GetCaster() ?
+                    "no levitation while the caster is in the form of an object" : "no levitation while the target is in the form of an object");
+            else if (spell->GetCaster()->IsPlayer() == true)
             {
                 if (levitationTarget == spell->GetCaster())
                     ChatHandler(spell->GetCaster()->ToPlayer()->GetSession()).PSendSysMessage("You cannot levitate while in the form of an object.");
@@ -536,6 +554,16 @@ public:
         // An enraged creature ripostes an on next swing ability aimed at it, the same as the swing the ability replaced
         if (EverQuest->IsSpellRipostedByCreatureEnrage(spell, target, targetInfo.missCondition) == true)
             targetInfo.missCondition = SPELL_MISS_PARRY;
+
+        // Research 38-D: Thunderkick and Silentfist help their Monk attack hit.  Before Block Body and Riposte below, which a Silentfist punch never reaches: a
+        // Riposte would queue its counter swing for an attack that lands
+        SpellMissInfo missCondition = SpellMissInfo(targetInfo.missCondition); // A bit field, so it goes in and comes back by value
+        bool isNeverAvoided = EverQuest->HandleDisciplineOnSpellHitResult(spell, target, missCondition);
+
+        // Research 38-P (D3821): a landed melee spell, any caster's, at a Block Body or Riposte holder (a player, so never the creature above)
+        if (isNeverAvoided == false)
+            missCondition = EverQuest->HandleCombatSkillsOnSpellHitResult(spell, target, missCondition);
+        targetInfo.missCondition = missCondition;
     }
 
     // Auras with a full duration over 20 seconds (or none at all) come off first, so short refreshing ones like Replenishment and bard song ticks don't soak up the dispels.
@@ -589,6 +617,10 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
 
+        // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->HandleHandBuiltCast(caster->ToPlayer(), spellInfo->Id);
+
         // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->ApplyAASpellReuse(caster->ToPlayer(), spellInfo->Id);
@@ -611,7 +643,10 @@ public:
 
         // Research 36-X3: Lucky Strike's crit share ends, Battlemage's added cooldown, Elemental Balance spends and builds
         if (caster != nullptr && caster->IsPlayer() == true)
+        {
             EverQuestMeta->HandleSpellCast(caster->ToPlayer(), spell);
+            EverQuestMetaKeys::SpellCast(caster->ToPlayer(), spell);
+        }
 
         // Death Knight talents that also reach EverQuest spells (runic power, runes, diseases and Bloodworms)
         if (caster != nullptr && caster->IsPlayer() == true)
@@ -638,7 +673,7 @@ public:
             }
             if ((spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY || (spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_APPLY_AURA && spellInfo->Effects[EFFECT_0].ApplyAuraName == SPELL_AURA_DUMMY))
                 && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_RECLAIMPET)
-                EverQuest->ReclaimPetForPlayer(player);
+                EverQuest->ReclaimPetForPlayer(player, spellInfo);
         }
 
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)

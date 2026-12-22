@@ -427,13 +427,21 @@ uint32 EverQuestMod::GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAtt
     if (attacker == nullptr || victim == nullptr)
         return 0;
     Player* player = attacker->ToPlayer();
-    Creature* creature = victim->ToCreature();
-    if (player == nullptr || creature == nullptr)
+    if (player == nullptr)
         return 0;
     Item* weapon = player->GetWeaponForAttack(attackType, true);
     if (weapon == nullptr)
         return 0;
-    unordered_map<uint32, EverQuestItemTemplate>::const_iterator itemTemplateItr = ItemTemplatesByEntryID.find(weapon->GetEntry());
+    return GetItemBaneDamage(weapon->GetEntry(), victim);
+}
+
+// The same by the weapon alone.  An Assault asks this way (T1310 C): its weapon is the one its class wears, which need not be in the player's hands
+uint32 EverQuestMod::GetItemBaneDamage(uint32 itemTemplateID, Unit const* victim) const
+{
+    Creature const* creature = victim != nullptr ? victim->ToCreature() : nullptr;
+    if (creature == nullptr)
+        return 0;
+    unordered_map<uint32, EverQuestItemTemplate>::const_iterator itemTemplateItr = ItemTemplatesByEntryID.find(itemTemplateID);
     if (itemTemplateItr == ItemTemplatesByEntryID.end() || itemTemplateItr->second.BaneDamage == 0)
         return 0;
     unordered_map<uint32, EverQuestCreature>::const_iterator creatureItr = CreaturesByTemplateID.find(creature->GetEntry());
@@ -510,8 +518,8 @@ void EverQuestMod::RemoveOrphanedItemEquipAurasForPlayer(Player* player)
         if (equippedItem != nullptr)
             equippedItemGUIDs.push_back(equippedItem->GetGUID());
     }
-    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect in its class's container is worn, and its equip auras are not orphans
-    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item (T1174: or an instrument) in effect in its class's container is worn, and its equip auras are not orphans
+    for (uint8 group = EQUIPMENT_SLOT_END; group < MW_EQUIP_GROUP_COUNT; ++group)
         if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
             equippedItemGUIDs.push_back(inEffectItem->GetGUID());
 

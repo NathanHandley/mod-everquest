@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "LootMgr.h"
+#include "MWAbilityLink.h"
 #include "MWMetaMgr.h"
 #include "ScriptMgr.h"
 #include "SpellInfo.h"
@@ -51,9 +52,12 @@ public:
             return;
 
         // 34-A5 group C (Chaotic Stab): Piercing Backstab's "from behind" is the module's to check (OnSpellCheckCast), so the AA can lift it.  The
-        // system configs (its ids) load at OnAfterConfigLoad, before this
+        // system configs (its ids) load at OnAfterConfigLoad, before this.  T1310: the Ability Link still has to know the side, for its apparition
         if (EverQuest->IsPiercingBackstabSpell(spell->Id) == true)
+        {
             spell->AttributesCu &= ~SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
+            MWAbilityLink::SetModuleCastSide(spell->Id, MWAbilityLink::CAST_SIDE_BEHIND);
+        }
 
         // Used to keep worn spell effects on creatures to persist when the creature evades
         if (EverQuest->IsWornEffectSpell(spell->Id))
@@ -94,6 +98,9 @@ public:
             if (spell->Id == EQ_SPELL_ID_PRIEST_RENEWED_HOPE_RANK1 || spell->Id == EQ_SPELL_ID_PRIEST_RENEWED_HOPE_RANK2)
                 spell->SpellFamilyName = SPELLFAMILY_GENERIC;
         }
+
+        // Research 38-D: which EverQuest skill a discipline acts on.  The discipline table loads at OnAfterConfigLoad, before this
+        EverQuest->RegisterDisciplineSkillOnLoad(spell);
 
         // Only adjust EQ-generated spells
         if (spell->World != MW_WORLD_NORRATH)

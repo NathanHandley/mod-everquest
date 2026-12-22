@@ -75,6 +75,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -150,6 +151,9 @@ void EverQuestMod::TrackEQHasteAurasAndEnforceCapOnAuraApply(Unit* unit, Aura* a
         return;
     // The Meta mechanic spells' haste is exempt from the cap by design (research 36 D1743, as the class auras' was)
     if (MWMetaMechanics::IsMechanicSpell(spellID) == true)
+        return;
+    // So is the hand-built AAs' (36-X6: Ranger's Reflex)
+    if (EverQuestAA->IsHandBuiltExemptSpell(spellID) == true)
         return;
 
     // Only positive melee/ranged haste effects count against the cap (slows stay untouched)
@@ -416,7 +420,7 @@ bool EverQuestMod::IsHighestOnlyAttackPowerSpell(uint32 spellID)
     if (IsSpellIDAnEQSpellID(spellID) == false)
         return false;
 
-    // Worn item effects are their own additive bucket in EverQuest and stack with spell attack power, and passives (the class auras) are not buffs a player stacked on themselves
+    // Worn item effects are their own additive bucket in EverQuest and stack with spell attack power, and passives are not buffs a player stacked on themselves
     if (IsWornEffectSpell(spellID) == true)
         return false;
     if (spellInfo->IsPassive() == true)
@@ -907,7 +911,7 @@ void EverQuestMod::PreserveEQAuraAmountsThroughSaveAndLoadOnAuraApply(Aura* aura
         if (auraEffect == nullptr || auraEffect->CanBeRecalculated() == false)
             continue;
 
-        // The haste cap, highest only attack power, boss slow reduction and class aura cast speed handling rewrite these amounts and count on the load recalculation to hand back the natural amount
+        // The haste cap, highest only attack power, boss slow reduction and cast speed helper handling rewrite these amounts and count on the load recalculation to hand back the natural amount
         switch (auraEffect->GetAuraType())
         {
             case SPELL_AURA_MOD_MELEE_HASTE:
@@ -977,8 +981,8 @@ uint32 EverQuestMod::GetEquippedBaseArmorExcludedFromBearFormMultiplierForPlayer
     uint32 totalExcludedArmor = 0;
     for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
         totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
-    // MW-DEV stage 8 chunk 8.5b: the Face and Arms items in effect put their armor into the base value too
-    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    // MW-DEV stage 8 chunk 8.5b: the items in effect in the class places (Face, Arms, Instrument) put their armor into the base value too
+    for (uint8 group = EQUIPMENT_SLOT_END; group < MW_EQUIP_GROUP_COUNT; ++group)
         if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
             totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(inEffectItem);
     return totalExcludedArmor;

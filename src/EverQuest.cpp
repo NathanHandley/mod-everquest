@@ -73,6 +73,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 
 #include <algorithm>
@@ -282,105 +283,16 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemPriestOfDiscordPortalCooldownSpellID = (uint32)atoi(value.c_str());
             else if (key == "ClassChangeSpellID")
                 ConfigSystemClassChangeSpellID = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraEnabled")
-                ConfigSystemClassAuraEnabled = atoi(value.c_str()) != 0;
-            // Research 36-X2 (D1741): the two spells kept from the retired class aura rows, read by name ahead of the ClassAuraSpellID prefix.  The
-            // converter's new names (T411 D1) are read too, so that rename can land in either order.  The old names still fill the class aura table
-            // as well, until 36-X2 A5 removes it
+            // Research 36-X2 (D1741): the two spells kept from the retired class aura rows, read by name ahead of the ClassAura prefix.  The
+            // converter's new names (T411 D1) are read too, so that rename can land in either order
             else if (key == "ClassAuraSpellIDCastSpeedHelper" || key == "CastSpeedHelperSpellID")
-            {
                 ConfigSystemCastSpeedHelperSpellID = (uint32)atoi(value.c_str());
-                if (key.rfind("ClassAuraSpellID", 0) == 0)
-                    SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
-            }
             else if (key == "ClassAuraSpellIDVahShirInstincts" || key == "RacialVahShirInstinctsSpellID")
-            {
                 ConfigSystemVahShirInstinctsSpellID = (uint32)atoi(value.c_str());
-                if (key.rfind("ClassAuraSpellID", 0) == 0)
-                    SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
-            }
-            else if (key.rfind("ClassAuraSpellID", 0) == 0)
-                SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
-            else if (key == "ClassAuraPrivateSpellFamilyID")
-                ConfigSystemClassAuraPrivateSpellFamilyID = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraEnchanterFocusManaThresholdPercent")
-                ConfigSystemClassAuraEnchanterFocusManaThresholdPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraBardInstrumentMeleeAutoAttackDamagePercent")
-                ConfigSystemClassAuraBardInstrumentMeleeAutoAttackDamagePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraMonkChiSurgeCastTimeReductionPercent")
-                ConfigSystemClassAuraMonkChiSurgeCastTimeReductionPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraMonkChiSurgeMaxBaseCastTimeInMS")
-                ConfigSystemClassAuraMonkChiSurgeMaxBaseCastTimeInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraMonkChiSurgeReturnInMS")
-                ConfigSystemClassAuraMonkChiSurgeReturnInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraRogueLuckyStrikeCritPercent")
-                ConfigSystemClassAuraRogueLuckyStrikeCritPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraRogueLuckyStrikeCooldownInMS")
-                ConfigSystemClassAuraRogueLuckyStrikeCooldownInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraMonkDoubleToTripleAttackChancePercent")
-                ConfigSystemClassAuraMonkDoubleToTripleAttackChancePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraRangerCompoundInjuryDamagePercentPerStack")
-                ConfigSystemClassAuraRangerCompoundInjuryDamagePercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraRangerFocusReactivateCooldownInMS")
-                ConfigSystemClassAuraRangerFocusReactivateCooldownInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraPaladinHealSelfPercent")
-                ConfigSystemClassAuraPaladinHealSelfPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraPaladinBlockDeflectionDamagePercent")
-                ConfigSystemClassAuraPaladinBlockDeflectionDamagePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraPaladinFullBlockPercent")
-                ConfigSystemClassAuraPaladinFullBlockPercent = std::min<uint32>((uint32)atoi(value.c_str()), 100);
-            else if (key == "ClassAuraPaladinUndeadDemonDoubleDamageChancePercent")
-                ConfigSystemClassAuraPaladinUndeadDemonDoubleDamageChancePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWarriorRiposteChancePercent")
-                ConfigSystemClassAuraWarriorRiposteChancePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWarriorUnrelentingAssaultStackIntervalInMS")
-                ConfigSystemClassAuraWarriorUnrelentingAssaultStackIntervalInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWizardFocusStacksLostPerMovementEvent")
-                ConfigSystemClassAuraWizardFocusStacksLostPerMovementEvent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWizardFocusMovementIntervalInMS")
-                ConfigSystemClassAuraWizardFocusMovementIntervalInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWizardFocusStillIntervalInMS")
-                ConfigSystemClassAuraWizardFocusStillIntervalInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraNecromancerShadowExchangeMaxDistanceInYards")
-                ConfigSystemClassAuraNecromancerShadowExchangeMaxDistanceInYards = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraMagicianDetonateSummonedPetHealthCostPercent")
-                ConfigSystemClassAuraMagicianDetonateSummonedPetHealthCostPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraNecromancerMarkDirectDamagePercentPerStack")
-                ConfigSystemClassAuraNecromancerMarkDirectDamagePercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraNecromancerMarkDotDamagePercentPerStack")
-                ConfigSystemClassAuraNecromancerMarkDotDamagePercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraClericCadenceReductionPercent")
-                ConfigSystemClassAuraClericCadenceReductionPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraClericRadianceDamagePercent")
-                ConfigSystemClassAuraClericRadianceDamagePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraClericRadianceFreeManaHealthPercent")
-                ConfigSystemClassAuraClericRadianceFreeManaHealthPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidDirectHealRegenPercent")
-                ConfigSystemClassAuraDruidDirectHealRegenPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidDirectHealRegenTickCount")
-                ConfigSystemClassAuraDruidDirectHealRegenTickCount = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidNaturesBalanceDamagePercentPerStack")
-                ConfigSystemClassAuraDruidNaturesBalanceDamagePercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidNaturesBalanceMinBaseCastTimeInMS")
-                ConfigSystemClassAuraDruidNaturesBalanceMinBaseCastTimeInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidEntangleStrikeDamageTakenPercentPerStack")
-                ConfigSystemClassAuraDruidEntangleStrikeDamageTakenPercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraDruidEntangleStrikeBehindDamagePercentPerStack")
-                ConfigSystemClassAuraDruidEntangleStrikeBehindDamagePercentPerStack = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShamanDotExtendInMS")
-                ConfigSystemClassAuraShamanDotExtendInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShadowKnightBloodDebtDamageTakenStoredPercent")
-                ConfigSystemClassAuraShadowKnightBloodDebtDamageTakenStoredPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShadowKnightBloodDebtMaxHealthPercent")
-                ConfigSystemClassAuraShadowKnightBloodDebtMaxHealthPercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShadowKnightBloodDebtStoreDurationInMS")
-                ConfigSystemClassAuraShadowKnightBloodDebtStoreDurationInMS = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShadowKnightBloodDebtFullSpellVisualKitID")
-                ConfigSystemClassAuraShadowKnightBloodDebtFullSpellVisualKitID = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraShadowKnightFocusSpellFamilyFlag")
-                ConfigSystemClassAuraShadowKnightFocusSpellFamilyFlag = (uint32)strtoul(value.c_str(), nullptr, 10);
-            else if (key == "ClassAuraShadowKnightFocusCooldownFromBaseCastTimePercent")
-                ConfigSystemClassAuraShadowKnightFocusCooldownFromBaseCastTimePercent = (uint32)atoi(value.c_str());
+            // Any other row of the retired class auras (research 36-X2): ignored without a log line.  The converter still writes ClassAuraEnabled, and a
+            // world converted earlier can hold the rest
+            else if (key.rfind("ClassAura", 0) == 0)
+                continue;
             else if (key == "RainTargetHitCap")
                 ConfigRainTargetHitCap = (int32)atoi(value.c_str());
             else if (key == "RainTargetHitCapNoDirectDamage")
@@ -397,6 +309,8 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemMovementCastSnareSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDisarmDebuffSpellID")
                 ConfigSystemCombatSkillDisarmDebuffSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillRiposteEffectSpellID")
+                ConfigSystemCombatSkillRiposteEffectSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillBashSpellID")
                 ConfigSystemCombatSkillBashSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillPiercingBackstabSpellID")
@@ -457,8 +371,6 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemBlindWanderSpellID = (uint32)atoi(value.c_str());
             else if (key == "RoguePoisonMarkerSpellID")
                 ConfigSystemRoguePoisonMarkerSpellID = (uint32)atoi(value.c_str());
-            else if (key.rfind("InstrumentTotemCategoryID", 0) == 0)
-                SetInstrumentTotemCategoryIDFromConfigKey(key.substr(25), (uint32)atoi(value.c_str()));
             else if (key == "QuestSQLIDMin")
                 ConfigSystemQuestSQLIDMin = (uint32)atoi(value.c_str());
             else if (key == "QuestSQLIDMax")
@@ -467,6 +379,9 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigWorldScale = (float)atof(value.c_str());
             // Research 36-X3: the Meta keystone mechanics' numbers and spell ids, for the core's MWMetaMechanics registry (EverQuest_MetaMechanics.cpp)
             else if (EverQuestMeta->HandleSystemConfigRow(key, value) == true)
+                continue;
+            // Research 36-X6: the hand-built EverQuest AAs' numbers and Ranger's Reflex's spell id (EverQuest_AltAdvancementHandBuilt.cpp)
+            else if (EverQuestAA->HandleSystemConfigRow(key, value) == true)
                 continue;
             else
             {
@@ -561,7 +476,6 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigSpellHasteCapEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.HasteCapEnabled", true);
     ConfigSpellMovementCastSnareEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.MovementCastSnareEnabled", true);
     ConfigSpellMovementCastJumpCancelEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.MovementCastJumpCancelEnabled", true);
-    ConfigSpellClassAurasEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.ClassAurasEnabled", true);
     ConfigSpellDisciplinesEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.DisciplinesEnabled", true);
     ConfigSpellHasteCapPercent = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapPercent", 50.0f);
     ConfigSpellHasteCapMod = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapMod", 0.5f);

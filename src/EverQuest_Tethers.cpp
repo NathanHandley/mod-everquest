@@ -487,7 +487,7 @@ void EverQuestMod::SendPlayerToGateReturnFallback(Player* player, uint8 tetherTy
 }
 
 // Reads the EverQuest bind point, returning false when the player has never bound in Norrath
-bool EverQuestMod::TryGetEQBindHomePosition(Player* player, uint32& mapIDOut, float& xOut, float& yOut, float& zOut)
+bool EverQuestMod::TryGetEQBindHomePosition(Player const* player, uint32& mapIDOut, float& xOut, float& yOut, float& zOut)
 {
     QueryResult queryResult = CharacterDatabase.Query("SELECT homebindMapId, homebindZoneId, homebindPosX, homebindPosY, homebindPosZ FROM mod_everquest_character_settings WHERE guid = {} AND homebindMapId IS NOT NULL", player->GetGUID().GetCounter());
     if (!queryResult || queryResult->GetRowCount() == 0)

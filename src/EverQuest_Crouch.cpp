@@ -117,6 +117,8 @@ bool EverQuestMod::HandleCrouchOnCheckCast(Player* player, Spell* spell, SpellCa
         result = SPELL_FAILED_CASTER_DEAD;
         return true;
     }
+    // CoH-Q3: a linked partner's dry check (29-L C6) ends here, as its real cast does: both have MWAbilityLink::PARTNER_CAST_FLAGS, which are triggered beyond this
+    // test's exceptions.  A dry check with other flags would need the chat line and the aura removal below held back on Spell::IsMWDryCheck
     if (IsCrouchCheckSkippedAsTriggered(spell) == true)
         return false;
     bool isCrouched = player->HasAura(ConfigSystemCrouchSpellID);

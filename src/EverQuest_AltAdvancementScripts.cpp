@@ -61,6 +61,9 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
         case EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD:     // group D: Instrument Mastery, Singing Mastery (InstrumentValues)
         case EQ_AA_SPA_SCRIPT_SONG_RANGE:         // group D: Extended Notes
         case EQ_AA_SPA_SCRIPT_SONG_LEVELS:        // group D: Jam Fest
+        case EQ_AA_SPA_SCRIPT_DOUBLE_ATTACK_CHANCE:   // 38-P: Ferocity, Knight's Advantage
+        case EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_RIPOSTE:    // 38-P: Double Riposte, Flash of Steel, Return Kick (DoubleRiposteValues)
+        case EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_ATTACK:     // 38-P: Bestial Frenzy, Harmonious Attack
             return true;
         default:
             return IsMeleeScriptSPA(spa);   // group C
@@ -96,8 +99,10 @@ void EverQuestAAMod::MarkUnhandledAbilities()
                 handled = false;
         }
         if (ability.Kind == EQ_AA_KIND_ACTIVE_SCRIPT)
-            handled = false;    // No active-script handler yet (Area Taunt: group C; Dire Charm has no data, 34-A9)
+            handled = false;    // No active-script handler reads effect rows (Dire Charm has no data, 34-A9)
         ability.NotYetAvailable = rows == 0 || handled == false;
+        if (IsHandBuiltScriptHandled(ability.ID) == true)
+            ability.NotYetAvailable = false;    // 36-X6, T1308: Shadow Exchange and Area Taunt are their button alone, with no effect row
         if (ability.NotYetAvailable == false)
         {
             ++Catalog.ScriptHandledCount;
@@ -269,6 +274,17 @@ int32 EverQuestAAMod::GetPlayerInstrumentValue(Player* player, int32 instrumentT
     return valueIt != state->InstrumentValues.end() ? valueIt->second : 0;
 }
 
+int32 EverQuestAAMod::GetPlayerDoubleRiposteValue(Player* player, int32 skill)
+{
+    if (Active == false || player == nullptr)
+        return 0;
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->Loaded == false)
+        return 0;
+    auto valueIt = state->DoubleRiposteValues.find(skill);
+    return valueIt != state->DoubleRiposteValues.end() ? valueIt->second : 0;
+}
+
 void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 {
     if (Active == false || player == nullptr)
@@ -317,7 +333,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 
 void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& lines)
 {
-    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269",
+    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269, 38-P: 177 224 225",
         Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount,
         EverQuest->ConfigAASellUnhandledScripts == true ? std::string("still sold: EverQuest.AA.SellUnhandledScripts 1")
             : fmt::format("{} withheld: EverQuest.AA.SellUnhandledScripts 0", Catalog.ScriptWithheldCount)));
@@ -330,6 +346,8 @@ void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& 
     std::string valueText;
     for (auto const& valuePair : state->ScriptValues)
         valueText += fmt::format(" spa {}={};", valuePair.first, valuePair.second);
+    for (auto const& valuePair : state->DoubleRiposteValues)
+        valueText += fmt::format(" spa 224/{}={};", valuePair.first, valuePair.second);
     lines.push_back(fmt::format("{}: script values:{}", player->GetName(), valueText.empty() == true ? std::string(" none") : valueText));
     // Group D: SPA 260 by instrument type (never among the script values above), the song range and the song levels
     std::string instrumentText;

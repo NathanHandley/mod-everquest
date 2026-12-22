@@ -20,6 +20,8 @@
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
+#include "MWAssault.h"
+#include "MWLinkPartnerHooks.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -157,6 +159,38 @@ static bool ShouldEverQuestPetLoadAtOwner(Pet const* pet)
     return EverQuest->ShouldPetLoadAtOwnerWhenPositionInvalid(pet);
 }
 
+// T1310: Battlemage for an Ability Link's partner
+static bool IsEverQuestLinkSpellInstantInMelee(Player* player, SpellInfo const* spellInfo)
+{
+    return EverQuest->IsEnabled == true && EverQuestMeta->IsCloseQuartersLinkSpell(player, spellInfo) == true;
+}
+
+static bool IsInEverQuestLinkSpellMelee(Player* player, Unit* target, Position const* place)
+{
+    return EverQuestMeta->IsInCloseQuartersRange(player, target, place);
+}
+
+static void HandleEverQuestLinkSpellWent(Player* player, SpellInfo const* spellInfo)
+{
+    EverQuestMeta->AddCloseQuartersCooldown(player, spellInfo);
+}
+
+static void HandleEverQuestLinkPartnerCastStart(Player* player, uint32 trigger, SpellInfo const* spellInfo)
+{
+    EverQuestMeta->HandleLinkPartnerCastStart(player, trigger, spellInfo);
+}
+
+static void HandleEverQuestLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went)
+{
+    EverQuestMeta->HandleLinkPartnerCastEnd(player, spellInfo, went);
+}
+
+// T1310 C: an Assault's weapon carries its bane damage, as in the player's own hands
+static uint32 GetEverQuestAssaultWeaponBonus(uint32 weaponEntry, Unit const* target)
+{
+    return EverQuest->IsEnabled == true ? EverQuest->GetItemBaneDamage(weaponEntry, target) : 0;
+}
+
 void AddEverQuestPlayerScripts();
 void AddEverQuestWorldScripts();
 void AddEverQuestUnitScripts();
@@ -170,6 +204,7 @@ void AddEverQuestFocusBoostAuraScripts();
 void AddEverQuestFocusBoostNonAuraScripts();
 void AddEverQuestBardSongAuraScripts();
 void AddEverQuestCharmAuraScripts();
+void AddEverQuestMetaKeysPetScripts();
 void AddEverQuestMesmerizeAuraScripts();
 void AddEverQuestIllusionSpellScripts();
 void AddEverQuestResistDiffSpellScripts();
@@ -181,7 +216,6 @@ void AddEverQuestFixedPercentHealSpellScripts();
 void AddEverQuestHarmTouchSpellScripts();
 void AddEverQuestDamageShieldMarkScripts();
 void AddEverQuestIntenseHealingExhaustionScripts();
-void AddEverQuestClassAuraScripts();
 void AddEverQuestDisciplineScripts();
 void AddEverQuestRainTargetBudgetScripts();
 void AddEverQuestIntensifyingPeriodicAuraScripts();
@@ -200,6 +234,7 @@ void AddEverQuestSpellEffectScripts();
 
 void Addmod_everquestScripts()
 {
+    EverQuestMod::RegisterCharacterStatements(); // CORE-MODSTMT: before the databases open
     AddEverQuestWorldScripts();
     AddEverQuestPlayerScripts();
     AddEverQuestUnitScripts();
@@ -224,9 +259,9 @@ void Addmod_everquestScripts()
     AddEverQuestHarmTouchSpellScripts();
     AddEverQuestDamageShieldMarkScripts();
     AddEverQuestIntenseHealingExhaustionScripts();
-    AddEverQuestClassAuraScripts();
     AddEverQuestDisciplineScripts();
     AddEverQuestMetaMechanicScripts();
+    AddEverQuestMetaKeysPetScripts();
     AddEverQuestRainTargetBudgetScripts();
     AddEverQuestIntensifyingPeriodicAuraScripts();
     AddEverQuestTalentInteractionScripts();
@@ -249,6 +284,12 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::ExclusiveAuraAmount = GetEverQuestExclusiveAuraAmount;
     EverQuestMovementHooks::SpellBaseMana = GetEverQuestSpellBaseMana;
     EverQuestMovementHooks::DamageInterruptExempt = IsEverQuestDamageInterruptExempt;
+    MWLinkPartnerHooks::InstantInMelee = IsEverQuestLinkSpellInstantInMelee;
+    MWLinkPartnerHooks::InMelee = IsInEverQuestLinkSpellMelee;
+    MWLinkPartnerHooks::Went = HandleEverQuestLinkSpellWent;
+    MWLinkPartnerHooks::CastStart = HandleEverQuestLinkPartnerCastStart;
+    MWLinkPartnerHooks::CastEnd = HandleEverQuestLinkPartnerCastEnd;
+    MWAssault::WeaponBonusDamage = GetEverQuestAssaultWeaponBonus;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;

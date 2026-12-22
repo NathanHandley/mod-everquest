@@ -62,6 +62,7 @@ static std::string GetEquipmentSlotNameFromSlot(uint8 equipSlot)
     case EQUIPMENT_SLOT_TABARD:     return "Tabard";
     case MW_EQUIP_GROUP_FACE:       return "Face";  // MW-DEV stage 8: a class's place with no stock slot (chunk 8.7 names it in the restore's mail)
     case MW_EQUIP_GROUP_ARMS:       return "Arms";
+    case MW_EQUIP_GROUP_INSTRUMENT: return "Instrument";
     default:                        return "Slot " + std::to_string(uint32(equipSlot));
     }
 }

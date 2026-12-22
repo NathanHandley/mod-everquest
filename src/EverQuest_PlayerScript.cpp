@@ -34,6 +34,7 @@
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+#include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
 
 #include <list>
@@ -216,6 +217,11 @@ public:
                     for (PetStable::PetInfo const& unslottedPet : petStable->UnslottedPets)
                         if (unslottedPet.PetNumber == petNumber)
                             creatureTemplateID = unslottedPet.CreatureId;
+                // 24-P2b (row 20): a held class pet's row (ClassPets, always empty with class pets off)
+                if (creatureTemplateID == 0)
+                    for (PetStable::PetInfo const& classPet : petStable->ClassPets)
+                        if (classPet.PetNumber == petNumber)
+                            creatureTemplateID = classPet.CreatureId;
             }
             else if (petStable->CurrentPet)
                 creatureTemplateID = petStable->CurrentPet->CreatureId;
@@ -508,20 +514,10 @@ public:
         EverQuest->AdjustTalentPointsForHeldLevel(player, talentPointsForLevel);
     }
 
-    void OnPlayerEquip(Player* player, Item* /*it*/, uint8 bag, uint8 slot, bool /*update*/) override
+    void OnPlayerEquip(Player* player, Item* /*it*/, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) override
     {
         if (EverQuest->IsEnabled == false)
             return;
-
-        // An instrument going into the ranged slot ends the songs it does not allow, and so does a hand item replacing an instrument that allowed them (a character still loading is handled at login).
-        // A hand item is checked once the equip finishes, since swapping the two hands fires this while the other hand is still empty
-        if (bag == INVENTORY_SLOT_BAG_0 && player->IsInWorld() == true)
-        {
-            if (slot == EQUIPMENT_SLOT_RANGED)
-                EverQuest->CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(player);
-            else if ((slot == EQUIPMENT_SLOT_MAINHAND || slot == EQUIPMENT_SLOT_OFFHAND) && EverQuest->GetRangedSlotRestrictedInstrumentMaskForPlayer(player) != 0)
-                player->m_Events.AddEventAtOffset(new EverQuestBardSongInstrumentRecheckEvent(player), 1ms);
-        }
 
         // Equipping gear while illusioned can change change gear under some situations
         EverQuest->RefreshIllusionGearDisplayForPlayer(player);
@@ -529,8 +525,6 @@ public:
         // Swapping a shield, mail or plate piece in or out changes how much armor bear/dire bear form should leave unmultiplied
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
-        // Armor type, shield and held instruments drive the Monk and Bard class auras
-        EverQuest->RefreshClassAuraGearAurasForPlayer(player);
         EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
 
         // Prevent any left over buffs from other gear
@@ -545,11 +539,7 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
 
-        // Taking an instrument out of a hand ends the songs only it allowed beside the one in the ranged slot
-        EverQuest->CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(player);
-
         EverQuest->RefreshBearFormArmorShiftForPlayer(player);
-        EverQuest->RefreshClassAuraGearAurasForPlayer(player);
         EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
         EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
@@ -597,9 +587,11 @@ public:
         EverQuest->ConsumePendingTemporaryFactionRecalculation(player);
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
-        EverQuest->UpdateClassAurasForPlayer(player, p_time);
+        // Research 38-P: the queued counter swings and doubled off-hand swing
+        EverQuest->UpdateCombatSkillsForPlayer(player);
         // Research 36-X3: the Meta keystone mechanics' derived auras and the Lucky Strike clock, every body (game forms included)
         EverQuestMeta->UpdateForPlayer(player, p_time);
+        EverQuestMetaKeys::Update(player, p_time);
         EverQuestAA->UpdateAAScriptsForPlayer(player, p_time);
         EverQuest->UpdateTrapsForPlayer(player, p_time);
         EverQuest->UpdateForbiddenAreasForPlayer(player, p_time);
@@ -613,8 +605,8 @@ public:
         EverQuestAA->UpdateAAStateSends(player);   // 34-A3 C5: the pending 0x578 push (only after the client's first 0x57A, 13.M6)
 
         // Bring back an EQ pet the core declined to resummon after a zone change, dismount or vehicle exit (not to a game identity form, which
-        // has none of the character's pets)
-        if (player->GetTemporaryUnsummonedPetNumber() != 0 && EverQuest->IsInGameIdentityForm(player) == false)
+        // has none of the character's pets).  24-P2b: any class's put-away pet (with class pets off the one number, as before)
+        if (player->HasAnyTempUnsummonedPet() == true && EverQuest->IsInGameIdentityForm(player) == false)
             EverQuest->TryResummonTemporaryUnsummonedEQPet(player);
 
         // The adventurer aura back after a game identity form took it off with the character's buffs
@@ -627,6 +619,16 @@ public:
             EverQuest->RefreshBearFormArmorShiftForPlayer(player);
 
         // A secondary class change whose cast has finished is carried out by the core's class switch engine, right after this hook (Player::Update)
+    }
+
+    // Research 38-P (Safe Fall; Lane Core's Q7 and M2): the core asks this at a landing that would hurt, on the player's thread, just before it reads
+    // the SPELL_AURA_SAFE_FALL total (Player::HandleFall), so the Safe Fall amount is set here, a side effect of a "can" hook: the amount is then right at
+    // every fall with no list of recalculation points.  Always true: this module never stops fall damage
+    bool OnPlayerCanTakeFallDamage(Player* player) override
+    {
+        if (EverQuest->IsEnabled == true && player != nullptr)
+            EverQuest->UpdateEQSafeFallAmountForPlayer(player);
+        return true;
     }
 
     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank /*newRank*/, ReputationRank /*oldRank*/, bool /*increased*/) override
@@ -983,36 +985,66 @@ public:
     }
 
     // MW-DEV 18.27a (PLAN-1827a 2.1, 2.2): the character service's Full reset (type 1) is checked by create's rule for world 5 (ValidateCreateBlockForEQ,
-    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  Any other type has no
-    // EverQuest step here (the Race change is 1B's).  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
+    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  The
+    // Race change (type 2, 18.27 piece 2) is the same step: world 5's gender and class are the stored ones there (the core's check), so only the race, the
+    // look and the start town are new.  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
     bool CanMWCharacterService(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, std::string& reason) override
     {
-        if (type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE)
             return true;
+        char const* serviceName = type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset";
         if (EverQuest->IsEnabled == false)
         {
             if (info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr)
-                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} Full reset", guid.GetCounter());
+                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} {}", guid.GetCounter(), serviceName);
             return true;
         }
-        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} Full reset", guid.GetCounter()), reason);
+        if (type == MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true; // Checked with what is stored, right after this (CanMWCharacterServiceWithState)
+        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} {}", guid.GetCounter(), serviceName), reason);
+    }
+
+    // MW-DEV 18.27 piece 2: a Race change may keep the stored EverQuest race and town, so its check needs them
+    bool CanMWCharacterServiceWithState(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, MWCharacterServiceStateHolder const& holder,
+        std::string& reason) override
+    {
+        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true;
+        return EverQuest->ValidateRaceChangeForEQ(holder, guid, info, reason);
     }
 
     void OnMWCharacterService(ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans) override
     {
-        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (EverQuest->IsEnabled == false || (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE))
             return;
 
-        EverQuest->AppendFullResetRows(guid, info, trans);
+        EverQuest->AppendFullResetRows(guid, info, trans, type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset", type == MW_CHARACTER_SERVICE_RACE_CHANGE);
     }
 
-    // MW-DEV 18.27a2: section 16 of the state answer (phase 2 of 1D's seam; phase 1 is not used: a module has no prepared statement, Lane Core Q-A1)
-    void OnMWCharacterServiceState(MWCharacterServiceStateHolder const& /*holder*/, ObjectGuid guid, std::vector<MWStateSection>& sections) override
+    // MW-DEV 18.27a2: section 16 of the state answer, its read in phase 1 of 1D's seam since CORE-MODSTMT
+    void OnMWCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid) override
     {
         if (EverQuest->IsEnabled == false)
             return;
 
-        EverQuest->AppendCharacterServiceState(guid, sections);
+        EverQuest->AddCharacterServiceStateQuery(holder, guid);
+    }
+
+    void OnMWCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCharacterServiceState(holder, guid, sections);
+    }
+
+    // MW-DEV 18.27 old profiles (PLAN-1827-OLD part B)
+    void OnMWCharacterServiceOldClasses(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWOldWorldClasses>& oldClasses) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCharacterServiceOldClasses(holder, guid, oldClasses);
     }
 
     void OnPlayerCreate(Player* player) override
@@ -1382,9 +1414,6 @@ public:
         // Put the adventurer aura back if the character never did anything to lose it (it is granted here for new characters too)
         EverQuest->ApplyAdventurerAuraStateOnLogin(player);
 
-        // Songs carried through the logout end here if the instrument now in the ranged slot does not allow them
-        EverQuest->CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(player);
-
         // Grab any cast bard songs for the player
         if (EverQuest->ConfigBardMaxConcurrentSongs != 0)
         {
@@ -1454,16 +1483,15 @@ public:
     }
 
     // MW-DEV stage 6 (chunk 6.2): the core's learned class spells changed in the world (a gated spell unlocked by a level, learned, unlearned, or taken
-    // out by a class set change).  What this module derives from the spells the character knows follows in one place: the EQ class auras (worked out
-    // from HasSpell of each class's passive) and the discipline reuse list the tooltips show.  A login and the class switch's end refresh both
-    // already.  Thread safety: the player's own thread (its map thread, or the world thread for a GM command while no map updates); both read the
-    // player's own spell map and auras and the module's startup tables (the class aura ids, DisciplinesBySpellID), and write only the player's own
-    // auras and packets to its own session: nothing shared between players, no lock needed (as at their other callers)
+    // out by a class set change).  What this module derives from the spells the character knows follows here: the discipline reuse list the tooltips
+    // show (the EQ class auras too, until 36-X2 removed them).  A login and the class switch's end refresh it already.  Thread safety: the player's own
+    // thread (its map thread, or the world thread for a GM command while no map updates); it reads the player's own spell map and the module's startup
+    // table (DisciplinesBySpellID), and writes only packets to the player's own session: nothing shared between players, no lock needed (as at its other
+    // callers)
     void OnPlayerClassSpellsChanged(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
-        EverQuest->RefreshClassAurasForPlayer(player);
         EverQuest->SendDisciplineReusesToPlayer(player);
     }
 
@@ -1500,9 +1528,6 @@ public:
         // Discipline reuse shortens with level, and the spell tooltips show it
         EverQuest->SendDisciplineReusesToPlayer(player);
 
-        // Autolearn may have just granted a class aura passive
-        EverQuest->RefreshClassAurasForPlayer(player);
-
         // Levels lost to death that have now been earned back no longer need their talent points held
         EverQuest->ClearRegainedDeathTalentLevelForPlayer(player);
 
@@ -1513,11 +1538,13 @@ public:
     }
 
     // Research 34 (34-A3 C4, D1624, 13.H3): both load paths (the login and the class switch reload), just before the action bar loads: the temporary
-    // AA spells of the classes seated now, so their buttons stay on the bar
+    // AA spells of the classes seated now, so their buttons stay on the bar.  MW-DEV 18.27 old profiles: the autolearn of those classes before them, for the
+    // same reason (the class switch taught it only after its reload, and Crouch and Slotshift Transform lost their buttons)
     void OnPlayerBeforeLoadActions(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
+        EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
         EverQuestAA->RebuildAASpellsAtLoad(player);
     }
 

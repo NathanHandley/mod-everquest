@@ -388,10 +388,10 @@ EverQuest.Spells.CreatureBanishEnabled = False
 ###################################################################################################
 #
 # 	EverQuest.Spells.ClassAurasEnabled
-#		If true, every EverQuest class (primary or secondary) keeps its class aura applied and its
-#		class effects active (Mind of Clarity, Agile Fighter, Warmaster and the rest).  The auras
-#		and their amounts come from the converter, and this only switches the server side on or off.
-#	Default: True
+#		Retired by 36-X2: ignored; removed after go-live.  The EverQuest class auras are gone, and
+#		no code reads this key.  It is only listed here so that a configuration file that still
+#		has it does not log an incorrect option at startup.
+#	Default: True (no effect)
 #
 ###################################################################################################
 

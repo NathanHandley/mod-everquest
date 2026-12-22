@@ -17,7 +17,7 @@
 // MW-DEV research 36-X3: the Meta keystone mechanics on the core path (WoW and EverQuest spells, WoW melee), for any character that holds the node,
 // whatever its classes (research 36 D1706, O-120).  Seven mechanics (stats 20, 22, 25, 26, 28, 29, 31; Nathan's T1192 dropped 21, 23, 27 and 30), each
 // built to Grid v2's node text (data/sql/mw/meta/node_text.csv; the Integrator's readings of 2026-12-18).  The code is moved from the retired class
-// auras (research 36 D1712), not rewritten; 36-X2 deletes what is left there.
+// auras (research 36 D1712), not rewritten; 36-X2 deleted what was left there.
 // - Held: Player::GetMetaBonus(stat) > 0 (the live layout, research 30 D1757).  Numbers and spell ids come from the converter's MetaMech* rows in
 //   mod_everquest_systemconfigs, read once at startup into the core's MWMetaMechanics registry (D1707), which mod-rowow (36-X10) and
 //   mod-cityofheroes (36-X11) read too.  No rows (an older convert): every mechanic is off, with one INFO line.
@@ -44,6 +44,7 @@ class ProcEventInfo;
 class Spell;
 class SpellInfo;
 class Unit;
+struct Position;
 
 #define EQ_PLAYER_CUSTOMDATA_METAMECH "EQMetaMech"
 #define EQ_META_LOG_CATEGORY "module.everquest.meta"
@@ -77,13 +78,15 @@ enum EverQuestMetaCounter : uint8
     EQ_META_COUNTER_COUNT
 };
 
-// A priced Elemental Balance payout that outlives its cast: a rain's later waves, or a channel's ticks
+// A priced Elemental Balance payout that outlives its cast: a rain's later waves, a channel's ticks, or the hit of a spell still flying when an Ability
+// Link's partner is priced (IsFlight)
 struct EverQuestMetaBalancePayout
 {
     uint32 SpellID = 0;
     uint32 Percent = 0;
     uint64 CastAtMS = 0;
     uint32 WindowInMS = 0;
+    bool IsFlight = false;
 };
 
 class EverQuestMetaPlayerState : public DataMap::Base
@@ -149,7 +152,8 @@ private:
     void PriceBalance(Player* player, SpellInfo const* spellInfo);
     void SpendBalance(Player* player, SpellInfo const* spellInfo, EverQuestMetaPlayerState* state);
     bool IsCloseQuartersSpell(SpellInfo const* spellInfo) const;
-    bool IsCloseQuartersStockSpell(Spell* spell, SpellInfo const* spellInfo) const;
+    bool IsCloseQuartersStockSpell(SpellInfo const* spellInfo) const;
+    bool HasCloseQuarters(Player const* player) const;
     void ApplyCloseQuartersCooldown(Player* player, Spell* spell, SpellInfo const* spellInfo);
     void ExtendWounds(Player* player, Unit* victim);
     bool IsDesperate(Player* player, SpellInfo const* spellInfo) const;
@@ -174,6 +178,14 @@ public:
     void HandleCheckCast(Player* player, Spell* spell, bool strict);
     bool HandleCheckCastRange(Player* player, Spell* spell, bool strict, SpellCastResult& result);
     void HandleSpellCast(Player* player, Spell* spell);
+    // T1310: Battlemage for an Ability Link's partner, which the hooks above leave alone as a triggered cast.  The core asks at the press and at the finish
+    // (MWLinkPartnerHooks): is it instant and held to melee range, is the target (or the place) in that range, and the added cooldown once it went
+    bool IsCloseQuartersLinkSpell(Player* player, SpellInfo const* spellInfo) const;
+    bool IsInCloseQuartersRange(Player* player, Unit* target, Position const* place) const;
+    void AddCloseQuartersCooldown(Player* player, SpellInfo const* spellInfo);
+    // T1310 (Nathan: linked abilities count for Elemental Balance): the partner is priced, spends and builds as if it had been pressed right after the trigger
+    void HandleLinkPartnerCastStart(Player* player, uint32 triggerSpellID, SpellInfo const* spellInfo);
+    void HandleLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went);
     void HandleSpellCastCancel(Player* player, Spell* spell);
     void ModifyDirectSpellDamage(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
     void ModifyPeriodicDamage(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo);

@@ -25,6 +25,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <mutex>
@@ -97,13 +98,10 @@ namespace
         return 0;
     }
 
-    // The Wizard toggle is read off the caster, and the toggle code already takes it away from anyone who is no longer a Wizard
+    // The Wizard's AA toggle (64003, 36-X6) is read off the caster, and the AA refresh takes it away from anyone whose rank is no longer in effect
     bool IsIntensifiedSkyfallOnForCaster(Unit* caster)
     {
-        if (caster == nullptr || caster->IsPlayer() == false || EverQuest->IsClassAuraSystemEnabled() == false)
-            return false;
-        uint32 skyfallSpellID = EverQuest->GetClassAuraSpellID(EQ_CLASSAURA_SPELL_WIZARD_INTENSIFIED_SKYFALL);
-        return skyfallSpellID != 0 && caster->HasAura(skyfallSpellID) == true;
+        return EverQuestAA->IsIntensifiedSkyfallOn(caster);
     }
 
     // The same range test Spell::CheckRange puts a triggered wave through (strict, since triggered casts are checked at prepare)
@@ -228,10 +226,18 @@ namespace
         return budgetIterator->second.HitsEveryTarget;
     }
 
+    // How long a rain's cloud stays.  Every cloud's Spell.dbc duration is -1: the real one is in mod_everquest_spell and is set as the cloud is made (OnCalcMaxDuration)
+    uint32 GetRainCloudDurationInMS(SpellInfo const* cloudSpellInfo)
+    {
+        if (cloudSpellInfo == nullptr)
+            return 0;
+        uint32 eqDurationInMS = EverQuest->GetSpellDataForSpellID(cloudSpellInfo->Id).AuraDurationMaxInMS;
+        return eqDurationInMS != 0 ? eqDurationInMS : uint32(std::max(0, cloudSpellInfo->GetMaxDuration()));
+    }
+
     uint32 GetRainTargetBudgetLifetimeInMS(SpellInfo const* cloudSpellInfo)
     {
-        uint32 cloudDurationInMS = cloudSpellInfo == nullptr ? 0 : uint32(std::max(0, cloudSpellInfo->GetMaxDuration()));
-        return cloudDurationInMS + 5000;
+        return GetRainCloudDurationInMS(cloudSpellInfo) + 5000;
     }
 
     bool IsGUIDInList(std::vector<ObjectGuid> const& guids, ObjectGuid guid)
@@ -250,7 +256,7 @@ uint32 EverQuestMod::GetRainWaveSpellID(uint32 rainSpellID, uint32& cloudDuratio
     {
         if (cloudSpellInfo->Effects[effectIndex].ApplyAuraName != SPELL_AURA_PERIODIC_TRIGGER_SPELL)
             continue;
-        cloudDurationInMS = uint32(std::max(0, cloudSpellInfo->GetMaxDuration()));
+        cloudDurationInMS = GetRainCloudDurationInMS(cloudSpellInfo);
         return cloudSpellInfo->Effects[effectIndex].TriggerSpell;
     }
     return 0;

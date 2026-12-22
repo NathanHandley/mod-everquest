@@ -14,7 +14,7 @@
 //  You should have received a copy of the GNU General Public License
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The discipline aura scripts (NextStrike, Leech, CripplingBlow).  Research 36-X2 (A4) moved them unchanged out of EverQuest_ClassAuraScripts.cpp,
+// The discipline aura scripts (Leech, CripplingBlow).  Research 36-X2 (A4) moved them unchanged out of EverQuest_ClassAuraScripts.cpp,
 // which the class aura removal deletes; the disciplines are kept (research 36 D1702)
 
 #include "Player.h"
@@ -31,23 +31,6 @@
 #include <limits>
 
 using namespace std;
-
-// A discipline waiting on the next melee strike: the strike has its bonus by the time this fires, so it can go
-class EverQuest_DisciplineNextStrikeAuraScript : public AuraScript
-{
-    PrepareAuraScript(EverQuest_DisciplineNextStrikeAuraScript);
-
-    void HandleProc(ProcEventInfo& /*eventInfo*/)
-    {
-        PreventDefaultAction();
-        Remove();
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(EverQuest_DisciplineNextStrikeAuraScript::HandleProc);
-    }
-};
 
 // Leechcurse heals for all the melee damage its holder deals
 class EverQuest_DisciplineLeechAuraScript : public AuraScript
@@ -116,7 +99,6 @@ class EverQuest_DisciplineCripplingBlowAuraScript : public AuraScript
 
 void AddEverQuestDisciplineScripts()
 {
-    RegisterSpellScript(EverQuest_DisciplineNextStrikeAuraScript);
     RegisterSpellScript(EverQuest_DisciplineLeechAuraScript);
     RegisterSpellScript(EverQuest_DisciplineCripplingBlowAuraScript);
 }

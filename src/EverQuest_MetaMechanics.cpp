@@ -18,10 +18,13 @@
 
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest.h"
+#include "EverQuest_MetaKeys.h"
 #include "Chat.h"
 #include "GameTime.h"
 #include "Log.h"
+#include "MWAbilityLink.h"
 #include "MWClasses.h"
+#include "MWMetaMelee.h"
 #include "MWMetaMgr.h"
 #include "Pet.h"
 #include "Player.h"
@@ -56,7 +59,15 @@ static MWMetaStat GetStatForRowName(std::string const& name)
         { "ElementalBalance", MW_META_STAT_ELEMENTAL_BALANCE }, { "InstableCompanion", MW_META_STAT_UNSTABLE_COMPANION },
         { "RetributiveBlock", MW_META_STAT_RETRIBUTIVE_BLOCK }, { "LuckyStrike", MW_META_STAT_LUCKY_STRIKE },
         { "CloseQuarters", MW_META_STAT_CLOSE_QUARTERS_CASTING }, { "LingeringWounds", MW_META_STAT_LINGERING_WOUNDS },
-        { "DesperateCasting", MW_META_STAT_DESPERATE_CASTING }
+        { "DesperateCasting", MW_META_STAT_DESPERATE_CASTING },
+        // T1314 (EverQuest_MetaKeys.h).  68's constant keeps the node's first name
+        { "BloodPact", MW_META_STAT_BLOOD_PACT }, { "FocusedCommander", MW_META_STAT_FOCUSED_COMMANDER },
+        { "RecklessSwings", MW_META_STAT_RECKLESS_SWINGS }, { "ChannelersFocus", MW_META_STAT_CHANNELERS_FOCUS },
+        { "CarefulStrikes", MW_META_STAT_LOCK_IN }, { "MindfulSteps", MW_META_STAT_MINDFUL_STEPS },
+        { "AstralOscillation", MW_META_STAT_ASTRAL_OSCILLATION }, { "SpreadingMisery", MW_META_STAT_SPREADING_MISERY },
+        { "Puppetmaster", MW_META_STAT_PUPPETMASTER }, { "ProtectiveInheritance", MW_META_STAT_PROTECTIVE_INHERITANCE },
+        { "AllForOthers", MW_META_STAT_ALL_FOR_OTHERS }, { "LifeSplash", MW_META_STAT_LIFE_SPLASH },
+        { "ExchangeSuffering", MW_META_STAT_EXCHANGE_SUFFERING }, { "IdentitySymbiosis", MW_META_STAT_IDENTITY_SYMBIOSIS }
     };
     for (auto const& prefix : prefixes)
         if (name.compare(0, strlen(prefix.first), prefix.first) == 0)
@@ -144,6 +155,7 @@ void EverQuestMetaMod::FillRegistry()
         bool isSpellID = name.size() > 7 && name.compare(name.size() - 7, 7, "SpellId") == 0;
         if (isSpellID == true && value > 0)
             MWMetaMechanics::AddMechanicSpell(uint32(value), uint8(stat));
+        EverQuestMetaKeys::LoadRow(name, value);
 
         uint32 number = value > 0 ? uint32(value) : 0;
         if (name == "ElementalBalanceDamagePercentPerStack") BalanceDamagePercentPerStack = number;
@@ -188,6 +200,9 @@ bool EverQuestMetaMod::IsInGameForm(Player const* player)
 
 bool EverQuestMetaMod::HasMechanic(Player const* player, MWMetaStat stat) const
 {
+    // T1314, 68 Careful Strikes: Lucky Strike does nothing at all for its holder.  Its ready buff goes with this, which the forms' engines read too
+    if (stat == MW_META_STAT_LUCKY_STRIKE && MWMetaMelee::HoldsCarefulStrikes(player) == true)
+        return false;
     return Loaded == true && player != nullptr && player->GetMetaBonus(stat) > 0.0f;
 }
 
@@ -201,6 +216,7 @@ void EverQuestMetaMod::AddDerivedAuraSpellIDs(std::unordered_set<uint32>& spellI
     for (uint32 spellID : { RetributiveCarrierSpellID, LuckyStrikeCarrierSpellID, LuckyStrikeReadySpellID, CloseQuartersCarrierSpellID, DesperateMarkerSpellID })
         if (spellID != 0)
             spellIDs.insert(spellID);
+    EverQuestMetaKeys::AddDerivedAuraSpellIDs(spellIDs);
 }
 
 void EverQuestMetaMod::SetDerivedAura(Player* player, uint32 spellID, bool shouldHave)
@@ -310,6 +326,10 @@ void EverQuestMetaMod::PriceBalance(Player* player, SpellInfo const* spellInfo)
     if (castElement == EQ_META_ELEMENT_NONE)
         return;
     EverQuestMetaPlayerState* state = GetState(player);
+    // A new cast of a spell is paid its own price, never what an earlier one was kept at for its flight
+    std::vector<EverQuestMetaBalancePayout>& payouts = state->BalancePayouts;
+    payouts.erase(std::remove_if(payouts.begin(), payouts.end(), [&](EverQuestMetaBalancePayout const& payout)
+        { return payout.IsFlight == true && payout.SpellID == spellInfo->Id; }), payouts.end());
     state->BalancePendingSpellID = spellInfo->Id;
     state->BalancePendingPercent = GetBalanceBonusPercent(player, castElement);
     state->BalancePendingAtMS = GameTime::GetGameTimeMS().count();
@@ -371,12 +391,11 @@ bool EverQuestMetaMod::IsCloseQuartersSpell(SpellInfo const* spellInfo) const
 }
 
 // A stock WoW spell (below the converter's spell range) that is harmful magic with a real cast.  Channels are left out since their time is not a cast to
-// skip, and so is anything with a minimum range, which the melee range cap would leave with no range to be cast from
-bool EverQuestMetaMod::IsCloseQuartersStockSpell(Spell* spell, SpellInfo const* spellInfo) const
+// skip, and so is anything with a minimum range, which the melee range cap would leave with no range to be cast from.  The client's link window has a copy
+// (MWAbilityLink_Scripts.cpp, IsBattlemageStockSpell): change both together
+bool EverQuestMetaMod::IsCloseQuartersStockSpell(SpellInfo const* spellInfo) const
 {
-    if (spell == nullptr || spellInfo == nullptr || EverQuest->ConfigSystemSpellDBCIDMin == 0 || spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin)
-        return false;
-    if (spell->IsTriggered() == true || spell->m_CastItem != nullptr)
+    if (spellInfo == nullptr || EverQuest->ConfigSystemSpellDBCIDMin == 0 || spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin)
         return false;
     if (spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MAGIC || spellInfo->IsPositive() == true || spellInfo->IsChanneled() == true || spellInfo->IsPassive() == true
         || spellInfo->HasAttribute(SPELL_ATTR2_AUTO_REPEAT) == true)
@@ -386,10 +405,30 @@ bool EverQuestMetaMod::IsCloseQuartersStockSpell(Spell* spell, SpellInfo const* 
     return true;
 }
 
+bool EverQuestMetaMod::HasCloseQuarters(Player const* player) const
+{
+    return CloseQuartersCarrierSpellID != 0 && player->HasAura(CloseQuartersCarrierSpellID) == true && HasMechanic(player, MW_META_STAT_CLOSE_QUARTERS_CASTING) == true;
+}
+
+// T1310 (Nathan: Battlemage holds for a linked ability too): the same test as HandleCheckCast's, on the spell alone.  The core has taken the instant mark of
+// the trigger's own cast off, so a cast time of 0 here is something else's work (Nightfall) and is left to that
+bool EverQuestMetaMod::IsCloseQuartersLinkSpell(Player* player, SpellInfo const* spellInfo) const
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr || player->IsInWorld() == false || IsInGameForm(player) == true || HasCloseQuarters(player) == false)
+        return false;
+    if (IsCloseQuartersSpell(spellInfo) == true)
+        return true;
+    return IsCloseQuartersStockSpell(spellInfo) == true && spellInfo->CalcCastTime(player) > 0;
+}
+
 // Runs after the EQ cast time (ApplyEQCastTimeOnCheckCast, EverQuest_CastAdjustments.cpp), which starts every strict check from a clean instant flag
 void EverQuestMetaMod::HandleCheckCast(Player* player, Spell* spell, bool strict)
 {
     if (Loaded == false || player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || player->IsInWorld() == false)
+        return;
+    // CoH-Q3: a dry check (29-L C6) of a linked partner comes between the trigger's own check, which put the helper below on, and its cast: nothing here may
+    // run for it (this never changes the check's answer)
+    if (spell->IsMWDryCheck() == true)
         return;
     SpellInfo const* spellInfo = spell->GetSpellInfo();
 
@@ -417,12 +456,12 @@ void EverQuestMetaMod::HandleCheckCast(Player* player, Spell* spell, bool strict
     EverQuestMetaPlayerState* state = GetState(player);
     state->CloseQuartersPendingSpellID = 0;
     state->CloseQuartersPendingIsStock = false;
-    if (CloseQuartersCarrierSpellID == 0 || player->HasAura(CloseQuartersCarrierSpellID) == false || HasMechanic(player, MW_META_STAT_CLOSE_QUARTERS_CASTING) == false)
+    if (HasCloseQuarters(player) == false)
         return;
     if (IsCloseQuartersSpell(spellInfo) == true)
         state->CloseQuartersPendingSpellID = spellInfo->Id;
     // A cast something else already made instant (Nightfall, Presence of Mind) is left to that, so it neither wastes the proc nor picks up the added cooldown
-    else if (IsCloseQuartersStockSpell(spell, spellInfo) == true && spellInfo->CalcCastTime(player, spell) > 0)
+    else if (spell->m_CastItem == nullptr && IsCloseQuartersStockSpell(spellInfo) == true && spellInfo->CalcCastTime(player, spell) > 0)
     {
         player->SetInstantCast(true);
         state->CloseQuartersPendingSpellID = spellInfo->Id;
@@ -432,6 +471,17 @@ void EverQuestMetaMod::HandleCheckCast(Player* player, Spell* spell, bool strict
 
 // 28 (Grid v2: "their max range becomes melee range"): measured the way Spell::CheckRange measures a melee range spell like Bash (5 yards less twice the
 // minimum melee reach, or less it once while leeway applies, on top of the melee range between the two).  Only the strict check, since these casts are instant
+bool EverQuestMetaMod::IsInCloseQuartersRange(Player* player, Unit* target, Position const* place) const
+{
+    if (target != nullptr && target != player)
+    {
+        float meleeReach = NOMINAL_MELEE_RANGE - (player->GetLeewayBonusRange(target) > 0.0f ? MIN_MELEE_REACH : 2.0f * MIN_MELEE_REACH);
+        return player->IsWithinMeleeRange(target, std::max(meleeReach, 0.0f));
+    }
+    return place == nullptr || player->IsWithinDist3d(place, NOMINAL_MELEE_RANGE + player->GetLeewayBonusRadius());
+}
+
+// The trigger's, or any cast's of its own; a link's partner is asked for by the core (IsInCloseQuartersRange)
 bool EverQuestMetaMod::HandleCheckCastRange(Player* player, Spell* spell, bool strict, SpellCastResult& result)
 {
     if (Loaded == false || strict == false || player == nullptr || spell == nullptr || spell->IsTriggered() == true || spell->GetSpellInfo() == nullptr)
@@ -439,16 +489,8 @@ bool EverQuestMetaMod::HandleCheckCastRange(Player* player, Spell* spell, bool s
     EverQuestMetaPlayerState* state = player->CustomData.Get<EverQuestMetaPlayerState>(EQ_PLAYER_CUSTOMDATA_METAMECH);
     if (state == nullptr || state->CloseQuartersPendingSpellID == 0 || state->CloseQuartersPendingSpellID != spell->GetSpellInfo()->Id)
         return false;
-    bool isInRange = true;
-    Unit* target = spell->m_targets.GetUnitTarget();
-    if (target != nullptr && target != player)
-    {
-        float meleeReach = NOMINAL_MELEE_RANGE - (player->GetLeewayBonusRange(target) > 0.0f ? MIN_MELEE_REACH : 2.0f * MIN_MELEE_REACH);
-        isInRange = player->IsWithinMeleeRange(target, std::max(meleeReach, 0.0f));
-    }
-    else if (spell->m_targets.HasDst() == true && spell->m_targets.HasTraj() == false)
-        isInRange = player->IsWithinDist3d(spell->m_targets.GetDstPos(), NOMINAL_MELEE_RANGE + player->GetLeewayBonusRadius());
-    if (isInRange == true)
+    bool const hasPlace = spell->m_targets.HasDst() == true && spell->m_targets.HasTraj() == false;
+    if (IsInCloseQuartersRange(player, spell->m_targets.GetUnitTarget(), hasPlace == true ? spell->m_targets.GetDstPos() : nullptr) == true)
         return false;
     if (state->CloseQuartersPendingIsStock == true)
         player->SetInstantCast(false);
@@ -463,7 +505,17 @@ bool EverQuestMetaMod::HandleCheckCastRange(Player* player, Spell* spell, bool s
 // cooldown by now (Spell::SendSpellCooldown runs ahead of the cast hook), and this lengthens it
 void EverQuestMetaMod::ApplyCloseQuartersCooldown(Player* player, Spell* spell, SpellInfo const* spellInfo)
 {
-    if (spell->m_CastItem != nullptr || spell->GetCastTime() != 0 || HasMechanic(player, MW_META_STAT_CLOSE_QUARTERS_CASTING) == false)
+    if (spell->m_CastItem != nullptr || HasMechanic(player, MW_META_STAT_CLOSE_QUARTERS_CASTING) == false)
+        return;
+    // T1310: a link's trigger that was instant at its press and was cast for a slower partner's joint time was made instant all the same
+    if (spell->GetCastTime() != 0 && MWAbilityLink::WasInstantAtPress(spell) == false)
+        return;
+    AddCloseQuartersCooldown(player, spellInfo);
+}
+
+void EverQuestMetaMod::AddCloseQuartersCooldown(Player* player, SpellInfo const* spellInfo)
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr)
         return;
     uint32 baseCastTimeInMS = spellInfo->CalcCastTime();
     if (baseCastTimeInMS == 0)
@@ -513,6 +565,45 @@ void EverQuestMetaMod::HandleSpellCast(Player* player, Spell* spell)
     if (IsInGameForm(player) == true)
         return;
     SpendBalance(player, spellInfo, state);
+}
+
+// The link casts its partner before HandleSpellCast has seen the trigger, and there is one pricing: the trigger spends and builds first, its price is kept
+// for a hit still on its way, and only then is the partner priced.  A partner that takes no part leaves all of it to HandleSpellCast, as without a link
+void EverQuestMetaMod::HandleLinkPartnerCastStart(Player* player, uint32 triggerSpellID, SpellInfo const* spellInfo)
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr || IsInGameForm(player) == true || HasMechanic(player, MW_META_STAT_ELEMENTAL_BALANCE) == false)
+        return;
+    if (IsBalanceSpell(spellInfo) == false || GetBalanceElement(spellInfo) == EQ_META_ELEMENT_NONE)
+        return;
+    EverQuestMetaPlayerState* state = GetState(player);
+    uint64 nowMS = GameTime::GetGameTimeMS().count();
+    SpellInfo const* triggerInfo = sSpellMgr->GetSpellInfo(triggerSpellID);
+    // Spent already when its grant is gone
+    if (triggerInfo != nullptr && state->BalancePendingSpellID == triggerSpellID && state->BalancePendingGrantElement != EQ_META_ELEMENT_NONE)
+        SpendBalance(player, triggerInfo, state);
+    uint32 triggerPercent = state->BalancePendingSpellID == triggerSpellID ? state->BalancePendingPercent : 0;
+    if (state->BalancePendingSpellID != 0 && state->BalancePendingPercent != 0 && nowMS - state->BalancePendingAtMS <= EQ_META_BALANCE_PAYOUT_WINDOW_IN_MS)
+        state->BalancePayouts.push_back({ state->BalancePendingSpellID, state->BalancePendingPercent, state->BalancePendingAtMS, EQ_META_BALANCE_PAYOUT_WINDOW_IN_MS, true });
+    PriceBalance(player, spellInfo);
+    LOG_INFO(EQ_META_LOG_CATEGORY, "Elemental Balance: link of {} ({}): trigger {} at {}%, partner {} at {}%", player->GetName(), player->GetGUID().GetCounter(),
+        triggerSpellID, triggerPercent, spellInfo->Id, state->BalancePendingPercent);
+}
+
+void EverQuestMetaMod::HandleLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went)
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr)
+        return;
+    EverQuestMetaPlayerState* state = player->CustomData.Get<EverQuestMetaPlayerState>(EQ_PLAYER_CUSTOMDATA_METAMECH);
+    if (state == nullptr || state->BalancePendingSpellID != spellInfo->Id || IsInGameForm(player) == true)
+        return;
+    if (went == true)
+    {
+        SpendBalance(player, spellInfo, state);
+        return;
+    }
+    state->BalancePendingSpellID = 0;
+    state->BalancePendingPercent = 0;
+    state->BalancePendingGrantElement = EQ_META_ELEMENT_NONE;
 }
 
 void EverQuestMetaMod::HandleSpellCastCancel(Player* player, Spell* spell)
@@ -702,7 +793,8 @@ void EverQuestMetaMod::ModifyPowerCost(Spell* spell, int32& powerCost)
     if (IsDesperate(player, spellInfo) == false)
         return;
     powerCost = 0;
-    ++GetState(player)->Counters[EQ_META_COUNTER_DESPERATE_CASTS];
+    if (spell->IsMWDryCheck() == false) // CoH-Q3: a dry check is no cast
+        ++GetState(player)->Counters[EQ_META_COUNTER_DESPERATE_CASTS];
 }
 
 void EverQuestMetaMod::ModifyRuneCost(Spell* spell, bool& ignore)
@@ -807,6 +899,7 @@ void EverQuestMetaMod::BuildStateLines(Player* player, std::vector<std::string>&
         lines.push_back(Acore::StringFormat("Lucky Strike ready {}, next in {} ms", player->HasAura(LuckyStrikeReadySpellID) == true ? "yes" : "no",
             state->LuckyStrikeReadyAtMS > nowMS ? state->LuckyStrikeReadyAtMS - nowMS : 0));
     }
+    EverQuestMetaKeys::BuildStateLines(player, lines);
 }
 
 // The carriers' scripts (spell_script_names rows the converter writes from each template's AttachedAuraScriptName)

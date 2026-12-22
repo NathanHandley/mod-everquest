@@ -46,7 +46,10 @@ class EverQuest_IllusionSpellScript: public SpellScript
         Unit* formTarget = (GetExplTargetUnit() != nullptr) ? GetExplTargetUnit() : caster;
         if (EverQuest->IsUnitLevitating(formTarget) == true)
         {
-            if (caster->IsPlayer() == true)
+            if (GetSpell()->IsMWDryCheck() == true) // CoH-Q3
+                EverQuest->LogQuietSpellCheck(caster->ToPlayer(), spellID, formTarget == caster ? "no object form while the caster levitates" :
+                    "no object form while the target levitates");
+            else if (caster->IsPlayer() == true)
             {
                 if (formTarget == caster)
                     ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("You cannot take the form of an object while levitating.");
@@ -61,7 +64,10 @@ class EverQuest_IllusionSpellScript: public SpellScript
         if (EverQuest->HasIllusionObjectInRangeForCaster(caster, spellID) == true)
             return SPELL_CAST_OK;
 
-        if (caster->IsPlayer() == true)
+        if (GetSpell()->IsMWDryCheck() == true) // CoH-Q3
+            EverQuest->LogQuietSpellCheck(caster->ToPlayer(), spellID, illusionObjectClass == EQ_ILLUSION_OBJECT_CLASS_TREE ? "no trees here to take the form of" :
+                "nothing near the caster to take the form of");
+        else if (caster->IsPlayer() == true)
         {
             if (illusionObjectClass == EQ_ILLUSION_OBJECT_CLASS_TREE)
                 ChatHandler(caster->ToPlayer()->GetSession()).PSendSysMessage("There are no trees here to take the form of.");

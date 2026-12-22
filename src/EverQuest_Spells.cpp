@@ -36,6 +36,7 @@
 #include "LFGMgr.h"
 #include "LootMgr.h"
 #include "Mail.h"
+#include "MWAbilityLink.h"
 #include "MWClasses.h"
 #include "MWMetaMgr.h"
 #include "Pet.h"
@@ -75,6 +76,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
@@ -126,6 +128,7 @@ void EverQuestMod::LoadSpellData()
     BardSongTickSpellIDs.clear();
     IdentityTraitSpellIDs.clear();
     CombatSkillButtonSpellIDsByEQSkill.clear();
+    CombatSkillPassiveSpellIDsByEQSkill.clear();
     QueryResult queryResult = WorldDatabase.Query("SELECT SpellID, AuraDurationBaseInMS, AuraDurationAddPerLevelInMS, AuraDurationMaxInMS, AuraDurationCalcMinLevel, AuraDurationCalcMaxLevel, RecourseSpellID, SpellIDCastOnMeleeAttacker, FocusBoostType, PeriodicAuraSpellID, PeriodicAuraSpellRadius, MaleFormSpellID, FemaleFormSpellID, EffectFailChancePercent, EffectFailableType, StunUsesBashKickChance, SpellIDCastOnTargetWhenStunLands, AuraStaysOnSecondaryClassSwitch, MinTargetLevel, MaxCreatureTargetLevel, ResistDiff, HasteType, ModFactionRepValue, IllusionFormAlignment, IllusionFormEQRaceID, PersistOnClassChange, IllusionObjectClass, ManaGainSpellPowerCoefficient, DamageIsFixed, IntensifyingRampStartMultiplier1, IntensifyingRampStartMultiplier2, IntensifyingRampStartMultiplier3, IntensifyingRampStartMultiplier4, IntensifyingRampStartMultiplier5, IntensifyingRampStartMultiplier6, IntensifyingRampStartMultiplier7, IntensifyingRampStartMultiplier8, IntensifyingRampStartMultiplier9, IntensifyingRampStartMultiplier10, IntensifyingRampStartMultiplier11, IntensifyingRampStartMultiplier12, CasterVisualKitID, CreatureLossOfControlGrantsImmunity, EQResistType, IsEQPartialResistCapable, LearnLevel, EQSpellID, FocusTraits, BlockedOnRaidBossTargets, IdentityTraitSpellID, IsCreatureDamageBaked, EQSkill FROM mod_everquest_spell ORDER BY SpellID;");
     if (queryResult)
     {
@@ -176,9 +179,15 @@ void EverQuestMod::LoadSpellData()
             everQuestSpell.IdentityTraitSpellID = fields[37 + MAX_SPELL_EFFECTS].Get<uint32>();
             everQuestSpell.IsCreatureDamageBaked = fields[38 + MAX_SPELL_EFFECTS].Get<uint8>() != 0;
             everQuestSpell.EQSkill = fields[39 + MAX_SPELL_EFFECTS].Get<uint16>();
-            // Research 38-B: the pressed combat skills by their TAKP skill (the passives carry an EQSkill too, but are never cast)
+            // Research 38-B: the pressed combat skills by their TAKP skill.  Research 38-P: the passives (never cast), looked up by their skill too
             switch (everQuestSpell.EQSkill)
             {
+                case EQ_SKILL_ID_BLOCK:
+                case EQ_SKILL_ID_DOUBLE_ATTACK:
+                case EQ_SKILL_ID_RIPOSTE:
+                case EQ_SKILL_ID_SAFE_FALL:
+                    CombatSkillPassiveSpellIDsByEQSkill[everQuestSpell.EQSkill] = everQuestSpell.SpellID;
+                    break;
                 case EQ_SKILL_ID_DISARM:
                 case EQ_SKILL_ID_DRAGON_PUNCH:
                 case EQ_SKILL_ID_EAGLE_STRIKE:
@@ -186,6 +195,7 @@ void EverQuestMod::LoadSpellData()
                 case EQ_SKILL_ID_KICK:
                 case EQ_SKILL_ID_ROUND_KICK:
                 case EQ_SKILL_ID_TIGER_CLAW:
+                case EQ_SKILL_ID_TAUNT:
                     CombatSkillButtonSpellIDsByEQSkill[everQuestSpell.EQSkill] = everQuestSpell.SpellID;
                     break;
                 default:
@@ -253,6 +263,8 @@ void EverQuestMod::BuildPerCasterDoTSpells()
             if (chainedSpellIDs.find(castSpellID) != chainedSpellIDs.end())
                 continue;
             if (IsWornEffectSpell(castSpellID) == true || MWMetaMechanics::IsMechanicSpell(castSpellID) == true)
+                continue;
+            if (EverQuestAA->IsHandBuiltExemptSpell(castSpellID) == true)   // 36-X6
                 continue;
             SpellInfo const* castSpellInfo = sSpellMgr->GetSpellInfo(castSpellID);
             if (castSpellInfo == nullptr || castSpellInfo->IsPassive() == true)
@@ -351,6 +363,8 @@ void EverQuestMod::BuildPerCasterDoTSpells()
             for (uint32 blockSpellID : perCasterBlockSpellIDs)
             {
                 if (IsWornEffectSpell(blockSpellID) == true || MWMetaMechanics::IsMechanicSpell(blockSpellID) == true)
+                    continue;
+                if (EverQuestAA->IsHandBuiltExemptSpell(blockSpellID) == true)  // 36-X6
                     continue;
 
                 // Only converted spells that apply an aura were remembered
@@ -512,6 +526,20 @@ bool EverQuestMod::IsMovementCastSnareSpell(uint32 spellID)
     return IsMovementCastSpell(spellID);
 }
 
+bool EverQuestMod::IsMovementCastInProgress(Spell const* spell)
+{
+    // An Ability Link's joint cast (29-L C4b, PLAN-29L 2.17: movement follows the two spells) runs as the trigger's own Spell, so its partner counts
+    // too when it has a cast time of its own.  An instant trigger cast for the joint time does not count by itself: alone it has no cast to break
+    // or slow.  The move cancel, the jump cancel and the casting slow all ask here
+    if (spell == nullptr)
+        return false;
+    if (IsMovementCastSpell(spell->GetSpellInfo()->Id) == true && MWAbilityLink::IsStretchedInstant(spell) == false)
+        return true;
+    uint32 partnerCastMs = 0;
+    SpellInfo const* partner = MWAbilityLink::GetJointPartner(spell, &partnerCastMs);
+    return partner != nullptr && partnerCastMs > 0 && IsMovementCastSpell(partner->Id) == true;
+}
+
 Spell* EverQuestMod::GetActiveMovementCastSpellForPlayer(Player* player)
 {
     if (player == nullptr || MovementCastSnareSpellIDs.empty() == true)
@@ -521,7 +549,7 @@ Spell* EverQuestMod::GetActiveMovementCastSpellForPlayer(Player* player)
         return nullptr;
     if (spell->IsTriggered() == true || spell->IsAutoRepeat() == true || spell->IsNextMeleeSwingSpell() == true)
         return nullptr;
-    if (IsMovementCastSpell(spell->GetSpellInfo()->Id) == false)
+    if (IsMovementCastInProgress(spell) == false)
         return nullptr;
     return spell;
 }
@@ -572,18 +600,18 @@ void EverQuestMod::ApplyMovementCastSnareForPlayer(Player* player, Spell* spell)
         return;
     if (player->isMoving() == false)
         return;
-    if (IsMovementCastSnareSpell(spell->GetSpellInfo()->Id) == false)
+    if (ConfigSpellMovementCastSnareEnabled == false || ConfigSystemMovementCastSnareSpellID == 0 || IsMovementCastInProgress(spell) == false)
         return;
     if (player->HasAura(ConfigSystemMovementCastSnareSpellID) == true)
         return;
-    // The Wizard class aura casts on the move at full speed
-    if (IsMovementCastSnareExemptForPlayer(player) == true)
-        return;
-    // So does a rider on an EverQuest horse with horse inertia on: the horse carries the speed, and its ramp already holds it back
+    // A rider on an EverQuest horse with horse inertia on casts on the move at full speed: the horse carries the speed, and its ramp already holds it back
     if (player->IsMounted() == true && EQMount::IsRidingEQHorse(player) == true && IsMountInertiaEnabledForPlayer(player) == true)
         return;
     // A character that turned casting on the move off has the cast broken instead
     if (IsMoveWhileCastingEnabledForPlayer(player) == false)
+        return;
+    // Meta keystone 69 Mindful Steps (T1314)
+    if (EverQuestMeta->HasMechanic(player, MW_META_STAT_MINDFUL_STEPS) == true)
         return;
 
     // Everything needed off the spell is read before the aura goes on, so nothing here touches a spell that is mid-prepare
@@ -627,7 +655,7 @@ void EverQuestMod::UpdateMovementCastSnareForPlayer(Player* player)
     if (player->HasAura(ConfigSystemMovementCastSnareSpellID) == false)
         return;
     Spell* spell = player->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-    if (spell != nullptr && spell->getState() == SPELL_STATE_PREPARING && IsMovementCastSnareSpell(spell->GetSpellInfo()->Id) == true)
+    if (spell != nullptr && spell->getState() == SPELL_STATE_PREPARING && ConfigSpellMovementCastSnareEnabled == true && IsMovementCastInProgress(spell) == true)
         return;
     player->RemoveAurasDueToSpell(ConfigSystemMovementCastSnareSpellID);
 }

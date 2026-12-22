@@ -151,7 +151,7 @@ namespace
 
     bool IsAAKindActive(uint8 kind)
     {
-        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT;
+        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT || kind == EQ_AA_KIND_ACTIVE_TOGGLE;
     }
 
     // Validator lines are capped in the log so a broken catalog cannot flood it; .eqaa check lists the kept lines and the totals
@@ -640,11 +640,9 @@ void EverQuestAAMod::BuildCatalogFindings()
                 if (ability.NotYetAvailable == true)
                     Catalog.Findings.push_back(label + fmt::format(": kind {}, its handler is not built yet (34-A5)", GetAAKindText(ability.Kind)));
                 break;
-            case EQ_AA_KIND_ACTIVE_TOGGLE:
-                Catalog.Findings.push_back(label + ": kind active-toggle, reserved for 36-X6 and not built");
-                break;
             case EQ_AA_KIND_AURA:
             case EQ_AA_KIND_ACTIVE:
+            case EQ_AA_KIND_ACTIVE_TOGGLE:  // Its spell must be an aura: ResolveHandBuiltSpells (36-X6)
                 break;
             default:
                 Catalog.Findings.push_back(label + fmt::format(": kind {} is not a known kind", uint32(ability.Kind)));
@@ -896,6 +894,7 @@ void EverQuestAAMod::ResolveCatalogSpells()
     Catalog.CarrierSpellIDs.clear();
     Catalog.ActiveSpellReuseSeconds.clear();
     Catalog.SkippedActiveSpellIDs.clear();
+    ResolveHandBuiltSpells();   // 36-X6
     if (Active == false)
         return;
     std::map<uint32, std::pair<uint16, uint8>> activeSpells;    // A live active rank's spell -> its first (aa_id, rank), for the teacher scan

@@ -39,7 +39,7 @@ namespace
 {
     bool IsAAKindWithSpell(uint8 kind)
     {
-        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT;  // Kind 6 (active-toggle) is 36-X6's
+        return kind == EQ_AA_KIND_ACTIVE || kind == EQ_AA_KIND_ACTIVE_SCRIPT || kind == EQ_AA_KIND_ACTIVE_TOGGLE;
     }
 
     // The spells of the active ranks in effect: spell id -> (aa_id, rank).  Only the rank in effect has its spell, so a lower rank's spell is
@@ -173,6 +173,7 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     // 34-A5 (D1629): the script values of the ranks in effect, per handled SPA (each rank row holds its own total, as the carriers' do)
     std::map<uint16, int32> scriptValues;
     std::map<int32, int32> instrumentValues;
+    std::map<int32, int32> doubleRiposteValues;
     for (auto const& effectivePair : effectiveRanks)
     {
         EverQuestAAAbility const* ability = Catalog.GetAbility(effectivePair.first);
@@ -192,13 +193,23 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
                 instrumentValues[effect.Misc] = int32(std::clamp<int64>(instrumentSum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
                 continue;
             }
+            // Research 38-P: an SPA 224 row counts for its own base2 only (a second counter swing, or Return Kick's Flying Kick), so it goes into
+            // DoubleRiposteValues and never into ScriptValues
+            if (effect.SPA == EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_RIPOSTE)
+            {
+                int64 doubleRiposteSum = int64(doubleRiposteValues[effect.Misc]) + int64(effect.Value);
+                doubleRiposteValues[effect.Misc] = int32(std::clamp<int64>(doubleRiposteSum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
+                continue;
+            }
             int64 sum = int64(scriptValues[effect.SPA]) + int64(effect.Value);
             scriptValues[effect.SPA] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
         }
     }
-    bool const scriptValuesChanged = scriptValues != state->ScriptValues || instrumentValues != state->InstrumentValues;
+    bool const scriptValuesChanged = scriptValues != state->ScriptValues || instrumentValues != state->InstrumentValues ||
+        doubleRiposteValues != state->DoubleRiposteValues;
     state->ScriptValues = std::move(scriptValues);
     state->InstrumentValues = std::move(instrumentValues);
+    state->DoubleRiposteValues = std::move(doubleRiposteValues);
 
     // Spells: take back what this module granted and is no longer wanted (a lower rank under a higher one, a class unseated, a reset, a held
     // rank), then grant the rest (13.H3)
@@ -217,6 +228,18 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         ++takenBack;
     }
     uint32 granted = GrantWantedAASpells(player, state, wanted);
+
+    // 36-X6: a toggle aura whose rank is not in effect comes off.  The take-back above cannot see all of them: a login and a class switch rebuild
+    // GrantedSpellIDs for the classes seated now, while an aura saved or parked with its toggle on comes back by itself.  The toggles' readers test the
+    // aura alone, so this pass is what keeps them right
+    for (uint32 toggleSpellID : Catalog.ToggleSpellIDs)
+    {
+        if (wanted.count(toggleSpellID) != 0 || player->HasAura(toggleSpellID) == false)
+            continue;
+        player->RemoveAurasDueToSpell(toggleSpellID);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: toggle aura {} taken off (its rank is not in effect)", player->GetName(),
+            player->GetGUID().GetCounter(), why, toggleSpellID);
+    }
 
     // Carriers (D1627, 13.L5): every carrier of the catalog, so one whose sum fell to 0 (a reset, a held rank, a class unseated) comes off.
     // The aura there: its amount changed on effect 0; absent: added once, then the amount; a sum of 0: taken off.  The custom amount is kept
@@ -267,6 +290,8 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             scriptText += fmt::format(" {}={}", valuePair.first, valuePair.second);
         for (auto const& instrumentPair : state->InstrumentValues)
             scriptText += fmt::format(" 260/{}={}", instrumentPair.first, instrumentPair.second);
+        for (auto const& valuePair : state->DoubleRiposteValues)
+            scriptText += fmt::format(" 224/{}={}", valuePair.first, valuePair.second);
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes, {} focus blocks, script values{}",
             player->GetName(), player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges, state->Focuses.size(), scriptText.empty() == true ? std::string(" none") : scriptText);
     }
