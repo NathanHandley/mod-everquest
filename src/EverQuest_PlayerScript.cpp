@@ -992,27 +992,29 @@ public:
     }
 
     // MW-DEV 18.27a (PLAN-1827a 2.1, 2.2): the character service's Full reset (type 1) is checked by create's rule for world 5 (ValidateCreateBlockForEQ,
-    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  Any other type has no
-    // EverQuest step here (the Race change is 1B's).  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
+    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  The
+    // Race change (type 2, 18.27 piece 2) is the same step: world 5's gender and class are the stored ones there (the core's check), so only the race, the
+    // look and the start town are new.  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
     bool CanMWCharacterService(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, std::string& reason) override
     {
-        if (type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE)
             return true;
+        char const* serviceName = type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset";
         if (EverQuest->IsEnabled == false)
         {
             if (info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr)
-                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} Full reset", guid.GetCounter());
+                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} {}", guid.GetCounter(), serviceName);
             return true;
         }
-        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} Full reset", guid.GetCounter()), reason);
+        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} {}", guid.GetCounter(), serviceName), reason);
     }
 
     void OnMWCharacterService(ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans) override
     {
-        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (EverQuest->IsEnabled == false || (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE))
             return;
 
-        EverQuest->AppendFullResetRows(guid, info, trans);
+        EverQuest->AppendFullResetRows(guid, info, trans, type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset");
     }
 
     // MW-DEV 18.27a2: section 16 of the state answer, its read in phase 1 of 1D's seam since CORE-MODSTMT

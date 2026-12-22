@@ -1293,8 +1293,10 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
 // repeated here.  Every statement is read-free: where the old value matters (the issued guise item, a held class's start, an existing EQ bind) the
 // condition is in the SQL.  Nobody is moved: characters' position and character_homebind are never touched (Q1, as the race change's "nobody is
 // moved"; the arrival is 1C's landing).  The secondary class columns are not written (Q3): the landing's class switch sets them.  World 5 with no
-// section-5 class: nothing is written, and the settings row stays as the record (Q4)
-void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans)
+// section-5 class: nothing is written, and the settings row stays as the record (Q4).  The Race change (type 2, 18.27 piece 2) writes the same rows, with
+// a held Norrath class in section 5.  For both, held Norrath classes the new race has no start row for stay held and seatable: nothing in play asks
+// for the pair, and eqStartClass is always the class the race was checked with
+void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName)
 {
     MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
@@ -1312,8 +1314,8 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     {
         // Only with no EverQuest page starts loaded (ValidateCreateBlockForEQ passed it without reading the bytes): there is no start row to take the
         // town, the guise item or the bind from, so the settings row is left as it is
-        LOG_INFO("module.EverQuest", "EverQuestMod character {} Full reset with EQ class {} and no EverQuest page start: its EverQuest settings are kept",
-            lowGuid, uint32(eqClassID));
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} {} with EQ class {} and no EverQuest page start: its EverQuest settings are kept",
+            lowGuid, serviceName, uint32(eqClassID));
         return;
     }
     EverQuestPlayerCreateInfo const& startInfo = eqRaceStartItr->second;
@@ -1409,7 +1411,8 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     // 6. The controller cache keeps the settings row from the character's last time in the world, and these rows change it underneath, so its entry
     // goes (as the race change drops it).  There is no after-commit module hook, so it goes here, before the commit (Q5, Lane Core's approval):
     //   - no Player can exist for the character: 1A refuses the service while it is online or under an offline session, and refuses the login while
-    //     MW_AT_LOGIN_FULL_RESET is set, which only this transaction's commit clears; every loader needs a Player* (GetOrLoadActivePlayerClassControllerData);
+    //     MW_AT_LOGIN_FULL_RESET is set, which only this transaction's commit clears, or (a Race change) until the commit has answered; every loader needs
+    //     a Player* (GetOrLoadActivePlayerClassControllerData);
     //   - T799 stays balanced: the role is noted to NONE here, and GetOrLoadActivePlayerClassControllerData notes NONE to the loaded role on its next load
     //     (EverQuest_Classes.cpp, the emplace);
     //   - so a failed commit only means the entry is absent, and the next load reads the old rows again
@@ -1424,8 +1427,8 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     }
 
     // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
-    LOG_INFO("module.EverQuest", "EverQuestMod character {} Full reset: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
-        lowGuid, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
+        lowGuid, serviceName, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
         isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)" : "from the start unless bound",
         uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
 }
