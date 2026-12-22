@@ -3620,7 +3620,13 @@ public:
     // checks by the same rule (subject names the character in its log line).  AppendFullResetRows: the hook OnMWCharacterService for a Full reset, the
     // module's read-free rows in the service's transaction (the look, the identity, the start class, the EQ bind unless bound, the other
     // races' guise auras) and the controller cache entry dropped; the Race change (18.27 piece 2) writes the same rows, serviceName only names it in the log
+    // ValidateRaceChangeForEQ (18.27 piece 2): a Race change's check, with the stored state: the race and the start town the character has are always accepted
+    // (also closed to its alignment, or with no start row today), any others by create's rule.  GetStoredEQRaceID: the race op 0 answers, from the settings
+    // row of the state read (fields: "state settings"), else the guise the world gives the character
     bool ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vector<uint8> const& modData, std::string const& subject, std::string& reason);
+    bool ValidateRaceChangeForEQ(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, CharacterCreateInfo const& info, std::string& reason);
+    uint32 GetStoredEQRaceID(MWCharacterServiceStateHolder const& holder, Field* fields, bool& isFromGuise);
+    void DropControllerDataForServiceCharacter(ObjectGuid guid);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
     void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName);
     // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID

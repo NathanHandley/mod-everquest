@@ -1006,7 +1006,18 @@ public:
                 LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} {}", guid.GetCounter(), serviceName);
             return true;
         }
+        if (type == MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true; // Checked with what is stored, right after this (CanMWCharacterServiceWithState)
         return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} {}", guid.GetCounter(), serviceName), reason);
+    }
+
+    // MW-DEV 18.27 piece 2: a Race change may keep the stored EverQuest race and town, so its check needs them
+    bool CanMWCharacterServiceWithState(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, MWCharacterServiceStateHolder const& holder,
+        std::string& reason) override
+    {
+        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true;
+        return EverQuest->ValidateRaceChangeForEQ(holder, guid, info, reason);
     }
 
     void OnMWCharacterService(ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans) override
