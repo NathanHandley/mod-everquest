@@ -92,7 +92,11 @@ void EverQuestMod::LoadSkillCapData()
         uint32(SkillCapsBySkillAndEQClass.size()), uint32(CombatSkillButtonSpellIDsByEQSkill.size()));
     // Research 38-P: the passives the conversion has (Block Body, Double Attack, Riposte, Safe Fall: 4 with the converter's combat skills on)
     LOG_INFO("module.EverQuest", ">> Loaded {} EverQuest combat skill passives", uint32(CombatSkillPassiveSpellIDsByEQSkill.size()));
-    // T1294: a riposte with no effect spell would show nothing but its parry
+}
+
+// T1294: a riposte with no effect spell would show nothing but its parry.  Runs at startup: the spell store isn't loaded yet when LoadSkillCapData does
+void EverQuestMod::ValidateRiposteEffectSpell()
+{
     if (GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_RIPOSTE) != 0 && (ConfigSystemCombatSkillRiposteEffectSpellID == 0 || sSpellMgr->GetSpellInfo(ConfigSystemCombatSkillRiposteEffectSpellID) == nullptr))
     {
         LOG_ERROR("module.EverQuest", "The Riposte passive has no effect spell (systemconfigs CombatSkillRiposteEffectSpellID {}), so ripostes show and sound like nothing; run a convert that has it",

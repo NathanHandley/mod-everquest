@@ -3271,6 +3271,7 @@ public:
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
     // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
     void LoadSkillCapData();
+    void ValidateRiposteEffectSpell();
     uint16 GetEQSkillForSpell(uint32 spellID);
     bool IsEQCombatSkillButton(uint32 spellID);
     bool IsEQMonkAttackSkill(uint16 eqSkill);
