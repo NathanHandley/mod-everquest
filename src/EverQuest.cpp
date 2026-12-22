@@ -371,8 +371,6 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemBlindWanderSpellID = (uint32)atoi(value.c_str());
             else if (key == "RoguePoisonMarkerSpellID")
                 ConfigSystemRoguePoisonMarkerSpellID = (uint32)atoi(value.c_str());
-            else if (key.rfind("InstrumentTotemCategoryID", 0) == 0)
-                SetInstrumentTotemCategoryIDFromConfigKey(key.substr(25), (uint32)atoi(value.c_str()));
             else if (key == "QuestSQLIDMin")
                 ConfigSystemQuestSQLIDMin = (uint32)atoi(value.c_str());
             else if (key == "QuestSQLIDMax")

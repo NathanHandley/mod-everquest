@@ -518,8 +518,8 @@ void EverQuestMod::RemoveOrphanedItemEquipAurasForPlayer(Player* player)
         if (equippedItem != nullptr)
             equippedItemGUIDs.push_back(equippedItem->GetGUID());
     }
-    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect in its class's container is worn, and its equip auras are not orphans
-    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item (T1174: or an instrument) in effect in its class's container is worn, and its equip auras are not orphans
+    for (uint8 group = EQUIPMENT_SLOT_END; group < MW_EQUIP_GROUP_COUNT; ++group)
         if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
             equippedItemGUIDs.push_back(inEffectItem->GetGUID());
 

@@ -981,8 +981,8 @@ uint32 EverQuestMod::GetEquippedBaseArmorExcludedFromBearFormMultiplierForPlayer
     uint32 totalExcludedArmor = 0;
     for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
         totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
-    // MW-DEV stage 8 chunk 8.5b: the Face and Arms items in effect put their armor into the base value too
-    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    // MW-DEV stage 8 chunk 8.5b: the items in effect in the class places (Face, Arms, Instrument) put their armor into the base value too
+    for (uint8 group = EQUIPMENT_SLOT_END; group < MW_EQUIP_GROUP_COUNT; ++group)
         if (Item* inEffectItem = player->GetClassContainerItemInEffect(group))
             totalExcludedArmor += GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(inEffectItem);
     return totalExcludedArmor;

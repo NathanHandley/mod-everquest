@@ -130,10 +130,6 @@ public:
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuestMeta->HandleCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
 
-        // An instrument in the ranged slot holds a bard to songs of its type and sung ones
-        if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleBardSongRangedSlotInstrumentOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
-            return;
-
         // EQ horses keep to outdoor EQ zones, and nothing outdoor only is cast in an indoor one
         if (spell->GetCaster()->IsPlayer() == true && EverQuest->HandleEQMountOnCheckCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;

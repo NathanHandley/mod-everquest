@@ -128,8 +128,8 @@ bool EverQuestMod::IsCarriedLightItemInEffectForPlayer(Player* player, uint32 it
         if (item != nullptr && item->GetEntry() == itemTemplateID)
             return true;
     }
-    // MW-DEV stage 8 chunk 8.5b: a Face or Arms item in effect in its class's container is worn
-    for (uint8 group = MW_EQUIP_GROUP_FACE; group <= MW_EQUIP_GROUP_ARMS; ++group)
+    // MW-DEV stage 8 chunk 8.5b: an item in effect in a class place (Face, Arms, Instrument) is worn
+    for (uint8 group = EQUIPMENT_SLOT_END; group < MW_EQUIP_GROUP_COUNT; ++group)
     {
         Item* item = player->GetClassContainerItemInEffect(group);
         if (item != nullptr && item->GetEntry() == itemTemplateID)
