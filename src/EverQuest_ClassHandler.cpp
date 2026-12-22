@@ -177,13 +177,17 @@ public:
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and
     // the tabard (18): an all-EverQuest character has neither (the owner's Y10, D147).  Face (19) and Arms (20) since chunk 8.5b: their items (inventory
     // types 29 and 31) live in the class's container and are in effect while the class is chosen there (the core's Player::GetClassContainerItemInEffect).
+    // Instrument (22) is the Bard's only (MW-DEV T1174, the owner's ruling)
     // A constant: any thread
     uint32 GetEquipmentGroupMask(uint16 classId) const override
     {
         if (classId == EQ_EQCLASS_NONE || classId > EQ_EQCLASS_HIGHEST_ID)
             return 0;
-        return EQ_NORRATH_EQUIP_GROUP_MASK;
+        return classId == EQ_EQCLASS_BARD ? EQ_NORRATH_EQUIP_GROUP_MASK | (1u << MW_EQUIP_GROUP_INSTRUMENT) : EQ_NORRATH_EQUIP_GROUP_MASK;
     }
+
+    // MW-DEV T1174: Norrath has an Instrument place, so its instruments (the core's Player::IsClassInstrument) fit it as well as a hand.  A constant: any thread
+    bool HasInstrumentGroup() const override { return true; }
 
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): whether an EverQuest class may wear an item in its own slot.  The item's
     // AllowedEQClassMask is 0, or the item has no mod_everquest_item_template row (110451 to 110453, the start outfit pieces), or the mask names the
@@ -435,7 +439,7 @@ public:
         for (auto const& itemPair : everQuest->ItemTemplatesByEntryID)
             if (itemPair.second.AllowedEQClassMask != 0)
                 ItemEQClassMask[itemPair.first] = itemPair.second.AllowedEQClassMask;
-        LOG_INFO("module.EverQuest", "EverQuestMod Norrath equipment answers: groups 0x{:X} for every EverQuest class; {} items limited to some EverQuest classes",
+        LOG_INFO("module.EverQuest", "EverQuestMod Norrath equipment answers: groups 0x{:X} for every EverQuest class (the Bard also Instrument, 22); {} items limited to some EverQuest classes",
             uint32(EQ_NORRATH_EQUIP_GROUP_MASK), ItemEQClassMask.size());
     }
 
@@ -481,8 +485,10 @@ private:
     unordered_map<uint32, uint32> RulingTwoSkillClassMask;  // Skill line -> EQ class mask, for the lines of ruling 2 only
     unordered_map<uint32, uint32> ItemEQClassMask;  // Item entry -> AllowedEQClassMask, for the items with one that is not 0 (stage 8 chunk 8.2)
 
-    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard; with 19, Face, and 20, Arms (MW-DEV stage 8 chunk 8.5b: 0x1BFFF7)
-    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = (0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD))) | MW_EQUIP_GROUP_NO_STOCK_MASK;
+    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard; with 19, Face, and 20, Arms (MW-DEV stage 8 chunk 8.5b: 0x1BFFF7).  Not
+    // MW_EQUIP_GROUP_NO_STOCK_MASK, which also holds Ammunition (no opt-in) and Instrument (the Bard's: GetEquipmentGroupMask)
+    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = (0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD))) |
+        (1u << MW_EQUIP_GROUP_FACE) | (1u << MW_EQUIP_GROUP_ARMS);
 };
 
 static EverQuestNorrathClassHandler NorrathClassHandler;

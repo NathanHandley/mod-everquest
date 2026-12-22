@@ -655,8 +655,6 @@ void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
 
     ApplyAdventurerAuraStateOnLogin(player);
 
-    // Songs that came in with the class end here if the instrument now in the ranged slot does not allow them
-    CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(player);
     if (ConfigBardMaxConcurrentSongs != 0)
     {
         deque<uint32>* queue = nullptr;
