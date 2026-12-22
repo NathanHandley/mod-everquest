@@ -20,6 +20,7 @@
 #include "SpellScript.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -41,6 +42,9 @@ class EverQuest_FocusBoostAuraScript: public AuraScript
         uint32 spellID = GetId();
         if (EverQuest->IsSpellAnEQSpell(spellID) == false)
             return;
+
+        // 34-A5 group D: Jam Fest's levels on a song's level-scaled amount, before any boost (0 for every spell but a song with the AA)
+        amount += EverQuestAA->GetAASongLevelAmount(caster, GetSpellInfo(), aurEff->GetEffIndex());
 
         // Bard focus effect needs to come last on spell power scaled effects
         AuraType auraType = aurEff->GetAuraType();

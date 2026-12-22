@@ -19,6 +19,7 @@
 #include "MWExperience.h"
 #include "MWStandby.h"      // MergedWorlds devops
 #include "ScriptMgr.h"
+#include "MWCharacterService.h"
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
@@ -36,8 +37,8 @@ public:
     {
         LoadConfigurationAndData(reload);
 
-        // feed50 (Nathan 2026-12-15; research 37 D1965): the Secondary experience pool is retired in this build (it no longer fills; D16: Live's balances
-        // expire unspent), so the core's 50% Secondary feed may run.  Whether or not the module is on: with it off nothing fills a pool either.
+        // feed50 (Nathan 2026-12-15; research 37 D1965): the Secondary experience pool is retired in this build (it no longer fills for anyone; POOL-KEEP,
+        // Nathan 2026-12-21: a kept balance may still be spent on the Primary with .class poolspend), so the core's 50% Secondary feed may run.  Whether or not the module is on: with it off nothing fills a pool either.
         // The first declaration wins; a .reload config repeats it harmlessly
         sMWExperience->DeclareSecondaryPoolRetired("mod-everquest");
 
@@ -165,6 +166,11 @@ public:
             return;
 
         WarnOnUnsupportedDatabaseWorkerThreadCounts();
+
+        // MW-DEV 18.27a2 (Lane Core M-B1, C4): Norrath's state section (16, EverQuest_PlayerCreate.cpp AppendCharacterServiceState) is registered for
+        // the character service's op 1 guard, in the commit that ships it, only while the module is on (returned above when off).  Memory only; the
+        // core freezes the registry right after OnStartup.  A .reload that turns the module off leaves it registered until the restart (C2)
+        RegisterMWStateSection(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID, "mod-everquest");
 
         // The core loads game_graveyard well after the module config does
         EverQuest->ValidateGraveyardDomainConfiguration();

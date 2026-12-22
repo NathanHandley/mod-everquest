@@ -627,6 +627,9 @@ public:
             return;
         ApplyTalentHealingMods(target, healer, heal, spellInfo);
 
+        // 34-A5 group E: First Aid on a bandage's tick, the bandager's value (the core hands the caster over as 'healer' on a periodic heal)
+        EverQuestAA->ApplyAAFirstAid(healer, heal, spellInfo);
+
         // A worn focus adds to the healer's own direct heals.  The core passes the caster as 'target' on a direct heal (Unit::HealBySpell)
         if (CanHealSpellTakeItemFocus(spellInfo) == true)
         {

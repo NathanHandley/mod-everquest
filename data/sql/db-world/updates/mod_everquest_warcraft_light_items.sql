@@ -51,7 +51,11 @@ SET it.`description` = IF(it.`description` = '', 'Light source: gives off light 
 WHERE it.`description` NOT LIKE '%Light source:%' AND CHAR_LENGTH(it.`description`) + 47 <= 255;
 
 -- EverQuest's own lights with no equip slot and no backpack rule used to give no light on a player; the light source slot lets them
-UPDATE `item_template` it
-INNER JOIN `mod_everquest_item_template` li ON li.`ItemTemplateID` = it.`entry`
-SET it.`description` = IF(it.`description` = '', 'Light source: gives off light in the light source slot.', CONCAT(it.`description`, '|nLight source: gives off light in the light source slot.'))
-WHERE li.`LightType` > 0 AND it.`InventoryType` = 0 AND it.`description` NOT LIKE '%Light source:%' AND CHAR_LENGTH(it.`description`) + 57 <= 255;
+-- (MW-DEV EQ-WARCRAFT-GUARD, 2026-12-20) mod_everquest_item_template is the converter's table (its SQLScripts/World), not this module's:
+-- the update runs only where it exists, so a world database without the converter's import doesn't stop the server here
+SET @mwLightSlotSql = IF((SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mod_everquest_item_template') = 1,
+	'UPDATE `item_template` it INNER JOIN `mod_everquest_item_template` li ON li.`ItemTemplateID` = it.`entry` SET it.`description` = IF(it.`description` = '''', ''Light source: gives off light in the light source slot.'', CONCAT(it.`description`, ''|nLight source: gives off light in the light source slot.'')) WHERE li.`LightType` > 0 AND it.`InventoryType` = 0 AND it.`description` NOT LIKE ''%Light source:%'' AND CHAR_LENGTH(it.`description`) + 57 <= 255',
+	'SELECT ''mod_everquest_item_template missing, skipped'' AS status');
+PREPARE mwLightSlotStatement FROM @mwLightSlotSql;
+EXECUTE mwLightSlotStatement;
+DEALLOCATE PREPARE mwLightSlotStatement;

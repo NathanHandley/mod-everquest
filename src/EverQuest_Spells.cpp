@@ -37,6 +37,7 @@
 #include "LootMgr.h"
 #include "Mail.h"
 #include "MWClasses.h"
+#include "MWMetaMgr.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -74,6 +75,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -250,7 +252,7 @@ void EverQuestMod::BuildPerCasterDoTSpells()
             uint32 castSpellID = spellItr->first;
             if (chainedSpellIDs.find(castSpellID) != chainedSpellIDs.end())
                 continue;
-            if (IsWornEffectSpell(castSpellID) == true || IsClassAuraSpell(castSpellID) == true)
+            if (IsWornEffectSpell(castSpellID) == true || MWMetaMechanics::IsMechanicSpell(castSpellID) == true)
                 continue;
             SpellInfo const* castSpellInfo = sSpellMgr->GetSpellInfo(castSpellID);
             if (castSpellInfo == nullptr || castSpellInfo->IsPassive() == true)
@@ -348,7 +350,7 @@ void EverQuestMod::BuildPerCasterDoTSpells()
 
             for (uint32 blockSpellID : perCasterBlockSpellIDs)
             {
-                if (IsWornEffectSpell(blockSpellID) == true || IsClassAuraSpell(blockSpellID) == true)
+                if (IsWornEffectSpell(blockSpellID) == true || MWMetaMechanics::IsMechanicSpell(blockSpellID) == true)
                     continue;
 
                 // Only converted spells that apply an aura were remembered
@@ -811,6 +813,7 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
     EverQuestSpell curSpell = EverQuest->GetSpellDataForSpellID(spellID);
     uint32 boostValue = 0;
     int32 singingAmplification = 0;
+    bool instrumentPlayed = false;      // 34-A5 group D: an instrument that plays the song is held (Instrument Mastery needs one)
     Unit::AuraMap const& auras = caster->GetOwnedAuras();
     for (auto const& aurIter : auras)
     {
@@ -859,6 +862,9 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
                     break;
             }
 
+            if (focusMatchesSong == true)
+                instrumentPlayed = true;
+
             // Keep the best (highest) matching instrument
             if (focusMatchesSong && static_cast<uint32>(auraInfo->Effects[effIndex].MiscValueB) > boostValue)
                 boostValue = auraInfo->Effects[effIndex].MiscValueB;
@@ -867,6 +873,11 @@ uint32 EverQuestMod::CalculateSpellFocusBoostValue(Unit* caster, uint32 spellID)
 
     if (singingAmplification > 0)
         boostValue = std::min<uint32>(boostValue + uint32(singingAmplification), EQ_INSTRUMENT_MAX_BOOST_PERCENT);
+
+    // 34-A5 group D: Instrument Mastery (with a matching instrument played) and Singing Mastery, under the same cap
+    int32 masteryBoost = EverQuestAA->GetAAInstrumentBoost(caster, curSpell.FocusBoostType, instrumentPlayed);
+    if (masteryBoost > 0)
+        boostValue = std::min<uint32>(boostValue + uint32(masteryBoost), EQ_INSTRUMENT_MAX_BOOST_PERCENT);
 
     // Puretone adds to whatever is being played, or to no instrument at all
     switch (curSpell.FocusBoostType)

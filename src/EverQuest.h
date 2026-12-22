@@ -43,6 +43,8 @@
 #include <vector>
 #include <limits>
 
+struct MWStateSection;      // MW-DEV 18.27a2 (core Handlers/MWCharacterService.h)
+
 using namespace std;
 
 static uint32 ConfigMaxSkillIDCheck = 1000;         // The highest level of skill ID it will look for when doing copies
@@ -348,6 +350,13 @@ struct BuildValuesCachePosPointers;
 #define EQ_FACTION_ALIGNMENT_EVIL                   3
 #define EQ_PLAYER_CREATE_DATA_VERSION               2
 #define EQ_PLAYER_CREATE_DATA_SIZE                  9
+// MW-DEV 18.27a2: EverQuest's section of the character service's state answer (op 0 of MSG_MW_CHARACTER_SERVICE; SHARED: id 16, the Integrator's Q-D5)
+#define EQ_STATE_SECTION_ID                         16
+#define EQ_STATE_SECTION_VERSION                    1
+#define EQ_STATE_SECTION_SIZE                       14
+#define EQ_STATE_FLAG_ROW                           0x01    // a settings row exists
+#define EQ_STATE_FLAG_BOUND                         0x02    // bound in Norrath (homebindMapId not NULL)
+#define EQ_STATE_FLAG_RACE_FROM_GUISE               0x04    // eqRace was 0 and the race is the guise item's (Lane CoH M1)
 #define EQ_CHARACTER_ORIGIN_SIZE                    8 // Per character in the character list's block
 #define EQ_PLAYABLE_RACE_MASK                       1791 // Every WoW race a player can be
 #define EQ_RACE_VAH_SHIR                            130
@@ -614,6 +623,7 @@ enum EverQuestLossOfControlCategory
 #define EQ_TRACKING_SCAN_MIN_INTERVAL_MS            2000    // Minimum time between track scans for one player (guards against command spam)
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
+#define EQ_PLAYER_CUSTOMDATA_GAMEFORM               "EQGameForm"    // Research 36-X2 (EverQuestPlayerGameFormState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
@@ -1448,12 +1458,18 @@ public:
     uint8 EyeColor = 0; // The skin byte
 };
 
+// Research 36-X2: moved out of EverQuestPlayerClassAuraState, so the class aura removal does not take the Adventurer's form flag with it
+class EverQuestPlayerGameFormState : public DataMap::Base
+{
+public:
+    bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
+};
+
 class EverQuestPlayerClassAuraState : public DataMap::Base
 {
 public:
     uint32 GearRefreshTimerMS = 0;
     uint32 ManaCheckTimerMS = 0;
-    bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
     bool WasMoving = false;
     uint32 MovingAccumulatedMS = 0;
     uint32 StillAccumulatedMS = 0;
@@ -2020,6 +2036,10 @@ struct EverQuestPlayerControllerData
     uint8 CurrentSecondClass = 0;
     uint8 NextSecondClass = 0;
     uint32 SecondaryExpPool = 0;
+    // POOL-KEEP (Nathan 2026-12-21; Lane Core's review M1): the kept bonus experience pool's balance, read from the settings row once, when this cache
+    // entry loads.  Each `.class poolspend` lowers it before its transaction is queued, so a second command never reads a balance the first
+    // has not committed yet.  Never SecondaryExpPool, which stays 0 (PlayerSettings, Classes SetInitialEQClassesForPlayer)
+    uint32 BonusPoolBalance = 0;
     uint32 IllusionFaceID = 0;
     bool ShowBardPulse = true;
     uint32 IssuedIllusionItemID = 0;
@@ -2202,6 +2222,8 @@ public:
     uint32 ConfigSystemHearthstoneTetherSpellID;
     uint32 ConfigSystemPriestOfDiscordPortalCooldownSpellID;
     uint32 ConfigSystemClassChangeSpellID = 0;
+    uint32 ConfigSystemCastSpeedHelperSpellID = 0;      // Research 36-X2 (D1741): the cast speed helper aura (EverQuest_CastAdjustments.cpp)
+    uint32 ConfigSystemVahShirInstinctsSpellID = 0;     // Research 36-X2 (D1741): the Vah Shir racial passive
     bool ConfigSystemClassAuraEnabled = false;
     uint32 ConfigSystemClassAuraSpellIDs[EQ_CLASSAURA_SPELL_TYPE_COUNT] = { 0 };
     uint32 ConfigSystemClassAuraSpellIDMin = 0;
@@ -2864,6 +2886,14 @@ public:
     void RefreshBearFormArmorShiftForPlayer(Player* player);
     void ClearBearFormArmorShiftForPlayer(ObjectGuid playerGUID);
 
+    // EQ cast time: the worn cast time focus, the bard song rule and the cast speed helper (EverQuest_CastAdjustments.cpp; research 36-X2)
+    void ApplyEQCastTimeOnCheckCast(Player* player, Spell* spell, bool strict);
+    void ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier);
+    void FinishEQCastTimeOnPrepare(Player* player, Spell* spell);
+    void HandleEQCastTimeOnCancel(Player* player, Spell* spell);
+    void ClearEQCastTimeForPlayer(Player* player);
+    void HandleEQCastTimeOnCast(Player* player, Spell* spell);
+
     // EQ Class Auras (EverQuest_ClassAuras.cpp)
     void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
     bool IsClassAuraSystemEnabled();
@@ -2929,7 +2959,6 @@ public:
     Pet* GetClassAuraMagicianDetonatePet(Player* player);
     void DoClassAuraMagicianDetonateSummoned(Player* player);
     void ApplyClassAuraCastAdjustmentsOnCheckCast(Player* player, Spell* spell, bool strict);
-    void ApplyCastSpeedHelperToPlayer(Player* player, uint32 helperSpellID, float castTimeMultiplier);
     void FinishClassAuraCastAdjustmentsOnPrepare(Player* player, Spell* spell);
     void HandleClassAuraSpellCastCancel(Player* player, Spell* spell);
     void ClearClassAuraCastAdjustmentsForPlayer(Player* player);
@@ -3040,6 +3069,8 @@ public:
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);
     void HandleCharacterFactionOrRaceChange(ObjectGuid guid, std::vector<uint8> const& modData);
     void DeleteRacialGuiseAurasForCharacter(uint32 lowGuid, uint32 eqRaceID);
+    // MW-DEV 18.27a: the guise spells of eqRaceID's guise items, or with everyRaceBut of every other race's (startup data only)
+    void CollectRacialGuiseSpellIDs(uint32 eqRaceID, bool everyRaceBut, std::vector<uint32>& spellIDsOut);
     void HandleCharacterCustomize(ObjectGuid guid, uint8 oldGender, uint8 newGender);
     bool HandleCombinerItemUse(Player* player, Item* item, SpellCastTargets const& targets, uint8 castCount, uint32 glyphIndex);
     void AddCharacterOriginsToEnumPacket(std::vector<ObjectGuid> const& guids, WorldPacket& data);
@@ -3484,6 +3515,10 @@ public:
     // feed50 / O-315 (T957): a seated EverQuest Secondary or Bonus can still use experience while the Primary is at its maximum (below its level top, or at
     // it and below its AA top), so a quest pays experience, not money (the core's OnPlayerCanUseExperienceAtMax).  A query only
     bool CanUseExperienceAtMaxForPlayer(Player const* player);
+    // POOL-KEEP: `.class poolspend`; the experience spent (0 on a refusal); messageOut is the line for the player either way
+    uint32 SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut);
+    // POOL-KEEP (the Integrator's readout): `.class pool`, the balance and where it can go, with nothing spent
+    std::string GetBonusPoolReadoutForPlayer(Player* player);
     // The Integrator's ruling (a) (EQ Bonus AA, 2026-12-15): the Primary's real level at its top (the server's max and its class's), not the LevelCap
     // park's reported cap, the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
     bool IsPrimaryAtRealTopForPlayer(Player* player);
@@ -3674,9 +3709,16 @@ public:
     // CanCreateCharacterWithSections (world thread, startup data only).  AppendCreateBlockRows: the hook OnPlayerCreateSave, the module's rows in the
     // creation's transaction.  IsClassSetMadeAtCreate: MW_CHARACTER_FLAG_SET_AT_CREATE in memory.  GetEQStartGateClassForPlayer: the WoW class the
     // module's start data goes by (a set made at creation: its seated Azeroth class, never an EverQuest Primary's stand-in byte; else the class byte).
-    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it)
-    bool ValidateCreateBlockForEQ(CharacterCreateInfo const& info, std::string& reason);
+    // GetMWAlignmentForEQAlignment: EQ_FACTION_ALIGNMENT_* to MWClassAlignment (None reads as Neutral, as the glue reads it).
+    // MW-DEV 18.27a: ValidateCreateBlockForEQ takes the block and the EQ bytes, so the character service's Full reset (the hook CanMWCharacterService)
+    // checks by the same rule (subject names the character in its log line).  AppendFullResetRows: the hook OnMWCharacterService for a Full reset, the
+    // module's read-free rows in the service's transaction (the look, the identity, the start class, the EQ bind unless bound, the other
+    // races' guise auras) and the controller cache entry dropped
+    bool ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vector<uint8> const& modData, std::string const& subject, std::string& reason);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
+    void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans);
+    // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
+    void AppendCharacterServiceState(ObjectGuid guid, std::vector<MWStateSection>& sections);
     bool IsClassSetMadeAtCreate(Player* player) const;
     uint8 GetEQStartGateClassForPlayer(Player* player) const;
     // Review L5: the gate of the first-login EQ bind and extra item, the Vah Shir check and the start achievement (any other character than a set made at

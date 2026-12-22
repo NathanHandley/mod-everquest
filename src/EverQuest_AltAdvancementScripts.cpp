@@ -58,6 +58,9 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
         case SPA_SCRIPT_HEALTH_REGENERATION:
         case SPA_SCRIPT_MANA_REGENERATION:
         case EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY:
+        case EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD:     // group D: Instrument Mastery, Singing Mastery (InstrumentValues)
+        case EQ_AA_SPA_SCRIPT_SONG_RANGE:         // group D: Extended Notes
+        case EQ_AA_SPA_SCRIPT_SONG_LEVELS:        // group D: Jam Fest
             return true;
         default:
             return IsMeleeScriptSPA(spa);   // group C
@@ -143,6 +146,129 @@ int32 EverQuestAAMod::GetPlayerScriptValue(Player* player, uint16 spa)
     return valueIt != state->ScriptValues.end() ? valueIt->second : 0;
 }
 
+// Group D: Instrument Mastery counts only while an instrument that plays the song is played (EQ's GetInstrumentMod adds the AA to the
+// instrument's modifier, and no instrument means no modifier at all); Singing Mastery counts for every sung song, as Amplification does
+int32 EverQuestAAMod::GetAAInstrumentBoost(Unit* caster, uint32 focusBoostType, bool instrumentPlayed)
+{
+    if (Active == false || caster == nullptr || caster->IsPlayer() == false)
+        return 0;
+    Player* player = caster->ToPlayer();
+    switch (focusBoostType)
+    {
+        case EQ_SPELLFOCUSBOOSTTYPE_BARDWIND:       return instrumentPlayed == true ? GetPlayerInstrumentValue(player, EQ_AA_INSTRUMENT_TYPE_WIND) : 0;
+        case EQ_SPELLFOCUSBOOSTTYPE_BARDSTRINGED:   return instrumentPlayed == true ? GetPlayerInstrumentValue(player, EQ_AA_INSTRUMENT_TYPE_STRING) : 0;
+        case EQ_SPELLFOCUSBOOSTTYPE_BARDBRASS:      return instrumentPlayed == true ? GetPlayerInstrumentValue(player, EQ_AA_INSTRUMENT_TYPE_BRASS) : 0;
+        case EQ_SPELLFOCUSBOOSTTYPE_BARDPERCUSSION: return instrumentPlayed == true ? GetPlayerInstrumentValue(player, EQ_AA_INSTRUMENT_TYPE_PERCUSSION) : 0;
+        case EQ_SPELLFOCUSBOOSTTYPE_BARDSINGING:    return GetPlayerInstrumentValue(player, EQ_AA_INSTRUMENT_TYPE_SINGING);
+        default:                                    return 0;
+    }
+}
+
+// Group D: Extended Notes widens an area song's pulse radius by its percent (area songs only: a targeted song's range is the client's)
+uint32 EverQuestAAMod::GetAASongRadius(Unit* caster, uint32 radius)
+{
+    if (Active == false || caster == nullptr || caster->IsPlayer() == false)
+        return radius;
+    int32 percent = GetPlayerScriptValue(caster->ToPlayer(), EQ_AA_SPA_SCRIPT_SONG_RANGE);
+    if (percent <= 0)
+        return radius;
+    return uint32((uint64(radius) * uint64(100 + percent)) / 100);
+}
+
+// Group D: Jam Fest's levels, for a bard song or what its pulses cast, by a player with the AA (Lane Core's C2); 0 for every other spell
+uint8 EverQuestAAMod::GetAASongLevels(Unit* caster, uint32 spellID)
+{
+    if (Active == false || caster == nullptr || caster->IsPlayer() == false)
+        return 0;
+    int32 levels = GetPlayerScriptValue(caster->ToPlayer(), EQ_AA_SPA_SCRIPT_SONG_LEVELS);
+    if (levels <= 0)
+        return 0;
+    if (EverQuest->IsSpellAnEQBardSong(spellID) == false && EverQuest->BardSongEffectSpellIDs.count(spellID) == 0)
+        return 0;
+    return uint8(std::min<int32>(levels, 255));
+}
+
+// Group D: what Jam Fest's levels add to a song effect's level-scaled amount.  The core's SpellEffectInfo::CalcValue adds RealPointsPerLevel per
+// level above the spell's level, the caster's level held to the effect's scaling top (GetScalingMaxLevel) and raised to the spell's BaseLevel;
+// the same steps and rounding here at the raised level, less CalcValue's own, so a song past its growth gains nothing, as in EverQuest
+int32 EverQuestAAMod::GetAASongLevelAmount(Unit* caster, SpellInfo const* spellInfo, uint8 effectIndex)
+{
+    if (spellInfo == nullptr || effectIndex >= MAX_SPELL_EFFECTS)
+        return 0;
+    float pointsPerLevel = spellInfo->Effects[effectIndex].RealPointsPerLevel;
+    if (pointsPerLevel == 0.0f)
+        return 0;
+    uint8 levels = GetAASongLevels(caster, spellInfo->Id);
+    if (levels == 0)
+        return 0;
+    SpellEffectInfo const& effect = spellInfo->Effects[effectIndex];
+    auto levelPoints = [spellInfo, &effect, pointsPerLevel](int32 level)
+    {
+        int32 maxLevel = int32(effect.GetScalingMaxLevel());
+        if (level > maxLevel && maxLevel > 0)
+            level = maxLevel;
+        else if (level < int32(spellInfo->BaseLevel))
+            level = int32(spellInfo->BaseLevel);
+        level -= int32(std::max(spellInfo->BaseLevel, spellInfo->SpellLevel));
+        return int32(level * pointsPerLevel);
+    };
+    int32 casterLevel = int32(caster->GetLevel());
+    return levelPoints(casterLevel + int32(levels)) - levelPoints(casterLevel);
+}
+
+// Group D (.eqaa song): what the four Bard abilities do to one spell, read through the same functions the song code calls
+void EverQuestAAMod::BuildSongLines(Player* player, uint32 spellID, std::vector<std::string>& lines)
+{
+    auto describe = [this, player, &lines](uint32 id, char const* what)
+    {
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(id);
+        if (spellInfo == nullptr)
+        {
+            lines.push_back(fmt::format("{} {}: no such spell", what, id));
+            return;
+        }
+        EverQuestSpell const& spellData = EverQuest->GetSpellDataForSpellID(id);
+        uint8 levels = GetAASongLevels(player, id);
+        uint8 eqLevel = EverQuest->GetLevelForEQRules(player);
+        std::string amountText;
+        for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+            if (spellInfo->Effects[effectIndex].Effect != 0)
+                amountText += fmt::format(" effect {} points per level {:.3f} +{};", effectIndex, spellInfo->Effects[effectIndex].RealPointsPerLevel,
+                    GetAASongLevelAmount(player, spellInfo, effectIndex));
+        lines.push_back(fmt::format("{} {} ({}): song {}, song effect {}; focus boost type {}, boost now {}% (mastery {} with a matching instrument); song levels +{}; "
+            "duration at level {} {} ms, with the song levels {} ms;{}", what, id, spellInfo->SpellName[0], EverQuest->IsSpellAnEQBardSong(id) == true ? 1 : 0,
+            EverQuest->BardSongEffectSpellIDs.count(id) != 0 ? 1 : 0, spellData.FocusBoostType, EverQuest->CalculateSpellFocusBoostValue(player, id),
+            GetAAInstrumentBoost(player, spellData.FocusBoostType, true), levels, eqLevel,
+            spellData.AuraDurationMaxInMS != 0 ? EverQuest->GetEQSpellAuraDurationInMSForLevel(spellData, eqLevel) : 0,
+            spellData.AuraDurationMaxInMS != 0 ? EverQuest->GetEQSpellAuraDurationInMSForLevel(spellData, uint8(std::min<uint32>(uint32(eqLevel) + levels, 255))) : 0,
+            amountText));
+    };
+    if (Active == false || player == nullptr)
+    {
+        lines.push_back("AA is off");
+        return;
+    }
+    describe(spellID, "spell");
+    EverQuestSpell const& songData = EverQuest->GetSpellDataForSpellID(spellID);
+    if (songData.PeriodicAuraSpellID != 0)
+    {
+        lines.push_back(fmt::format("spell {}: pulse radius {}, with the song range {}", spellID, songData.PeriodicAuraSpellRadius,
+            GetAASongRadius(player, songData.PeriodicAuraSpellRadius)));
+        describe(songData.PeriodicAuraSpellID, "pulse");
+    }
+}
+
+int32 EverQuestAAMod::GetPlayerInstrumentValue(Player* player, int32 instrumentType)
+{
+    if (Active == false || player == nullptr)
+        return 0;
+    EverQuestAAPlayerState* state = GetPlayerState(player);
+    if (state->Loaded == false)
+        return 0;
+    auto valueIt = state->InstrumentValues.find(instrumentType);
+    return valueIt != state->InstrumentValues.end() ? valueIt->second : 0;
+}
+
 void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 {
     if (Active == false || player == nullptr)
@@ -191,7 +317,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 
 void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& lines)
 {
-    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440",
+    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269",
         Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount,
         EverQuest->ConfigAASellUnhandledScripts == true ? std::string("still sold: EverQuest.AA.SellUnhandledScripts 1")
             : fmt::format("{} withheld: EverQuest.AA.SellUnhandledScripts 0", Catalog.ScriptWithheldCount)));
@@ -205,6 +331,13 @@ void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& 
     for (auto const& valuePair : state->ScriptValues)
         valueText += fmt::format(" spa {}={};", valuePair.first, valuePair.second);
     lines.push_back(fmt::format("{}: script values:{}", player->GetName(), valueText.empty() == true ? std::string(" none") : valueText));
+    // Group D: SPA 260 by instrument type (never among the script values above), the song range and the song levels
+    std::string instrumentText;
+    for (auto const& instrumentPair : state->InstrumentValues)
+        instrumentText += fmt::format(" type {}={};", instrumentPair.first, instrumentPair.second);
+    lines.push_back(fmt::format("{}: group D: instrument values:{} song range +{}%; song levels +{}", player->GetName(),
+        instrumentText.empty() == true ? std::string(" none;") : instrumentText, GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_SONG_RANGE),
+        GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_SONG_LEVELS)));
     lines.push_back(fmt::format("{}: regeneration ticks this login {}, last +{} health +{} mana; max health {}, max mana {}", player->GetName(), state->RegenTicks,
         state->LastRegenHealth, state->LastRegenMana, player->GetMaxHealth(), player->GetMaxPower(POWER_MANA)));
     // Group B, read where the core reads it: the pushback reduction (Spell::Delayed), the damage multiplier against undead (MeleeDamageBonusDone,
@@ -215,9 +348,10 @@ void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& 
         player->GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, 1u << (CREATURE_TYPE_BEAST - 1)),
         std::max<int32>(EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT, GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY))));
     lines.push_back(fmt::format("{}: group C this login: finishing blows {}; flurry rounds {} of {} swings ({} extra attacks); dragon punch knockbacks {}; superior mends {}; "
-        "feign death cooldown cuts {} (last {} ms cut by {} ms); off-hand damage +{}%; bandage kept through damage {}; bash allowed {} with a shield, {} with a two-hander, turned away {}, cast {} (last at {}), damage events {}; channeling {}", player->GetName(), state->FinishingBlows, state->FlurryRounds, state->FlurryChances, state->FlurryExtraAttacks,
+        "feign death cooldown cuts {} (last {} ms cut by {} ms); off-hand damage +{}%; bandage kept through damage {}; first aid ticks {} (last {} -> {}); bash allowed {} with a shield, {} with a two-hander, turned away {}, cast {} (last at {}), damage events {}; channeling {}", player->GetName(), state->FinishingBlows, state->FlurryRounds, state->FlurryChances, state->FlurryExtraAttacks,
         state->DragonPunchKnockbacks, state->SuperiorMends, state->FeignCooldownCuts, state->LastFeignCooldownMS, state->LastFeignCooldownCutMS,
-        player->GetTotalAuraModifier(SPELL_AURA_MOD_OFFHAND_DAMAGE_PCT), state->BandageDamageKept, state->BashShieldAllowed, state->BashTwoHandAllowed, state->BashRefused, state->BashCast, state->LastBashTarget.empty() == true ? "none" : state->LastBashTarget, state->BashDamageEvents,
+        player->GetTotalAuraModifier(SPELL_AURA_MOD_OFFHAND_DAMAGE_PCT), state->BandageDamageKept, state->FirstAidTicks, state->LastFirstAidHealBefore,
+        state->LastFirstAidHealAfter, state->BashShieldAllowed, state->BashTwoHandAllowed, state->BashRefused, state->BashCast, state->LastBashTarget.empty() == true ? "none" : state->LastBashTarget, state->BashDamageEvents,
         player->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr ? player->GetCurrentSpell(CURRENT_CHANNELED_SPELL)->GetSpellInfo()->Id : 0));
 }
 

@@ -112,6 +112,8 @@ public:
             { "change",      HandleMultiClassChangeClass,       SEC_PLAYER, Console::No },
             { "info",        HandleMultiClassInfo,              SEC_PLAYER, Console::No },
             { "uiinfo",      HandleMultiClassUIInfo,            SEC_PLAYER, Console::No },
+            { "poolspend",   HandleBonusPoolSpend,              SEC_PLAYER, Console::No },   // POOL-KEEP: as on Live, no UI
+            { "pool",        HandleBonusPoolShow,               SEC_PLAYER, Console::No },   // POOL-KEEP: the balance, nothing spent
         };
 
         static ChatCommandTable adventurerCommandTable =
@@ -137,6 +139,7 @@ public:
             { "focus", HandleEQAAFocusCommand, SEC_GAMEMASTER, Console::No },
             { "script", HandleEQAAScriptCommand, SEC_GAMEMASTER, Console::No },
             { "crit", HandleEQAACritCommand, SEC_GAMEMASTER, Console::No },
+            { "song", HandleEQAASongCommand, SEC_GAMEMASTER, Console::No },
         };
 
         static ChatCommandTable trackCommandTable =
@@ -260,6 +263,23 @@ public:
         {
             handler->SendSysMessage(line);
             LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa crit: {}", line);
+        }
+        return true;
+    }
+
+    // 34-A5 group D: .eqaa song <spell> [name]: the spell's song boost, area radius and Jam Fest levels for the character, and the same for what
+    // its pulses cast.  Logged at INFO too
+    static bool HandleEQAASongCommand(ChatHandler* handler, uint32 spellID, Optional<PlayerIdentifier> target)
+    {
+        Player* targetPlayer = GetConnectedAdventurerTarget(handler, target);
+        if (targetPlayer == nullptr)
+            return true;
+        std::vector<std::string> lines;
+        EverQuestAA->BuildSongLines(targetPlayer, spellID, lines);
+        for (std::string const& line : lines)
+        {
+            handler->SendSysMessage(line);
+            LOG_INFO(EQ_AA_LOG_CATEGORY, ".eqaa song: {}", line);
         }
         return true;
     }
@@ -1559,6 +1579,30 @@ public:
 
         // Pushes the current EQ class state to the client UI (the EQ Class character tab) as an addon message
         EverQuest->SendClassInfoAddonMessageToPlayer(handler->GetPlayer());
+        return true;
+    }
+
+    // POOL-KEEP (Nathan 2026-12-21): the kept bonus experience pool, spent on the seated Primary (EverQuestMod::SpendBonusPoolOnPrimaryForPlayer)
+    static bool HandleBonusPoolSpend(ChatHandler* handler, const char* /*args*/)
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        Player* player = handler->GetPlayer();
+        std::string message;
+        EverQuest->SpendBonusPoolOnPrimaryForPlayer(player, message);
+        handler->PSendSysMessage("{}", message);
+        EverQuest->SendClassInfoAddonMessageToPlayer(player);   // as on Live (the experience bar); the pool fields stay 0|0
+        return true;
+    }
+
+    // POOL-KEEP (the Integrator's readout): the kept balance, with nothing spent
+    static bool HandleBonusPoolShow(ChatHandler* handler, const char* /*args*/)
+    {
+        if (EverQuest->IsEnabled == false)
+            return true;
+
+        handler->PSendSysMessage("{}", EverQuest->GetBonusPoolReadoutForPlayer(handler->GetPlayer()));
         return true;
     }
 

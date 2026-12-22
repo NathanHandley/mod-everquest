@@ -130,7 +130,8 @@ EverQuestPlayerControllerData EverQuestMod::GetPlayerControllerData(Player* play
 
         // A change only exists while its cast is running, so one on record was never carried out (it used to wait for a logout)
         controllerData.NextSecondClass = controllerData.CurrentSecondClass;
-        controllerData.SecondaryExpPool = 0;   // D16: the retired pool's balance is never read (column 2 stays in the query only to keep the indexes)
+        controllerData.SecondaryExpPool = 0;   // the retired pool never fills; its kept balance is BonusPoolBalance (POOL-KEEP)
+        controllerData.BonusPoolBalance = fields[2].Get<uint32>();   // POOL-KEEP (review M1): read once, then lowered in memory by each spend
         controllerData.IllusionFaceID = (uint32)std::max(0, fields[3].Get<int32>());
         controllerData.ShowBardPulse = fields[4].Get<bool>();
         controllerData.IssuedIllusionItemID = fields[5].Get<uint32>();

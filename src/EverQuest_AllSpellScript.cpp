@@ -32,6 +32,7 @@
 
 #include "EverQuest.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -111,11 +112,11 @@ public:
         if (spell->GetCaster()->IsPlayer() == true && EverQuestAA->CheckAACombatSkillCast(spell->GetCaster()->ToPlayer(), spell, res) == true)
             return;
 
-        // Class auras: cast time / mana cost / instant adjustments have to be set up before the core works those out (strict check only)
+        // EQ cast time (worn focus, bard song rule): the helper and the instant flag have to be set up before the core works the cast time out (strict check only)
         if (spell->GetCaster()->IsPlayer() == true)
-            EverQuest->ApplyClassAuraCastAdjustmentsOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
+            EverQuest->ApplyEQCastTimeOnCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
 
-        // Research 36-X3: the Meta keystone mechanics (Lucky Strike's crit share, Elemental Balance's price, Battlemage's instant cast), after the class auras
+        // Research 36-X3: the Meta keystone mechanics (Lucky Strike's crit share, Elemental Balance's price, Battlemage's instant cast), after the cast time
         if (spell->GetCaster()->IsPlayer() == true)
             EverQuestMeta->HandleCheckCast(spell->GetCaster()->ToPlayer(), spell, strict);
 
@@ -347,9 +348,9 @@ public:
         if (EverQuest->IsEnabled == true && caster != nullptr && caster->IsPlayer() == true)
             EverQuest->ApplyMovementCastSnareForPlayer(caster->ToPlayer(), spell);
 
-        // Class auras: the cast time is locked in now, so the casting speed side of any cast adjustment is finished
+        // EQ cast time: the cast time is locked in now, so the helper is done
         if (EverQuest->IsEnabled == true && caster != nullptr && caster->IsPlayer() == true)
-            EverQuest->FinishClassAuraCastAdjustmentsOnPrepare(caster->ToPlayer(), spell);
+            EverQuest->FinishEQCastTimeOnPrepare(caster->ToPlayer(), spell);
 
         uint32 failChancePercent = GetEffectFailChance(caster, spellInfo);
         if (failChancePercent == 0)
@@ -390,9 +391,9 @@ public:
             && EverQuest->IsMovementCastSnareSpell(spellInfo->Id) == true)
             EverQuest->ClearMovementCastSnareForPlayer(caster->ToPlayer());
 
-        // Class auras: a cancelled cast gives back nothing and keeps no adjustment
+        // EQ cast time: a cancelled cast keeps no adjustment
         if (EverQuest->IsEnabled == true && caster->IsPlayer() == true && spell != nullptr)
-            EverQuest->HandleClassAuraSpellCastCancel(caster->ToPlayer(), spell);
+            EverQuest->HandleEQCastTimeOnCancel(caster->ToPlayer(), spell);
         if (EverQuest->IsEnabled == true && caster->IsPlayer() == true && spell != nullptr)
             EverQuestMeta->HandleSpellCastCancel(caster->ToPlayer(), spell);
 
@@ -492,7 +493,8 @@ public:
             maxDuration = curSpell.AuraDurationMaxInMS;
             return;
         }
-        uint8 casterLevel = EverQuest->GetLevelForEQRules(caster);
+        // 34-A5 group D: Jam Fest's levels for a bard song or its pulses (0 for any other spell, Lane Core's C2)
+        uint8 casterLevel = uint8(std::min<uint32>(uint32(EverQuest->GetLevelForEQRules(caster)) + EverQuestAA->GetAASongLevels(caster, spellID), 255));
         if (casterLevel < curSpell.AuraDurationCalcMinLevel)
         {
             maxDuration = curSpell.AuraDurationBaseInMS;
@@ -603,9 +605,9 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr && spell->IsTriggered() == false && EverQuest->IsMovementCastSnareSpell(spellInfo->Id) == true)
             EverQuest->ClearMovementCastSnareForPlayer(caster->ToPlayer());
 
-        // Class auras: spend a readied charge and build the Wizard's focus and the Cleric's cadence.  Above the EQ spell checks since WoW spells count too
+        // EQ cast time: the helper comes off.  Above the EQ spell checks since WoW spells count too
         if (caster != nullptr && caster->IsPlayer() == true)
-            EverQuest->HandleClassAuraSpellCast(caster->ToPlayer(), spell);
+            EverQuest->HandleEQCastTimeOnCast(caster->ToPlayer(), spell);
 
         // Research 36-X3: Lucky Strike's crit share ends, Battlemage's added cooldown, Elemental Balance spends and builds
         if (caster != nullptr && caster->IsPlayer() == true)

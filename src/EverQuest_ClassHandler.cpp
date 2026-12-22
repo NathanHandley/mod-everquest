@@ -153,14 +153,15 @@ public:
             spellIds.insert(spellID);
     }
 
-    // MW-DEV stage 6 chunk 6.5 (D105): the class auras the module works out from what the character has (EQ_CLASSAURA_MOD_OWNED_TYPES), which are no
-    // class combination's: the engine drops them at a switch and HandleNorrathClassSwitchEndedForPlayer's refresh (ReapplyClassAurasForPlayer) puts the
-    // right ones back.  Startup data; any thread
+    // MW-DEV stage 6 chunk 6.5 (D105): the auras the module works out from what the character has, which are no class combination's: the engine
+    // drops them at a switch and HandleNorrathClassSwitchEndedForPlayer's refresh puts the right ones back.  Startup data; any thread
     void AddClassSwitchDerivedAuras(std::unordered_set<uint32>& spellIds) const override
     {
         if (EverQuest->IsEnabled == false)
             return;
-        EverQuest->AddModOwnedClassAuraSpellIDs(spellIds);
+        // Research 36-X2: the cast speed helper (EverQuest_CastAdjustments.cpp), the only one left of the class auras the module owned outright
+        if (EverQuest->ConfigSystemCastSpeedHelperSpellID != 0)
+            spellIds.insert(EverQuest->ConfigSystemCastSpeedHelperSpellID);
         // Research 34 (34-A3 C4, D1624): the EverQuest AA carriers are derived too: never parked, put back at the switch end
         EverQuestAA->AddCarrierSpellIDs(spellIds);
         // Research 36-X3: the Meta keystone mechanics' carriers, the Lucky Strike ready buff and the Desperate Casting marker follow the vector, not the combination
@@ -720,8 +721,149 @@ std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, u
 // (and out of EverQuest.cpp, which is at the object file's section limit).  All of it runs on the player's map thread (or the world thread for a
 // command or the login load) and touches only that player's own state, the core's class set and the module's startup data
 
-// D16 (Nathan 2026-12-15, round 32): the retired Secondary experience pool expires wholly.  Nothing spends what a character still holds: the
-// balance stays in mod_everquest_character_settings.secondaryExpPool untouched and is never read again (a release SQL may clear it)
+// POOL-KEEP (Nathan 2026-12-21, reverses D16; PLAN-POOLKEEP, Lane Core's review): the bonus (Secondary) experience pool no longer fills for anyone,
+// but what a character holds is kept and spent with `.class poolspend` on the seated Primary only, when it is a World of Warcraft or EverQuest class.
+// Each command takes up to the next level, as on Live; an EverQuest Primary at its top takes up to one AA point's price into its AA (Nathan: "Spill
+// into AA"); a World of Warcraft Primary at its top is refused.  Never through Player::GiveXP: its AwardBodyExperience would share the amount with a
+// same-game Secondary, and it adds Recruit-a-Friend, the favored-zone bonus and rest.  The bar move below is GiveXP's tail for one level, without
+// OnPlayerBeforeGetLevelForXPGain (no MW module uses it for levels); a level it gains reaches Meta Points through GiveLevel like any other.  The
+// balance is the controller cache's, read once (review M1); the row only ever goes down, by the conditional decrement, in one transaction with the
+// character save (and the AA state row for a spill).  Every refusal leaves the balance alone
+// POOL-KEEP (the Integrator's readout, 2026-12-21): the addon line's pool fields stay 0|0 (no UI), so `.class pool` tells the player what they hold.  It
+// reads the same per-login balance the spend lowers; it changes nothing
+std::string EverQuestMod::GetBonusPoolReadoutForPlayer(Player* player)
+{
+    uint32 const balance = GetOrLoadActivePlayerClassControllerData(player)->BonusPoolBalance;
+    if (balance == 0)
+        return "Your bonus experience pool is empty.";
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (player->GetClassSet().loaded == true && primary.IsSet() == true &&
+        (primary.cls.world == MW_WORLD_AZEROTH || primary.cls.world == MW_WORLD_NORRATH))
+        return Acore::StringFormat("Your bonus experience pool holds |cff4CFF00{}|r experience. .class poolspend applies up to a level of it to your |cff4CFF00{}|r.",
+            balance, sMWClassMgr->GetClassName(primary.cls));
+    return Acore::StringFormat("Your bonus experience pool holds |cff4CFF00{}|r experience. It can only be spent on an EverQuest or World of Warcraft Primary class.", balance);
+}
+
+uint32 EverQuestMod::SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut)
+{
+    messageOut.clear();
+    if (IsInGameIdentityForm(player) == true)
+    {
+        messageOut = "Your bonus experience pool can't be used while you are in another world's form.";
+        return 0;
+    }
+    MWActiveClass const& primary = player->GetPrimaryClass();
+    if (player->GetClassSet().loaded == false || primary.IsSet() == false ||
+        (primary.cls.world != MW_WORLD_AZEROTH && primary.cls.world != MW_WORLD_NORRATH))
+    {
+        messageOut = "Your bonus experience pool can only be spent on an EverQuest or World of Warcraft Primary class.";
+        return 0;
+    }
+    if (player->IsAlive() == false)
+    {
+        messageOut = "Your bonus experience pool can't be used while you are dead.";
+        return 0;
+    }
+    if (player->HasPlayerFlag(PLAYER_FLAGS_NO_XP_GAIN) || player->HasPlayerFlag(PLAYER_FLAGS_NO_PLAY_TIME))
+    {
+        messageOut = "Your bonus experience pool can't be used while experience gain is off.";
+        return 0;
+    }
+    // GiveXP's own silent returns: the world clamp, a set that does not fit the place, a Primary whose world owns its progress
+    if (player->IsWorldLevelClamped() == true || player->DoesClassSetFitHere() == false || player->IsLevelStockProgress() == false)
+    {
+        messageOut = "Your bonus experience pool can't be used here.";
+        return 0;
+    }
+    if (IsPlayerMentorshipLevelAdjusted(player) == true)
+    {
+        messageOut = "Your bonus experience pool can't be used while in a mentorship.";
+        return 0;
+    }
+    EverQuestPlayerControllerData& controllerData = *GetOrLoadActivePlayerClassControllerData(player);
+    uint32 const balance = controllerData.BonusPoolBalance;
+    if (balance == 0)
+    {
+        messageOut = "Your bonus experience pool is empty.";
+        return 0;
+    }
+
+    std::string const className = sMWClassMgr->GetClassName(primary.cls);
+    uint8 const level = player->GetLevel();
+    // GiveXP's top: the server's, the Primary's class or world maximum, the trial cap
+    uint32 maxLevel = std::min<uint32>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL), Player::GetClassMaxLevel(primary.cls));
+    if (uint32 trialLevelCap = sWorld->getIntConfig(CONFIG_TRIAL_LEVEL_CAP))
+        if (player->GetSession() != nullptr && player->GetSession()->IsTrialAccount() == true)
+            maxLevel = std::min(maxLevel, trialLevelCap);
+    uint32 const curXP = player->GetUInt32Value(PLAYER_XP);
+    uint32 const nextLevelXP = player->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
+    bool atTop = level >= maxLevel || nextLevelXP <= curXP;
+    uint32 needed = atTop == true ? 0 : nextLevelXP - curXP;
+    // Live's rule: at the module's level cap the bar parks one point short of the level, so that last point is never added; a parked bar is the top
+    if (atTop == false && ConfigPlayerLevelCap != 0 && uint32(level) + 1 >= ConfigPlayerLevelCap)
+    {
+        if (needed <= 1)
+            atTop = true;
+        else
+            needed -= 1;
+    }
+
+    uint32 const guid = player->GetGUID().GetCounter();
+    if (atTop == true)
+    {
+        uint32 price = 0;
+        if (primary.cls.world == MW_WORLD_NORRATH && EverQuestAA->IsActive() == true &&
+            EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, nullptr, nullptr, true) == true)
+            price = EverQuestAA->GetAAPointPrice(player, MW_CLASS_SLOT_PRIMARY);
+        if (price == 0)
+        {
+            messageOut = Acore::StringFormat("Your |cff4CFF00{}|r is at its highest level; your bonus experience pool keeps its |cff4CFF00{}|r experience.", className, balance);
+            return 0;
+        }
+        uint32 const amount = std::min(balance, price);
+        controllerData.BonusPoolBalance = balance - amount;   // review M1: memory first
+        EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_PRIMARY, amount, "the bonus experience pool");
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        trans->Append("UPDATE `mod_everquest_character_settings` SET `secondaryExpPool` = `secondaryExpPool` - {} WHERE `guid` = {} AND `secondaryExpPool` >= {}",
+            amount, guid, amount);
+        EverQuestAA->AppendSlotClassStateWrite(player, MW_CLASS_SLOT_PRIMARY, trans);
+        player->SaveToDB(trans, false, false);
+        CharacterDatabase.CommitTransaction(trans);
+        LOG_INFO("module.EverQuest", "Bonus pool spend: {} ({}) Primary ({}, {}) {} L{}: {} of {} to AA; {} left", player->GetName(), guid,
+            uint32(primary.cls.world), uint32(primary.cls.id), className, uint32(level), amount, balance, controllerData.BonusPoolBalance);
+        messageOut = Acore::StringFormat("Applied |cff4CFF00{}|r experience from your bonus experience pool to your |cff4CFF00{}|r's Alternate Advancement ({} left).",
+            amount, className, controllerData.BonusPoolBalance);
+        return amount;
+    }
+
+    uint32 const spend = std::min(balance, needed);
+    uint32 newXP = curXP + spend;
+    if (newXP >= nextLevelXP)
+    {
+        player->GiveLevel(uint8(level + 1));
+        if (player->GetLevel() <= level)
+        {
+            // An OnPlayerCanGiveLevel veto: nothing moved, nothing is taken
+            messageOut = Acore::StringFormat("Your |cff4CFF00{}|r can't gain a level now; your bonus experience pool keeps its |cff4CFF00{}|r experience.", className, balance);
+            return 0;
+        }
+        newXP -= nextLevelXP;
+    }
+    controllerData.BonusPoolBalance = balance - spend;   // review M1: memory before the queued write
+    player->SendLogXPGain(spend, nullptr, 0);
+    player->SetUInt32Value(PLAYER_XP, newXP);
+    player->MarkProgressionSummaryDirty();
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->Append("UPDATE `mod_everquest_character_settings` SET `secondaryExpPool` = `secondaryExpPool` - {} WHERE `guid` = {} AND `secondaryExpPool` >= {}",
+        spend, guid, spend);
+    player->SaveToDB(trans, false, false);
+    CharacterDatabase.CommitTransaction(trans);
+    LOG_INFO("module.EverQuest", "Bonus pool spend: {} ({}) Primary ({}, {}) {} L{}: {} of {} to the level bar (now L{}); {} left", player->GetName(), guid,
+        uint32(primary.cls.world), uint32(primary.cls.id), className, uint32(level), spend, balance, uint32(player->GetLevel()), controllerData.BonusPoolBalance);
+    messageOut = Acore::StringFormat("Applied |cff4CFF00{}|r experience from your bonus experience pool to your |cff4CFF00{}|r ({} left).",
+        spend, className, controllerData.BonusPoolBalance);
+    return spend;
+}
 
 // O-315 (T957/T958; Lane Core's note section 2): a seated EverQuest Secondary below its level top, or a seated EverQuest Secondary or Bonus at its level top
 // and below its AA top (AA on), can still use experience.  A mentorship's level adjustment shares nothing (the veto), so it answers no.  A query only

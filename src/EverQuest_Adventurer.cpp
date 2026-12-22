@@ -199,7 +199,7 @@ bool EverQuestMod::IsInGameIdentityForm(Player* player)
 void EverQuestMod::UpdateAdventurerAuraAfterGameIdentityForm(Player* player)
 {
     // Turning into a game identity form takes the character's buffs off, the adventurer aura with them, so it comes back once the form is off
-    EverQuestPlayerClassAuraState* state = GetClassAuraStateForPlayer(player);
+    EverQuestPlayerGameFormState* state = player->CustomData.GetDefault<EverQuestPlayerGameFormState>(EQ_PLAYER_CUSTOMDATA_GAMEFORM);
     bool isInForm = IsInGameIdentityForm(player);
     if (state->WasInGameIdentityForm == true && isInForm == false)
         ApplyAdventurerAuraStateOnLogin(player);

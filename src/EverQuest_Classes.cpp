@@ -514,7 +514,7 @@ void EverQuestMod::HandleNorrathClassDeactivatedForPlayer(Player* player, uint8 
     if (ConfigPlayerLevelCap != 0)
         ProcessLevelCapStateForPlayer(player);
     StopTrackingForPlayer(player, false);
-    ClearClassAuraStateForPlayer(player);
+    ClearEQCastTimeForPlayer(player);
 }
 
 // A Norrath class enters the set, the character already holding its rows.  A secondary class taken on for the first time is owed its start items
@@ -562,7 +562,7 @@ void EverQuestMod::HandleNorrathClassSwitchEndedForPlayer(Player* player, uint8 
         return;
     }
     if (outcome == MW_CLASS_SWITCH_NOT_COMMITTED)
-        ReapplyClassAurasForPlayer(player);
+        ClearEQCastTimeForPlayer(player);
     if (player->GetSession() != nullptr && player->GetSession()->PlayerLogout() == false)
         SendClassInfoAddonMessageToPlayer(player);
 }
@@ -693,8 +693,8 @@ void EverQuestMod::RefreshPlayerAfterSecondaryClassChange(Player* player)
     // The bear form and the armor it was holding back are both gone
     RefreshBearFormArmorShiftForPlayer(player);
 
-    // Rebuild the EQ class auras from what the character knows and wears
-    ReapplyClassAurasForPlayer(player);
+    // The cast speed helper and the instant flag start clean
+    ClearEQCastTimeForPlayer(player);
 
     // Track range goes by class and level
     HandleTrackingRangeChangeForPlayer(player);

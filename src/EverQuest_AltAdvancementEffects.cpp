@@ -172,6 +172,7 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
 
     // 34-A5 (D1629): the script values of the ranks in effect, per handled SPA (each rank row holds its own total, as the carriers' do)
     std::map<uint16, int32> scriptValues;
+    std::map<int32, int32> instrumentValues;
     for (auto const& effectivePair : effectiveRanks)
     {
         EverQuestAAAbility const* ability = Catalog.GetAbility(effectivePair.first);
@@ -183,12 +184,21 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             EverQuestAAEffect const& effect = effectIt->second;
             if (effect.Kind != EQ_AA_EFFECT_KIND_SCRIPT || effect.Carrier != 0 || IsScriptSPAHandled(effect.SPA) == false)
                 continue;
+            // Group D (Lane Core's C1): an SPA 260 row counts for its own instrument type only, so it goes into InstrumentValues and never
+            // into ScriptValues (Instrument Mastery's four types and Singing Mastery would sum there into a value no song has)
+            if (effect.SPA == EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD)
+            {
+                int64 instrumentSum = int64(instrumentValues[effect.Misc]) + int64(effect.Value);
+                instrumentValues[effect.Misc] = int32(std::clamp<int64>(instrumentSum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
+                continue;
+            }
             int64 sum = int64(scriptValues[effect.SPA]) + int64(effect.Value);
             scriptValues[effect.SPA] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
         }
     }
-    bool const scriptValuesChanged = scriptValues != state->ScriptValues;
+    bool const scriptValuesChanged = scriptValues != state->ScriptValues || instrumentValues != state->InstrumentValues;
     state->ScriptValues = std::move(scriptValues);
+    state->InstrumentValues = std::move(instrumentValues);
 
     // Spells: take back what this module granted and is no longer wanted (a lower rank under a higher one, a class unseated, a reset, a held
     // rank), then grant the rest (13.H3)
@@ -255,6 +265,8 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         std::string scriptText;
         for (auto const& valuePair : state->ScriptValues)
             scriptText += fmt::format(" {}={}", valuePair.first, valuePair.second);
+        for (auto const& instrumentPair : state->InstrumentValues)
+            scriptText += fmt::format(" 260/{}={}", instrumentPair.first, instrumentPair.second);
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): effects at {}: {} spells granted, {} spells taken back, {} carrier changes, {} focus blocks, script values{}",
             player->GetName(), player->GetGUID().GetCounter(), why, granted, takenBack, carrierChanges, state->Focuses.size(), scriptText.empty() == true ? std::string(" none") : scriptText);
     }

@@ -386,7 +386,7 @@ bool EverQuestMetaMod::IsCloseQuartersStockSpell(Spell* spell, SpellInfo const* 
     return true;
 }
 
-// Runs after the class aura adjustments (ApplyClassAuraCastAdjustmentsOnCheckCast), which start every strict check from a clean instant flag
+// Runs after the EQ cast time (ApplyEQCastTimeOnCheckCast, EverQuest_CastAdjustments.cpp), which starts every strict check from a clean instant flag
 void EverQuestMetaMod::HandleCheckCast(Player* player, Spell* spell, bool strict)
 {
     if (Loaded == false || player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || player->IsInWorld() == false)

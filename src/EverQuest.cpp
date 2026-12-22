@@ -284,6 +284,21 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemClassChangeSpellID = (uint32)atoi(value.c_str());
             else if (key == "ClassAuraEnabled")
                 ConfigSystemClassAuraEnabled = atoi(value.c_str()) != 0;
+            // Research 36-X2 (D1741): the two spells kept from the retired class aura rows, read by name ahead of the ClassAuraSpellID prefix.  The
+            // converter's new names (T411 D1) are read too, so that rename can land in either order.  The old names still fill the class aura table
+            // as well, until 36-X2 A5 removes it
+            else if (key == "ClassAuraSpellIDCastSpeedHelper" || key == "CastSpeedHelperSpellID")
+            {
+                ConfigSystemCastSpeedHelperSpellID = (uint32)atoi(value.c_str());
+                if (key.rfind("ClassAuraSpellID", 0) == 0)
+                    SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
+            }
+            else if (key == "ClassAuraSpellIDVahShirInstincts" || key == "RacialVahShirInstinctsSpellID")
+            {
+                ConfigSystemVahShirInstinctsSpellID = (uint32)atoi(value.c_str());
+                if (key.rfind("ClassAuraSpellID", 0) == 0)
+                    SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
+            }
             else if (key.rfind("ClassAuraSpellID", 0) == 0)
                 SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
             else if (key == "ClassAuraPrivateSpellFamilyID")
