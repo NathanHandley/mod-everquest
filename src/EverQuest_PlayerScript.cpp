@@ -1548,11 +1548,13 @@ public:
     }
 
     // Research 34 (34-A3 C4, D1624, 13.H3): both load paths (the login and the class switch reload), just before the action bar loads: the temporary
-    // AA spells of the classes seated now, so their buttons stay on the bar
+    // AA spells of the classes seated now, so their buttons stay on the bar.  MW-DEV 18.27 old profiles: the autolearn of those classes before them, for the
+    // same reason (the class switch taught it only after its reload, and Crouch and Slotshift Transform lost their buttons)
     void OnPlayerBeforeLoadActions(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
+        EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
         EverQuestAA->RebuildAASpellsAtLoad(player);
     }
 
