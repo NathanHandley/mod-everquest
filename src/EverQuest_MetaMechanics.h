@@ -78,13 +78,15 @@ enum EverQuestMetaCounter : uint8
     EQ_META_COUNTER_COUNT
 };
 
-// A priced Elemental Balance payout that outlives its cast: a rain's later waves, or a channel's ticks
+// A priced Elemental Balance payout that outlives its cast: a rain's later waves, a channel's ticks, or the hit of a spell still flying when an Ability
+// Link's partner is priced (IsFlight)
 struct EverQuestMetaBalancePayout
 {
     uint32 SpellID = 0;
     uint32 Percent = 0;
     uint64 CastAtMS = 0;
     uint32 WindowInMS = 0;
+    bool IsFlight = false;
 };
 
 class EverQuestMetaPlayerState : public DataMap::Base
@@ -181,6 +183,9 @@ public:
     bool IsCloseQuartersLinkSpell(Player* player, SpellInfo const* spellInfo) const;
     bool IsInCloseQuartersRange(Player* player, Unit* target, Position const* place) const;
     void AddCloseQuartersCooldown(Player* player, SpellInfo const* spellInfo);
+    // T1310 (Nathan: linked abilities count for Elemental Balance): the partner is priced, spends and builds as if it had been pressed right after the trigger
+    void HandleLinkPartnerCastStart(Player* player, uint32 triggerSpellID, SpellInfo const* spellInfo);
+    void HandleLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went);
     void HandleSpellCastCancel(Player* player, Spell* spell);
     void ModifyDirectSpellDamage(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
     void ModifyPeriodicDamage(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo);
