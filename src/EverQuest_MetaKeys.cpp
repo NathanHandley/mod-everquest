@@ -18,6 +18,7 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaLink.h"
 #include "MWMetaMelee.h"
 #include <array>
 
@@ -25,7 +26,8 @@ static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; }
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; }
-bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaMelee::DamageScope::IsOpen() == true; } // the core's: Reckless Swings, in every engine
+// The core keeps marks of its own for what the Link group (MWMetaLink) heals and copies and for Reckless Swings (MWMetaMelee), in every engine
+bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaLink::IsApplying() == true || MWMetaMelee::DamageScope::IsOpen() == true; }
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
 {
