@@ -282,6 +282,22 @@ public:
         return true;
     }
 
+    // MW-DEV 18.26: where Teleport: Norrath lands a character with no stored place in Norrath: its EverQuest bind point, when that is on an EverQuest
+    // map its players may enter.  The core asks once, when the cast went through (the player's map thread), checks the answer and otherwise goes on to
+    // the world's start
+    bool GetWorldTeleportStart(Player const* player, uint8 /*sub*/, WorldLocation& loc) const override
+    {
+        uint32 mapID = 0;
+        float x = 0;
+        float y = 0;
+        float z = 0;
+        if (EverQuest->TryGetEQBindHomePosition(player, mapID, x, y, z) == false || EverQuest->IsMapIDAnEverQuestMap(mapID) == false
+            || EverQuest->IsMapRestrictedForPlayers(mapID) == true)
+            return false;
+        loc.WorldRelocate(mapID, x, y, z, player->GetOrientation());
+        return true;
+    }
+
     // GM .mwclass coverage: the legacy current secondary EQ class of every character (mod_everquest_character_settings) and the parked legacy
     // profiles' spells and skills (mod_everquest_character_class_spell, _skills; eqclass 0 is the "None" profile, which parks under no EQ class).
     // Read only, synchronous, on the world thread that runs the command
