@@ -70,7 +70,7 @@ using namespace std;
 class EverQuestNorrathClassHandler : public MWClassWorldHandler
 {
 public:
-    char const* GetName() const override { return "mod-everquest: Norrath (autolearn spells and skills, class scrolls, disciplines, class auras)"; }
+    char const* GetName() const override { return "mod-everquest: Norrath (autolearn spells and skills, class scrolls, disciplines)"; }
 
     bool ClassOwnsSpell(uint16 classId, uint32 spellId) const override
     {
@@ -92,6 +92,14 @@ public:
                 return true;
         }
         return false;
+    }
+
+    // 29-L C4b (PLAN-29L 2.17): the Ability Link's question.  With .eqmovecast off, moving breaks a movement-cast spell, an EverQuest one or a stock
+    // class cast, so it breaks a joint cast it is part of too (CancelMovementCastForMovingPlayer does it for the cast in progress)
+    bool IsCastStoppedByMovement(Player const* player, SpellInfo const* spell) const override
+    {
+        return EverQuest->IsEnabled == true && player != nullptr && spell != nullptr && EverQuest->IsMovementCastSpell(spell->Id) == true
+            && EverQuest->IsMoveWhileCastingEnabledForPlayer(player) == false;
     }
 
     bool ClassOwnsSkill(uint16 classId, uint32 skillId) const override
@@ -146,9 +154,9 @@ public:
         EverQuest->HandleNorrathClassLevelChangedForPlayer(player, slot, cls, oldRealLevel);
     }
 
-    bool PrepareClassImport(Player* player, MWClassId primary, MWClassId cls, MWClassImport& import, std::string& refusal) const override
+    bool PrepareClassImport(Player* player, MWClassId /*primary*/, MWClassId cls, MWClassImport& import, std::string& /*refusal*/) const override
     {
-        return EverQuest->PrepareLegacyClassImportForPlayer(player, primary, cls, import, refusal);
+        return EverQuest->PrepareLegacyClassImportForPlayer(player, cls, import);
     }
 
     // MW-DEV T1290 (the Meta Points of progress achievements): the highest level of any EverQuest class held, with those that have only their
@@ -190,13 +198,17 @@ public:
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): the groups an EverQuest class has.  The stock groups 0 to 18 without the shirt (3) and
     // the tabard (18): an all-EverQuest character has neither (the owner's Y10, D147).  Face (19) and Arms (20) since chunk 8.5b: their items (inventory
     // types 29 and 31) live in the class's container and are in effect while the class is chosen there (the core's Player::GetClassContainerItemInEffect).
+    // Instrument (22) is the Bard's only (MW-DEV T1174, the owner's ruling)
     // A constant: any thread
     uint32 GetEquipmentGroupMask(uint16 classId) const override
     {
         if (classId == EQ_EQCLASS_NONE || classId > EQ_EQCLASS_HIGHEST_ID)
             return 0;
-        return EQ_NORRATH_EQUIP_GROUP_MASK;
+        return classId == EQ_EQCLASS_BARD ? EQ_NORRATH_EQUIP_GROUP_MASK | (1u << MW_EQUIP_GROUP_INSTRUMENT) : EQ_NORRATH_EQUIP_GROUP_MASK;
     }
+
+    // MW-DEV T1174: Norrath has an Instrument place, so its instruments (the core's Player::IsClassInstrument) fit it as well as a hand.  A constant: any thread
+    bool HasInstrumentGroup() const override { return true; }
 
     // MW-DEV stage 8 chunk 8.2 (research 12 section 4.2, Norrath): whether an EverQuest class may wear an item in its own slot.  The item's
     // AllowedEQClassMask is 0, or the item has no mod_everquest_item_template row (110451 to 110453, the start outfit pieces), or the mask names the
@@ -464,7 +476,7 @@ public:
         for (auto const& itemPair : everQuest->ItemTemplatesByEntryID)
             if (itemPair.second.AllowedEQClassMask != 0)
                 ItemEQClassMask[itemPair.first] = itemPair.second.AllowedEQClassMask;
-        LOG_INFO("module.EverQuest", "EverQuestMod Norrath equipment answers: groups 0x{:X} for every EverQuest class; {} items limited to some EverQuest classes",
+        LOG_INFO("module.EverQuest", "EverQuestMod Norrath equipment answers: groups 0x{:X} for every EverQuest class (the Bard also Instrument, 22); {} items limited to some EverQuest classes",
             uint32(EQ_NORRATH_EQUIP_GROUP_MASK), ItemEQClassMask.size());
     }
 
@@ -510,8 +522,10 @@ private:
     unordered_map<uint32, uint32> RulingTwoSkillClassMask;  // Skill line -> EQ class mask, for the lines of ruling 2 only
     unordered_map<uint32, uint32> ItemEQClassMask;  // Item entry -> AllowedEQClassMask, for the items with one that is not 0 (stage 8 chunk 8.2)
 
-    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard; with 19, Face, and 20, Arms (MW-DEV stage 8 chunk 8.5b: 0x1BFFF7)
-    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = (0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD))) | MW_EQUIP_GROUP_NO_STOCK_MASK;
+    // Groups 0 to 18 (0x7FFFF) without 3, the shirt, and 18, the tabard; with 19, Face, and 20, Arms (MW-DEV stage 8 chunk 8.5b: 0x1BFFF7).  Not
+    // MW_EQUIP_GROUP_NO_STOCK_MASK, which also holds Ammunition (no opt-in) and Instrument (the Bard's: GetEquipmentGroupMask)
+    static constexpr uint32 EQ_NORRATH_EQUIP_GROUP_MASK = (0x0007FFFFu & ~((1u << EQUIPMENT_SLOT_BODY) | (1u << EQUIPMENT_SLOT_TABARD))) |
+        (1u << MW_EQUIP_GROUP_FACE) | (1u << MW_EQUIP_GROUP_ARMS);
 };
 
 static EverQuestNorrathClassHandler NorrathClassHandler;
@@ -728,20 +742,6 @@ uint8 EverQuestMod::GetBonusEQClassForPlayer(Player* player)
     if (bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id != EQ_EQCLASS_NONE && bonus.cls.id <= EQ_EQCLASS_HIGHEST_ID)
         return uint8(bonus.cls.id);
     return EQ_EQCLASS_NONE;
-}
-
-// A pre-rewrite profile is brought over only under the WoW class it was made as (its bars, auras and worn gear were that pair's).  Before stage 4 the
-// Primary never changed, so this was a data fault; once it can, it is how a player meets every profile not brought over yet (stage 4, step 0i, TODO T40),
-// so the text says what to do.  Startup data only
-std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID)
-{
-    std::string wowClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_AZEROTH, profileWOWClassID));
-    if (eqClassID == EQ_EQCLASS_NONE)
-        return Acore::StringFormat("What you had stored for having no Secondary class from before was made as a {}. Change back to {}, drop your Secondary class there once, "
-            "and it will be brought over.", wowClassName, wowClassName);
-    std::string eqClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_NORRATH, eqClassID));
-    return Acore::StringFormat("What you had stored for {} from before was made as a {}. Change back to {}, switch to {} there once, and it will be brought over.",
-        eqClassName, wowClassName, wowClassName, eqClassName);
 }
 
 // MergedWorlds class system, stage 3b-1 (DESIGN.md 4.4 and B.5): the EverQuest side of per-class levels.  Kept beside the Norrath class handler

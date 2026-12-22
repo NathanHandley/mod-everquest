@@ -283,25 +283,14 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemPriestOfDiscordPortalCooldownSpellID = (uint32)atoi(value.c_str());
             else if (key == "ClassChangeSpellID")
                 ConfigSystemClassChangeSpellID = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraEnabled")
-                ConfigSystemClassAuraEnabled = atoi(value.c_str()) != 0;
-            // Research 36-X2 (D1741): the two spells kept from the retired class aura rows, read by name ahead of the ClassAuraSpellID prefix.  The
+            // Research 36-X2 (D1741): the two spells kept from the retired class aura rows, read by name ahead of the ClassAura prefix.  The
             // converter's new names (T411 D1) are read too, so that rename can land in either order
             else if (key == "ClassAuraSpellIDCastSpeedHelper" || key == "CastSpeedHelperSpellID")
                 ConfigSystemCastSpeedHelperSpellID = (uint32)atoi(value.c_str());
             else if (key == "ClassAuraSpellIDVahShirInstincts" || key == "RacialVahShirInstinctsSpellID")
                 ConfigSystemVahShirInstinctsSpellID = (uint32)atoi(value.c_str());
-            // The spell id table, the three numbers after it and ClassAuraEnabled above only feed the Warrior and Monk code that stays until 36-X2 B
-            else if (key.rfind("ClassAuraSpellID", 0) == 0)
-                SetClassAuraSpellIDFromConfigKey(key.substr(16), (uint32)atoi(value.c_str()));
-            else if (key == "ClassAuraMonkDoubleToTripleAttackChancePercent")
-                ConfigSystemClassAuraMonkDoubleToTripleAttackChancePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWarriorRiposteChancePercent")
-                ConfigSystemClassAuraWarriorRiposteChancePercent = (uint32)atoi(value.c_str());
-            else if (key == "ClassAuraWarriorUnrelentingAssaultStackIntervalInMS")
-                ConfigSystemClassAuraWarriorUnrelentingAssaultStackIntervalInMS = (uint32)atoi(value.c_str());
-            // Any other row of the retired class auras (research 36-X2): ignored without a log line, as the converter no longer writes them but a world
-            // converted earlier can still hold them
+            // Any other row of the retired class auras (research 36-X2): ignored without a log line.  The converter still writes ClassAuraEnabled, and a
+            // world converted earlier can hold the rest
             else if (key.rfind("ClassAura", 0) == 0)
                 continue;
             else if (key == "RainTargetHitCap")
@@ -382,8 +371,6 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemBlindWanderSpellID = (uint32)atoi(value.c_str());
             else if (key == "RoguePoisonMarkerSpellID")
                 ConfigSystemRoguePoisonMarkerSpellID = (uint32)atoi(value.c_str());
-            else if (key.rfind("InstrumentTotemCategoryID", 0) == 0)
-                SetInstrumentTotemCategoryIDFromConfigKey(key.substr(25), (uint32)atoi(value.c_str()));
             else if (key == "QuestSQLIDMin")
                 ConfigSystemQuestSQLIDMin = (uint32)atoi(value.c_str());
             else if (key == "QuestSQLIDMax")

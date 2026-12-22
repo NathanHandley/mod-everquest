@@ -64,6 +64,7 @@ struct MWProgressionSummary;
 #define EQ_AA_HAND_BUILT_RANGERS_FOCUS      64001                       // 36-X6: the four hand-built abilities (64002 Spellsword needs no code
 #define EQ_AA_HAND_BUILT_INTENSIFIED_SKYFALL 64003                      // of its own: the carrier pass puts its two auras on)
 #define EQ_AA_HAND_BUILT_SHADOW_EXCHANGE    64004
+#define EQ_AA_AREA_TAUNT                    259                         // T1308: a TAKP ability with no effect row, whose button casts two spells
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -238,6 +239,7 @@ struct EverQuestAACatalog
     uint32 RangersFocusSpellID = 0;
     uint32 IntensifiedSkyfallSpellID = 0;
     uint32 ShadowExchangeSpellID = 0;
+    uint32 AreaTauntButtonSpellID = 0;  // T1308: Area Taunt's button; 0 also when one of the two spells it casts is missing
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -383,6 +385,9 @@ private:
     uint32 HandBuiltRangersReflexSpellID = 0;
     uint32 HandBuiltRangersFocusReactivateCooldownInMS = 20000;
     uint32 HandBuiltShadowExchangeMaxDistanceInYards = 100;
+    // T1308: the two spells Area Taunt's button casts (0: the converter's combat skills are off, or a world converted before T1308)
+    uint32 AreaTauntSpellID = 0;
+    uint32 AreaTauntGuardSpellID = 0;
     void ResolveHandBuiltSpells();
     bool IsAASpellGranted(Player* player, uint32 spellID);
     void HandleRangersFocusOff(Player* player);
@@ -515,15 +520,18 @@ public:
 
     // The hand-built abilities 64001-64004 (research 36-X6, EverQuest_AltAdvancementHandBuilt.cpp).  Every entry does nothing while AA is off, and each
     // tests its own spell id first, so another spell's cast creates no AA state
-    // LoadConfigurationSystemDataFromDB: true when the row is one of theirs (AAHandBuilt*)
+    // LoadConfigurationSystemDataFromDB: true when the row is one of theirs (AAHandBuilt*, and Area Taunt's two)
     bool HandleSystemConfigRow(std::string const& key, std::string const& value);
     // An active-script ability this module handles without an effect row (MarkUnhandledAbilities)
-    static bool IsHandBuiltScriptHandled(uint16 aaID) { return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE; }
+    bool IsHandBuiltScriptHandled(uint16 aaID) const
+    {
+        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
+    }
     // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
     bool IsHandBuiltExemptSpell(uint32 spellID) const;
     // OnSpellCheckCast: an active-toggle spell cast while its aura is up turns it off, and Shadow Exchange needs a pet in reach.  True when refused (res set)
     bool HandleHandBuiltCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
-    // OnSpellCast, after the cast went through: Shadow Exchange's swap
+    // OnSpellCast, after the cast went through: Shadow Exchange's swap, and Area Taunt's two spells
     void HandleHandBuiltCast(Player* player, uint32 spellID);
     // OnAuraRemove by the player's own cancel (a right click): Ranger's Focus turns off as by a recast
     void HandleHandBuiltAuraCancel(Player* player, uint32 spellID);

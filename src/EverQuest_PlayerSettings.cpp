@@ -404,7 +404,7 @@ void EverQuestMod::SaveMoveWhileCastingForPlayer(Player* player)
         controllerData.MoveWhileCasting == true ? 1 : 0);
 }
 
-bool EverQuestMod::IsMoveWhileCastingEnabledForPlayer(Player* player)
+bool EverQuestMod::IsMoveWhileCastingEnabledForPlayer(Player const* player)
 {
     EverQuestPlayerMoveWhileCastingState* state = player->CustomData.Get<EverQuestPlayerMoveWhileCastingState>(EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING);
     if (state == nullptr)

@@ -20,6 +20,7 @@
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
+#include "MWAssault.h"
 #include "MWLinkPartnerHooks.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
@@ -174,6 +175,22 @@ static void HandleEverQuestLinkSpellWent(Player* player, SpellInfo const* spellI
     EverQuestMeta->AddCloseQuartersCooldown(player, spellInfo);
 }
 
+static void HandleEverQuestLinkPartnerCastStart(Player* player, uint32 trigger, SpellInfo const* spellInfo)
+{
+    EverQuestMeta->HandleLinkPartnerCastStart(player, trigger, spellInfo);
+}
+
+static void HandleEverQuestLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went)
+{
+    EverQuestMeta->HandleLinkPartnerCastEnd(player, spellInfo, went);
+}
+
+// T1310 C: an Assault's weapon carries its bane damage, as in the player's own hands
+static uint32 GetEverQuestAssaultWeaponBonus(uint32 weaponEntry, Unit const* target)
+{
+    return EverQuest->IsEnabled == true ? EverQuest->GetItemBaneDamage(weaponEntry, target) : 0;
+}
+
 void AddEverQuestPlayerScripts();
 void AddEverQuestWorldScripts();
 void AddEverQuestUnitScripts();
@@ -199,7 +216,6 @@ void AddEverQuestFixedPercentHealSpellScripts();
 void AddEverQuestHarmTouchSpellScripts();
 void AddEverQuestDamageShieldMarkScripts();
 void AddEverQuestIntenseHealingExhaustionScripts();
-void AddEverQuestClassAuraScripts();
 void AddEverQuestDisciplineScripts();
 void AddEverQuestRainTargetBudgetScripts();
 void AddEverQuestIntensifyingPeriodicAuraScripts();
@@ -243,7 +259,6 @@ void Addmod_everquestScripts()
     AddEverQuestHarmTouchSpellScripts();
     AddEverQuestDamageShieldMarkScripts();
     AddEverQuestIntenseHealingExhaustionScripts();
-    AddEverQuestClassAuraScripts();
     AddEverQuestDisciplineScripts();
     AddEverQuestMetaMechanicScripts();
     AddEverQuestMetaKeysPetScripts();
@@ -272,6 +287,9 @@ void Addmod_everquestScripts()
     MWLinkPartnerHooks::InstantInMelee = IsEverQuestLinkSpellInstantInMelee;
     MWLinkPartnerHooks::InMelee = IsInEverQuestLinkSpellMelee;
     MWLinkPartnerHooks::Went = HandleEverQuestLinkSpellWent;
+    MWLinkPartnerHooks::CastStart = HandleEverQuestLinkPartnerCastStart;
+    MWLinkPartnerHooks::CastEnd = HandleEverQuestLinkPartnerCastEnd;
+    MWAssault::WeaponBonusDamage = GetEverQuestAssaultWeaponBonus;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;

@@ -322,6 +322,10 @@ void EverQuestMetaMod::PriceBalance(Player* player, SpellInfo const* spellInfo)
     if (castElement == EQ_META_ELEMENT_NONE)
         return;
     EverQuestMetaPlayerState* state = GetState(player);
+    // A new cast of a spell is paid its own price, never what an earlier one was kept at for its flight
+    std::vector<EverQuestMetaBalancePayout>& payouts = state->BalancePayouts;
+    payouts.erase(std::remove_if(payouts.begin(), payouts.end(), [&](EverQuestMetaBalancePayout const& payout)
+        { return payout.IsFlight == true && payout.SpellID == spellInfo->Id; }), payouts.end());
     state->BalancePendingSpellID = spellInfo->Id;
     state->BalancePendingPercent = GetBalanceBonusPercent(player, castElement);
     state->BalancePendingAtMS = GameTime::GetGameTimeMS().count();
@@ -557,6 +561,45 @@ void EverQuestMetaMod::HandleSpellCast(Player* player, Spell* spell)
     if (IsInGameForm(player) == true)
         return;
     SpendBalance(player, spellInfo, state);
+}
+
+// The link casts its partner before HandleSpellCast has seen the trigger, and there is one pricing: the trigger spends and builds first, its price is kept
+// for a hit still on its way, and only then is the partner priced.  A partner that takes no part leaves all of it to HandleSpellCast, as without a link
+void EverQuestMetaMod::HandleLinkPartnerCastStart(Player* player, uint32 triggerSpellID, SpellInfo const* spellInfo)
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr || IsInGameForm(player) == true || HasMechanic(player, MW_META_STAT_ELEMENTAL_BALANCE) == false)
+        return;
+    if (IsBalanceSpell(spellInfo) == false || GetBalanceElement(spellInfo) == EQ_META_ELEMENT_NONE)
+        return;
+    EverQuestMetaPlayerState* state = GetState(player);
+    uint64 nowMS = GameTime::GetGameTimeMS().count();
+    SpellInfo const* triggerInfo = sSpellMgr->GetSpellInfo(triggerSpellID);
+    // Spent already when its grant is gone
+    if (triggerInfo != nullptr && state->BalancePendingSpellID == triggerSpellID && state->BalancePendingGrantElement != EQ_META_ELEMENT_NONE)
+        SpendBalance(player, triggerInfo, state);
+    uint32 triggerPercent = state->BalancePendingSpellID == triggerSpellID ? state->BalancePendingPercent : 0;
+    if (state->BalancePendingSpellID != 0 && state->BalancePendingPercent != 0 && nowMS - state->BalancePendingAtMS <= EQ_META_BALANCE_PAYOUT_WINDOW_IN_MS)
+        state->BalancePayouts.push_back({ state->BalancePendingSpellID, state->BalancePendingPercent, state->BalancePendingAtMS, EQ_META_BALANCE_PAYOUT_WINDOW_IN_MS, true });
+    PriceBalance(player, spellInfo);
+    LOG_INFO(EQ_META_LOG_CATEGORY, "Elemental Balance: link of {} ({}): trigger {} at {}%, partner {} at {}%", player->GetName(), player->GetGUID().GetCounter(),
+        triggerSpellID, triggerPercent, spellInfo->Id, state->BalancePendingPercent);
+}
+
+void EverQuestMetaMod::HandleLinkPartnerCastEnd(Player* player, SpellInfo const* spellInfo, bool went)
+{
+    if (Loaded == false || player == nullptr || spellInfo == nullptr)
+        return;
+    EverQuestMetaPlayerState* state = player->CustomData.Get<EverQuestMetaPlayerState>(EQ_PLAYER_CUSTOMDATA_METAMECH);
+    if (state == nullptr || state->BalancePendingSpellID != spellInfo->Id || IsInGameForm(player) == true)
+        return;
+    if (went == true)
+    {
+        SpendBalance(player, spellInfo, state);
+        return;
+    }
+    state->BalancePendingSpellID = 0;
+    state->BalancePendingPercent = 0;
+    state->BalancePendingGrantElement = EQ_META_ELEMENT_NONE;
 }
 
 void EverQuestMetaMod::HandleSpellCastCancel(Player* player, Spell* spell)

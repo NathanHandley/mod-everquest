@@ -16,7 +16,8 @@
 
 // EverQuest combat skills (MWDevNotes research 38, row 38-B): the skill value from TAKP's cap table, the pressed skills (Round Kick, Tiger Claw, Eagle Strike,
 // Dragon Punch, Flying Kick, Disarm, and Hard Kick's refusal), and the item focus exclusion.  The spells, their damage and their cooldowns are the converter's
-// (38-T): nothing here adds to a hit except the optional Flying Kick floor.  Every balance number comes from systemconfigs or the cap table
+// (38-T): nothing here adds to a hit except the next-skill disciplines (38-D) and the optional Flying Kick floor.  Every balance number comes from systemconfigs,
+// the cap table or a discipline's spell
 
 #include "Chat.h"
 #include "Creature.h"
@@ -275,17 +276,18 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     return false;
 }
 
-// Which combat skill stuns may land.  Dragon Punch stuns only under Silentfist in TAKP (special_attacks.cpp TryBashKickStun), which nothing detects until 38-D, so it
-// never stuns here yet.  Hard Kick (EverQuest Kick, row 38-K) stuns only for a Warrior of 55 or more, as TAKP's.  Here that is a Warrior seat (Primary, Secondary
-// or Bonus), or a WoW Primary whose class map base is Warrior, as for the skill value, whose level, read as the skill cap lookup reads it
-// (GetEQSkillLevelForEQClass), is at least EQ_KICKSTUN_WARRIOR_MIN_LEVEL, whatever the character's other classes.  As for the caps: under mentorship the seat's own
-// level counts, not the played level.  No creature or pet casts Hard Kick, so any other caster gets no stun
+// Which combat skill stuns may land.  Dragon Punch stuns only under Silentfist, as in TAKP (special_attacks.cpp TryBashKickStun): the punch that spends the
+// discipline still has it on, as a hit's auras come before its damage.  No caster (at spell load) is no Silentfist.  Hard Kick (EverQuest Kick, row 38-K) stuns only
+// for a Warrior of 55 or more, as TAKP's.  Here that is a Warrior seat (Primary, Secondary or Bonus), or a WoW Primary whose class map base is Warrior, as for the
+// skill value, whose level, read as the skill cap lookup reads it (GetEQSkillLevelForEQClass), is at least EQ_KICKSTUN_WARRIOR_MIN_LEVEL, whatever the character's
+// other classes.  As for the caps: under mentorship the seat's own level counts, not the played level.  No creature or pet casts Hard Kick, so any other caster gets
+// no stun
 bool EverQuestMod::IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill)
 {
     switch (eqSkill)
     {
         case EQ_SKILL_ID_DRAGON_PUNCH:
-            return false;
+            return caster != nullptr && caster->IsPlayer() == true && GetActiveDisciplineSkill(caster->ToPlayer(), EQ_SKILL_ID_DRAGON_PUNCH) != nullptr;
         case EQ_SKILL_ID_KICK:
         {
             if (caster == nullptr || caster->IsPlayer() == false)
@@ -340,7 +342,8 @@ uint32 EverQuestMod::GetEQCombatSkillStunEffectMaskToStrip(SpellInfo const* spel
 }
 
 // At spell load (the module's spell data is already loaded): Dragon Punch carries Bash's stun with Bash Forbearance as its exclude target aura, which would refuse
-// the whole punch on a target a Bash stunned.  Its stun never lands here (IsEQCombatSkillStunAllowed), so the refusal goes (plan Q3).  Also counts what the O-278
+// the whole punch on a target a Bash stunned.  Its stun lands only under Silentfist, and never on a target holding Forbearance (IsEQCombatSkillStunBlockedOnTarget),
+// so the refusal goes (plan Q3).  Also counts what the O-278
 // item focus switch covers
 void EverQuestMod::PrepareEQCombatSkillSpellInfoOnLoad(SpellInfo* spellInfo)
 {
@@ -429,7 +432,8 @@ void EverQuestMod::ApplyCombatSkillDisarmMeleeDamageCut(Unit* attacker, WeaponAt
     damage = cutDamage;
 }
 
-// A combat skill's direct damage, before armor and crits (ModifySpellDamageTaken): the optional Flying Kick floor, then the "Monk attack landed" call
+// A combat skill's direct damage, before armor and crits (ModifySpellDamageTaken): a next-skill discipline's percent (38-D), the optional Flying Kick floor, Dragon
+// Punch's AA, then the "Monk attack landed" call.  Only an attack that landed gets here, so a missed, dodged, parried or blocked one keeps the discipline
 void EverQuestMod::ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo)
 {
     if (attacker == nullptr || target == nullptr || spellInfo == nullptr || attacker->IsPlayer() == false)
@@ -437,6 +441,16 @@ void EverQuestMod::ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker
     uint16 eqSkill = GetEQSkillForSpell(spellInfo->Id);
     if (IsEQMonkAttackSkill(eqSkill) == false)
         return;
+
+    // Thunderkick, Ashenhand and Silentfist (research 38 D3830-D3832): the percent goes on before the floor, as TAKP's does (zone/attack.cpp CalcMeleeDamage)
+    EverQuestDisciplineSkill const* disciplineSkill = damage > 0 ? GetActiveDisciplineSkill(attacker->ToPlayer(), eqSkill) : nullptr;
+    if (disciplineSkill != nullptr)
+    {
+        int32 baseDamage = damage;
+        damage = int32(std::min<int64>(int64(damage) + (int64(damage) * disciplineSkill->Percent) / 100, std::numeric_limits<int32>::max()));
+        LOG_DEBUG("module.EverQuest", "EQDiscipline Spent player {} target {} discipline {} skill {} percent {} damage {} -> {}", attacker->GetGUID().GetCounter(),
+            target->GetGUID().GetCounter(), disciplineSkill->SpellID, eqSkill, disciplineSkill->Percent, baseDamage, damage);
+    }
 
     // TAKP's Flying Kick floor, level * 4/5 in EQ base units, scaled onto the spell's own damage line by its EQ base (off unless systemconfigs turns it on)
     if (eqSkill == EQ_SKILL_ID_FLYING_KICK && ConfigSystemCombatSkillFlyingKickLevelFloorEnabled == true && damage > 0)
@@ -467,11 +481,15 @@ void EverQuestMod::ApplyCombatSkillSpellDamageRules(Unit* target, Unit* attacker
             damage += int32((int64(damage) * dragonPunchPercent) / 100);
     }
 
+    // The attack has its bonus, so the discipline goes.  Before the call below, so an attack repeated from there never gets it again
+    if (disciplineSkill != nullptr)
+        attacker->RemoveAurasDueToSpell(disciplineSkill->SpellID);
+
     if (damage > 0)
         OnEQMonkAttackLanded(attacker->ToPlayer(), target, eqSkill);
 }
 
-// A Monk attack landed (TAKP's damage > 0).  Empty in 38-B: 38-D (the next-skill disciplines) and 34-A5 (Dragon Punch's AA, Technique of Master Wu) act here
+// A Monk attack landed (TAKP's damage > 0): 34-A5's Dragon Punch AA, and Technique of Master Wu's place.  A next-skill discipline is spent by now
 void EverQuestMod::OnEQMonkAttackLanded(Player* player, Unit* target, uint16 eqSkill)
 {
     // 34-A5 group C: Dragon Punch's AA knocks a non-boss target back
@@ -577,20 +595,16 @@ bool EverQuestMod::IsInEQModuleSwing(Unit* unit)
     return state != nullptr && state->InModuleSwing == true;
 }
 
-// Research 38 D3833 and D3834: 38-D's riposte disciplines (Furious, Whirlwind, Counterattack) and Kinesthetics force these rolls to 100% (the off hand
-// regardless of the 150 rule).  False until 38-D fills them
+// Research 38 D3833 and D3834: the riposte disciplines (Furious, Whirlwind, Counterattack) and Kinesthetics force these rolls to 100% (the off hand
+// regardless of the 150 rule), with or without the Riposte or Double Attack spell.  Never in another game's form (GetActiveDisciplineSkill)
 bool EverQuestMod::IsEQRiposteForced(Player* player)
 {
-    if (player == nullptr)
-        return false;
-    return false;
+    return GetActiveDisciplineSkill(player, EQ_SKILL_ID_RIPOSTE) != nullptr;
 }
 
 bool EverQuestMod::IsEQDoubleAttackForced(Player* player)
 {
-    if (player == nullptr)
-        return false;
-    return false;
+    return GetActiveDisciplineSkill(player, EQ_SKILL_ID_DOUBLE_ATTACK) != nullptr;
 }
 
 // Block Body and Riposte are refused as the core refuses a dodge, parry or block (Unit::RollMeleeOutcomeAgainst, "cant dodge/parry/block while casting
@@ -707,8 +721,7 @@ void EverQuestMod::HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim
             outcome = MELEE_HIT_BLOCK;
             mwOutcomeFlags |= MW_MELEE_OUTCOME_FULL_BLOCK;
         }
-        // 38-P D3843a, N4 until 36-X2 B: no riposte over a rolled block (a forced Paladin full block, or a WoW shield block, stands).  36-X2 B deletes
-        else if (outcome != MELEE_HIT_BLOCK && RollEQRiposte(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
+        else if (RollEQRiposte(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
         {
             outcome = MELEE_HIT_PARRY;
             mwOutcomeFlags |= MW_MELEE_OUTCOME_NO_PARRY_HASTE;

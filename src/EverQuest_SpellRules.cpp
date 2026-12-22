@@ -191,9 +191,17 @@ void EverQuestMod::ShadowStepPlayer(Player* player)
         player->NearTeleportTo(x, y, z, player->GetOrientation());
 }
 
-void EverQuestMod::ReclaimPetForPlayer(Player* player)
+void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo)
 {
-    Pet* pet = player->GetPet();
+    // 24-P6: the pet the spell means, the casting class's own even when another class's pet is focused (GetPetForSpell; key 0: GetPet())
+    Pet* pet = player->GetPetForSpell(spellInfo);
+    // The caster's own pet of no class (a sourceless pet spell's) is still taken when the casting class has none out; another class's never is
+    if (pet == nullptr)
+    {
+        Pet* focusedPet = player->GetPet();
+        if (focusedPet != nullptr && player->BucketForMinion(focusedPet) == MW_PET_BUCKET_CHARACTER)
+            pet = focusedPet;
+    }
     if (pet == nullptr || pet->IsAlive() == false || pet->getPetType() != SUMMON_PET)
         return;
 
@@ -1273,11 +1281,13 @@ void EverQuestMod::LogQuietSpellCheck(Player* player, uint32 spellID, char const
 }
 
 // quiet: a dry check (CoH-Q3), the same answer with no chat line
-SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster, bool quiet)
+SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster, SpellInfo const* spellInfo, bool quiet)
 {
     if (caster == nullptr)
         return SPELL_FAILED_DONT_REPORT;
-    Guardian* pet = caster->GetGuardianPet();
+    // 24-P6 EQ-b: a player's is the pet the spell's TARGET_UNIT_PET teleports, the casting class's own even when another class's pet is focused
+    // (GetGuardianPetForSpell; key 0: GetGuardianPet())
+    Guardian* pet = caster->IsPlayer() == true ? caster->ToPlayer()->GetGuardianPetForSpell(spellInfo) : caster->GetGuardianPet();
     if (pet == nullptr || pet->IsAlive() == false)
         return SPELL_FAILED_NO_PET;
     if (pet->GetThreatMgr().IsThreateningAnyone() == true)
@@ -1488,140 +1498,6 @@ void EverQuestMod::CancelBardSongsOnPvPSilenceAuraApply(Unit* target, Aura* aura
     }
     if (oldestSongSpellID != 0)
         targetPlayer->RemoveAurasDueToSpell(oldestSongSpellID);
-}
-
-void EverQuestMod::SetInstrumentTotemCategoryIDFromConfigKey(const string& instrumentTypeName, uint32 totemCategoryID)
-{
-    if (instrumentTypeName == "Wind")
-        ConfigSystemInstrumentTotemCategoryIDWind = totemCategoryID;
-    else if (instrumentTypeName == "String")
-        ConfigSystemInstrumentTotemCategoryIDString = totemCategoryID;
-    else if (instrumentTypeName == "Brass")
-        ConfigSystemInstrumentTotemCategoryIDBrass = totemCategoryID;
-    else if (instrumentTypeName == "Percussion")
-        ConfigSystemInstrumentTotemCategoryIDPercussion = totemCategoryID;
-    else if (instrumentTypeName == "All")
-        ConfigSystemInstrumentTotemCategoryIDAll = totemCategoryID;
-    else
-        LOG_ERROR("module.EverQuest", "EverQuest: Unknown instrument type '{}' in mod_everquest_systemconfigs", instrumentTypeName);
-}
-
-// The instrument types an item plays, or 0 when it is not an instrument.  Only the instrument categories count, since tradeskill tools carry a totem category too
-uint8 EverQuestMod::GetInstrumentMaskForItem(Item* item)
-{
-    if (item == nullptr)
-        return 0;
-    ItemTemplate const* itemTemplate = item->GetTemplate();
-    if (itemTemplate == nullptr || itemTemplate->TotemCategory == 0)
-        return 0;
-    uint32 totemCategoryID = itemTemplate->TotemCategory;
-    if (totemCategoryID == ConfigSystemInstrumentTotemCategoryIDAll)
-        return EQ_BARDINSTRUMENTMASK_ALL;
-    if (totemCategoryID == ConfigSystemInstrumentTotemCategoryIDWind)
-        return EQ_BARDINSTRUMENTMASK_WIND;
-    if (totemCategoryID == ConfigSystemInstrumentTotemCategoryIDString)
-        return EQ_BARDINSTRUMENTMASK_STRING;
-    if (totemCategoryID == ConfigSystemInstrumentTotemCategoryIDBrass)
-        return EQ_BARDINSTRUMENTMASK_BRASS;
-    if (totemCategoryID == ConfigSystemInstrumentTotemCategoryIDPercussion)
-        return EQ_BARDINSTRUMENTMASK_PERCUSSION;
-    return 0;
-}
-
-// The instrument types a bard may play while an instrument sits in the ranged slot: its own type plus those of any instrument held in either hand.
-// 0 means no instrument is in the ranged slot, so nothing is restricted
-uint8 EverQuestMod::GetRangedSlotRestrictedInstrumentMaskForPlayer(Player* player)
-{
-    if (player == nullptr)
-        return 0;
-    uint8 allowedInstrumentMask = GetInstrumentMaskForItem(player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED));
-    if (allowedInstrumentMask == 0)
-        return 0;
-    allowedInstrumentMask |= GetInstrumentMaskForItem(player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND));
-    allowedInstrumentMask |= GetInstrumentMaskForItem(player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND));
-    return allowedInstrumentMask;
-}
-
-bool EverQuestMod::IsBardSongPlayableWithInstrumentMask(uint32 spellID, uint8 allowedInstrumentMask)
-{
-    if (allowedInstrumentMask == 0 || allowedInstrumentMask == EQ_BARDINSTRUMENTMASK_ALL)
-        return true;
-
-    // Sung songs use no instrument, so any instrument leaves them alone
-    switch (GetSpellDataForSpellID(spellID).FocusBoostType)
-    {
-        case EQ_SPELLFOCUSBOOSTTYPE_BARDWIND:       return (allowedInstrumentMask & EQ_BARDINSTRUMENTMASK_WIND) != 0;
-        case EQ_SPELLFOCUSBOOSTTYPE_BARDSTRINGED:   return (allowedInstrumentMask & EQ_BARDINSTRUMENTMASK_STRING) != 0;
-        case EQ_SPELLFOCUSBOOSTTYPE_BARDBRASS:      return (allowedInstrumentMask & EQ_BARDINSTRUMENTMASK_BRASS) != 0;
-        case EQ_SPELLFOCUSBOOSTTYPE_BARDPERCUSSION: return (allowedInstrumentMask & EQ_BARDINSTRUMENTMASK_PERCUSSION) != 0;
-        default:                                    return true;
-    }
-}
-
-bool EverQuestMod::IsBardSongBlockedByRangedSlotInstrumentForPlayer(Player* player, uint32 spellID)
-{
-    return IsBardSongPlayableWithInstrumentMask(spellID, GetRangedSlotRestrictedInstrumentMaskForPlayer(player)) == false;
-}
-
-// A bard with an instrument in the ranged slot only plays songs of that instrument type, of an instrument held in hand, or sung ones
-bool EverQuestMod::HandleBardSongRangedSlotInstrumentOnCheckCast(Player* player, Spell* spell, SpellCastResult& result)
-{
-    if (player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr)
-        return false;
-    uint8 allowedInstrumentMask = GetRangedSlotRestrictedInstrumentMaskForPlayer(player);
-    if (allowedInstrumentMask == 0)
-        return false;
-    uint32 spellID = spell->GetSpellInfo()->Id;
-
-    // A running song is always held to the rule.  A song with nothing to keep running (Denon's Dissension) is only stopped as the bard's own cast, since the pulses
-    // of a running song and the spells an item casts carry an instrument type too
-    if (IsSpellAnEQBardSong(spellID) == false && (spell->IsTriggered() == true || spell->m_CastItem != nullptr))
-        return false;
-    if (IsBardSongPlayableWithInstrumentMask(spellID, allowedInstrumentMask) == true)
-        return false;
-
-    if (spell->IsMWDryCheck() == true) // CoH-Q3
-        LogQuietSpellCheck(player, spellID, "the instrument in the ranged slot allows only songs of its own type, of an instrument in hand, and sung ones");
-    else
-        ChatHandler(player->GetSession()).PSendSysMessage("The instrument in your ranged slot only lets you play songs of its own instrument type, of an instrument in your hands, and sung ones.");
-    // CUSTOM_ERROR with custom id 0, not DONT_REPORT: the client clears its start recovery lockout for every reason but DONT_REPORT, and id 0 has no client text
-    // (never add SPELL_FAILED_CUSTOM_ERROR_0 to GlobalStrings.lua), so the chat line stays the only message.  A song's triggered pulses still go back quiet (the core
-    // turns a TRIGGERED_DONT_REPORT_CAST_ERROR cast's result into DONT_REPORT)
-    result = SPELL_FAILED_CUSTOM_ERROR;
-    return true;
-}
-
-bool EverQuestBardSongInstrumentRecheckEvent::Execute(uint64 /*eventTime*/, uint32 /*diff*/)
-{
-    if (Owner->IsInWorld() == true)
-        EverQuest->CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(Owner);
-    return true;
-}
-
-// Ends every running song the instruments in the ranged slot and hands do not allow
-void EverQuestMod::CancelBardSongsBlockedByRangedSlotInstrumentForPlayer(Player* player)
-{
-    uint8 allowedInstrumentMask = GetRangedSlotRestrictedInstrumentMaskForPlayer(player);
-    if (allowedInstrumentMask == 0 || allowedInstrumentMask == EQ_BARDINSTRUMENTMASK_ALL)
-        return;
-
-    // Removing an aura invalidates the aura map iterators, so the songs get identified before any of them are taken off
-    vector<uint32> blockedSongSpellIDs;
-    for (auto const& ownedAuraIter : player->GetOwnedAuras())
-    {
-        if (IsSpellAnEQBardSong(ownedAuraIter.first) == false)
-            continue;
-        if (IsBardSongPlayableWithInstrumentMask(ownedAuraIter.first, allowedInstrumentMask) == true)
-            continue;
-        if (std::find(blockedSongSpellIDs.begin(), blockedSongSpellIDs.end(), ownedAuraIter.first) == blockedSongSpellIDs.end())
-            blockedSongSpellIDs.push_back(ownedAuraIter.first);
-    }
-    if (blockedSongSpellIDs.empty() == true)
-        return;
-    for (uint32 blockedSongSpellID : blockedSongSpellIDs)
-        player->RemoveAurasDueToSpell(blockedSongSpellID);
-    if (player->IsInWorld() == true)
-        ChatHandler(player->GetSession()).PSendSysMessage("The instrument in your ranged slot ends your songs that it and the instruments in your hands cannot play.");
 }
 
 uint32 EverQuestMod::GetEQCharmEffectMask(SpellInfo const* spellInfo)

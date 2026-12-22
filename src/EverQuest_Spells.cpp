@@ -36,6 +36,7 @@
 #include "LFGMgr.h"
 #include "LootMgr.h"
 #include "Mail.h"
+#include "MWAbilityLink.h"
 #include "MWClasses.h"
 #include "MWMetaMgr.h"
 #include "Pet.h"
@@ -193,6 +194,7 @@ void EverQuestMod::LoadSpellData()
                 case EQ_SKILL_ID_KICK:
                 case EQ_SKILL_ID_ROUND_KICK:
                 case EQ_SKILL_ID_TIGER_CLAW:
+                case EQ_SKILL_ID_TAUNT:
                     CombatSkillButtonSpellIDsByEQSkill[everQuestSpell.EQSkill] = everQuestSpell.SpellID;
                     break;
                 default:
@@ -523,6 +525,20 @@ bool EverQuestMod::IsMovementCastSnareSpell(uint32 spellID)
     return IsMovementCastSpell(spellID);
 }
 
+bool EverQuestMod::IsMovementCastInProgress(Spell const* spell)
+{
+    // An Ability Link's joint cast (29-L C4b, PLAN-29L 2.17: movement follows the two spells) runs as the trigger's own Spell, so its partner counts
+    // too when it has a cast time of its own.  An instant trigger cast for the joint time does not count by itself: alone it has no cast to break
+    // or slow.  The move cancel, the jump cancel and the casting slow all ask here
+    if (spell == nullptr)
+        return false;
+    if (IsMovementCastSpell(spell->GetSpellInfo()->Id) == true && MWAbilityLink::IsStretchedInstant(spell) == false)
+        return true;
+    uint32 partnerCastMs = 0;
+    SpellInfo const* partner = MWAbilityLink::GetJointPartner(spell, &partnerCastMs);
+    return partner != nullptr && partnerCastMs > 0 && IsMovementCastSpell(partner->Id) == true;
+}
+
 Spell* EverQuestMod::GetActiveMovementCastSpellForPlayer(Player* player)
 {
     if (player == nullptr || MovementCastSnareSpellIDs.empty() == true)
@@ -532,7 +548,7 @@ Spell* EverQuestMod::GetActiveMovementCastSpellForPlayer(Player* player)
         return nullptr;
     if (spell->IsTriggered() == true || spell->IsAutoRepeat() == true || spell->IsNextMeleeSwingSpell() == true)
         return nullptr;
-    if (IsMovementCastSpell(spell->GetSpellInfo()->Id) == false)
+    if (IsMovementCastInProgress(spell) == false)
         return nullptr;
     return spell;
 }
@@ -583,7 +599,7 @@ void EverQuestMod::ApplyMovementCastSnareForPlayer(Player* player, Spell* spell)
         return;
     if (player->isMoving() == false)
         return;
-    if (IsMovementCastSnareSpell(spell->GetSpellInfo()->Id) == false)
+    if (ConfigSpellMovementCastSnareEnabled == false || ConfigSystemMovementCastSnareSpellID == 0 || IsMovementCastInProgress(spell) == false)
         return;
     if (player->HasAura(ConfigSystemMovementCastSnareSpellID) == true)
         return;
@@ -635,7 +651,7 @@ void EverQuestMod::UpdateMovementCastSnareForPlayer(Player* player)
     if (player->HasAura(ConfigSystemMovementCastSnareSpellID) == false)
         return;
     Spell* spell = player->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-    if (spell != nullptr && spell->getState() == SPELL_STATE_PREPARING && IsMovementCastSnareSpell(spell->GetSpellInfo()->Id) == true)
+    if (spell != nullptr && spell->getState() == SPELL_STATE_PREPARING && ConfigSpellMovementCastSnareEnabled == true && IsMovementCastInProgress(spell) == true)
         return;
     player->RemoveAurasDueToSpell(ConfigSystemMovementCastSnareSpellID);
 }
