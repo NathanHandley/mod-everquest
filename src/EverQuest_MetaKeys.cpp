@@ -23,8 +23,8 @@
 
 static thread_local uint32 OpenScopes = 0;
 
-EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; }
-EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; }
+EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; MWMetaPetKeys::HoldRedirect(true); } // 76 sits in the core: it leaves this damage too
+EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; MWMetaPetKeys::HoldRedirect(false); }
 bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaPetKeys::IsRedirecting() == true; } // 76 deals its damage in the core
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
