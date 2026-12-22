@@ -359,6 +359,31 @@ void EverQuestMod::WriteSecondaryClassMirrorForPlayer(Player* player)
         player->GetGUID().GetCounter(), eqClassID, eqClassID, controllerData->SecondaryExpPool, eqClassID, eqClassID);
 }
 
+// MW-DEV 18.27 old profiles: a class with no profile can still have worn items stored for it: the old Secondary Class Equipment window took gear for a class
+// that was never played, and the old switch put it on when the class was first taken up.  Only the items come over; the class is as new as it was.  False
+// when nothing is stored
+static bool PrepareLegacyStoredItemsImport(uint32 playerGUIDCounter, uint8 eqClassID, MWClassImport& importOut)
+{
+    QueryResult result = CharacterDatabase.Query("SELECT `class`, `bag`, `slot`, `item` FROM `mod_everquest_character_class_inventory` WHERE `guid` = {} AND `eqclass` = {} ORDER BY `bag`, `slot`", playerGUIDCounter, uint32(eqClassID));
+    if (!result)
+        return false;
+    importOut.itemsOnly = true;
+    importOut.pairPrimary = MWClassId(MW_WORLD_AZEROTH, result->Fetch()[0].Get<uint8>());
+    importOut.source = fmt::format("worn items stored for eqclass {} {}, which has no legacy profile (WoW class {})", uint32(eqClassID),
+        eqClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(eqClassID), uint32(importOut.pairPrimary.id));
+    do
+    {
+        Field* fields = result->Fetch();
+        MWClassImportItem row;
+        row.bag = fields[1].Get<uint32>();
+        row.slot = fields[2].Get<uint8>();
+        row.item = fields[3].Get<uint32>();
+        importOut.items.push_back(row);
+    } while (result->NextRow());
+    LOG_INFO("module.EverQuest", "EverQuestMod player guid {} has {} {} to bring over", playerGUIDCounter, uint32(importOut.items.size()), importOut.source);
+    return true;
+}
+
 // The legacy import (stage 3a-3, DESIGN.md B.0 and B.4), the Norrath world handler's PrepareClassImport: the core asks it for a class about to be the
 // Primary or the Secondary whose profile may still be brought over (cls unset: having no Secondary, the legacy "None" profile, eqclass 0).
 // Its pre-rewrite profile is its mod_everquest_characters row and the mod_everquest_character_class_* rows of the same eqclass, which are only read
@@ -383,7 +408,7 @@ bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId c
     uint32 playerGUIDCounter = player->GetGUID().GetCounter();
     QueryResult characterResult = CharacterDatabase.Query("SELECT `class`, `level`, `xp` FROM `mod_everquest_characters` WHERE `guid` = {} AND `eqclass` = {}", playerGUIDCounter, uint32(eqClassID));
     if (!characterResult)
-        return false;
+        return PrepareLegacyStoredItemsImport(playerGUIDCounter, eqClassID, importOut);
     Field* characterFields = characterResult->Fetch();
     uint8 profileWOWClassID = characterFields[0].Get<uint8>();
     importOut.source = fmt::format("legacy profile eqclass {} {} (mod_everquest_characters, WoW class {})", uint32(eqClassID),
