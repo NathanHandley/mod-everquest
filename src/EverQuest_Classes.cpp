@@ -359,19 +359,16 @@ void EverQuestMod::WriteSecondaryClassMirrorForPlayer(Player* player)
         player->GetGUID().GetCounter(), eqClassID, eqClassID, controllerData->SecondaryExpPool, eqClassID, eqClassID);
 }
 
-// The legacy import (stage 3a-3, DESIGN.md B.0 and B.4), the Norrath world handler's PrepareClassImport: the core asks it only for a Secondary
-// with no import mark and no row in a new parked or combination table (cls unset: having no Secondary, the legacy "None" profile, eqclass 0).
+// The legacy import (stage 3a-3, DESIGN.md B.0 and B.4), the Norrath world handler's PrepareClassImport: the core asks it for a class about to be the
+// Primary or the Secondary whose profile may still be brought over (cls unset: having no Secondary, the legacy "None" profile, eqclass 0).
 // Its pre-rewrite profile is its mod_everquest_characters row and the mod_everquest_character_class_* rows of the same eqclass, which are only read
 // here (they stay as they are for the migration, TODO T1).  What comes over: the spells and skills the EQ class owns (the core's ownership; none
 // for None), the action bars, the auras and the worn item rows (the core checks every item), and the row's level and experience.  What stays
 // behind, by DESIGN.md B.4: the profile's WoW-class spells, talents, glyphs, quest log and history, pets, and the death-held talent level.
-// The profile's bars, auras and gear were its combination's (its WoW class, the EQ class), so they are only brought over under that WoW class
-// as the Primary: under another, the switch is refused.  Blocking reads on the player's map thread (a GM command's on the world thread).
-// MW-DEV stage 5b (chunk 5b.2, research 10 section 7.6, D77): the engine also asks it of a class about to be taken as the Primary (Player::
-// _IsClassImportWaiting): "true" (a profile is pending, with or without a refusal) keeps that class from being the Primary until it is brought over as a
-// Secondary.  Under a Norrath Primary every profile is "made under another Primary" (primary is not of Azeroth): refused with the text that says to
-// change back to the WoW class it was made as (TODO T40 and T63 item 9 grow by this case)
-bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId primary, MWClassId cls, MWClassImport& importOut, std::string& refusalOut)
+// The profile's bars, auras and gear were its combination's (its WoW class, the EQ class).  MW-DEV 18.27 old profiles (PLAN-1827-OLD): that WoW class is
+// named to the core (pairPrimary), which keeps them with that pair whatever the Primary is now; before it, another Primary than that one was refused, so
+// a changed Primary shut every old profile of the character.  Blocking reads on the player's map thread (a GM command's on the world thread)
+bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId cls, MWClassImport& importOut)
 {
     if (IsEnabled == false || player == nullptr)
         return false;
@@ -392,15 +389,7 @@ bool EverQuestMod::PrepareLegacyClassImportForPlayer(Player* player, MWClassId p
     importOut.source = fmt::format("legacy profile eqclass {} {} (mod_everquest_characters, WoW class {})", uint32(eqClassID),
         eqClassID == EQ_EQCLASS_NONE ? std::string("None") : GetEQClassStringFromID(eqClassID), uint32(profileWOWClassID));
 
-    if (primary.world != MW_WORLD_AZEROTH || primary.id != profileWOWClassID)
-    {
-        // Its bars, auras and worn gear were that pair's, so it comes over only under that Primary.  Once a Primary can change (stage 4) this is a
-        // state a player meets in play, so the text says what to do and the log line is not an error
-        LOG_INFO("module.EverQuest", "EverQuestMod player {} (guid {}) has a {} made under WoW class {}, but its Primary class is ({}, {}); it is not brought over",
-            player->GetName(), playerGUIDCounter, importOut.source, uint32(profileWOWClassID), uint32(primary.world), uint32(primary.id));
-        refusalOut = GetLegacyProfileOtherPrimaryRefusal(eqClassID, profileWOWClassID);
-        return true;
-    }
+    importOut.pairPrimary = MWClassId(MW_WORLD_AZEROTH, profileWOWClassID);
 
     if (eqClassID != EQ_EQCLASS_NONE)
     {
