@@ -25,6 +25,7 @@
 #include "Log.h"
 #include "MWAbilityLink.h"
 #include "MWClasses.h"
+#include "MWMetaMelee.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "ObjectAccessor.h"
@@ -712,7 +713,7 @@ void EverQuestMod::HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim
     if (attacker->IsPlayer() == false && victim->IsPlayer() == false)
         return;
 
-    if (victim->IsPlayer() == true)
+    if (victim->IsPlayer() == true && MWMetaMelee::IsCarefulHit(attacker, nullptr, attType) == false) // T1314, Meta 68 Careful Strikes: no avoiding it
     {
         Player* holder = victim->ToPlayer();
         // Either replaces any rolled outcome (D3822a); the core never offers an evade
@@ -744,7 +745,7 @@ SpellMissInfo EverQuestMod::HandleCombatSkillsOnSpellHitResult(Spell* spell, Uni
     if (spellInfo == nullptr || spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE || spellInfo->IsPositive() == true)
         return missCondition;
     Unit* caster = spell->GetCaster() != nullptr ? spell->GetCaster()->ToUnit() : nullptr;
-    if (caster == nullptr || caster == target)
+    if (caster == nullptr || caster == target || MWMetaMelee::IsCarefulAbility(caster, spellInfo) == true) // T1314, Meta 68 Careful Strikes: no avoiding it
         return missCondition;
     Player* holder = target->ToPlayer();
     if (RollEQBlockBody(holder, caster, true, spellInfo->Id, uint32(missCondition)) == true)
