@@ -18,6 +18,7 @@
 
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest.h"
+#include "EverQuest_MetaKeys.h"
 #include "Chat.h"
 #include "GameTime.h"
 #include "Log.h"
@@ -57,7 +58,15 @@ static MWMetaStat GetStatForRowName(std::string const& name)
         { "ElementalBalance", MW_META_STAT_ELEMENTAL_BALANCE }, { "InstableCompanion", MW_META_STAT_UNSTABLE_COMPANION },
         { "RetributiveBlock", MW_META_STAT_RETRIBUTIVE_BLOCK }, { "LuckyStrike", MW_META_STAT_LUCKY_STRIKE },
         { "CloseQuarters", MW_META_STAT_CLOSE_QUARTERS_CASTING }, { "LingeringWounds", MW_META_STAT_LINGERING_WOUNDS },
-        { "DesperateCasting", MW_META_STAT_DESPERATE_CASTING }
+        { "DesperateCasting", MW_META_STAT_DESPERATE_CASTING },
+        // T1314 (EverQuest_MetaKeys.h).  68's constant keeps the node's first name
+        { "BloodPact", MW_META_STAT_BLOOD_PACT }, { "FocusedCommander", MW_META_STAT_FOCUSED_COMMANDER },
+        { "RecklessSwings", MW_META_STAT_RECKLESS_SWINGS }, { "ChannelersFocus", MW_META_STAT_CHANNELERS_FOCUS },
+        { "CarefulStrikes", MW_META_STAT_LOCK_IN }, { "MindfulSteps", MW_META_STAT_MINDFUL_STEPS },
+        { "AstralOscillation", MW_META_STAT_ASTRAL_OSCILLATION }, { "SpreadingMisery", MW_META_STAT_SPREADING_MISERY },
+        { "Puppetmaster", MW_META_STAT_PUPPETMASTER }, { "ProtectiveInheritance", MW_META_STAT_PROTECTIVE_INHERITANCE },
+        { "AllForOthers", MW_META_STAT_ALL_FOR_OTHERS }, { "LifeSplash", MW_META_STAT_LIFE_SPLASH },
+        { "ExchangeSuffering", MW_META_STAT_EXCHANGE_SUFFERING }, { "IdentitySymbiosis", MW_META_STAT_IDENTITY_SYMBIOSIS }
     };
     for (auto const& prefix : prefixes)
         if (name.compare(0, strlen(prefix.first), prefix.first) == 0)
@@ -145,6 +154,7 @@ void EverQuestMetaMod::FillRegistry()
         bool isSpellID = name.size() > 7 && name.compare(name.size() - 7, 7, "SpellId") == 0;
         if (isSpellID == true && value > 0)
             MWMetaMechanics::AddMechanicSpell(uint32(value), uint8(stat));
+        EverQuestMetaKeys::LoadRow(name, value);
 
         uint32 number = value > 0 ? uint32(value) : 0;
         if (name == "ElementalBalanceDamagePercentPerStack") BalanceDamagePercentPerStack = number;
@@ -202,6 +212,7 @@ void EverQuestMetaMod::AddDerivedAuraSpellIDs(std::unordered_set<uint32>& spellI
     for (uint32 spellID : { RetributiveCarrierSpellID, LuckyStrikeCarrierSpellID, LuckyStrikeReadySpellID, CloseQuartersCarrierSpellID, DesperateMarkerSpellID })
         if (spellID != 0)
             spellIDs.insert(spellID);
+    EverQuestMetaKeys::AddDerivedAuraSpellIDs(spellIDs);
 }
 
 void EverQuestMetaMod::SetDerivedAura(Player* player, uint32 spellID, bool shouldHave)
@@ -841,6 +852,7 @@ void EverQuestMetaMod::BuildStateLines(Player* player, std::vector<std::string>&
         lines.push_back(Acore::StringFormat("Lucky Strike ready {}, next in {} ms", player->HasAura(LuckyStrikeReadySpellID) == true ? "yes" : "no",
             state->LuckyStrikeReadyAtMS > nowMS ? state->LuckyStrikeReadyAtMS - nowMS : 0));
     }
+    EverQuestMetaKeys::BuildStateLines(player, lines);
 }
 
 // The carriers' scripts (spell_script_names rows the converter writes from each template's AttachedAuraScriptName)

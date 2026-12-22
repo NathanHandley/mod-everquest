@@ -151,6 +151,19 @@ public:
         return EverQuest->PrepareLegacyClassImportForPlayer(player, primary, cls, import, refusal);
     }
 
+    // MW-DEV T1290 (the Meta Points of progress achievements): the highest level of any EverQuest class held, with those that have only their
+    // mod_everquest_characters profile (never seated since the class records).  One query, once per login at most.  A row of no class (0) doesn't count
+    uint8 GetHighestHeldClassLevel(Player* player) const override
+    {
+        uint8 highest = 0;
+        if (EverQuest->IsEnabled == false)
+            return highest;
+        for (auto const& levelPair : EverQuest->GetClassLevelsByClassForPlayer(player))
+            if (levelPair.first != EQ_EQCLASS_NONE && levelPair.first <= EQ_EQCLASS_HIGHEST_ID && levelPair.second > highest)
+                highest = levelPair.second;
+        return highest;
+    }
+
     void AddClassSwitchKeptAuras(std::unordered_set<uint32>& spellIds) const override
     {
         if (EverQuest->IsEnabled == false)
