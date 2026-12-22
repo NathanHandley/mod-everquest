@@ -18,6 +18,7 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaLink.h"
 #include "MWMetaMelee.h"
 #include "MWMetaPetKeys.h"
 #include <array>
@@ -26,9 +27,11 @@ static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; MWMetaPetKeys::HoldRedirect(true); } // 76 sits in the core: it leaves this damage too
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; MWMetaPetKeys::HoldRedirect(false); }
-bool EverQuestMetaKeysScope::IsOpen() // The core deals these itself: Reckless Swings (in every engine) and what Exchange Suffering moves
+// The core keeps marks of its own for what the Link group (MWMetaLink) heals and copies, for Reckless Swings (MWMetaMelee) and for what Exchange
+// Suffering moves (MWMetaPetKeys), in every engine
+bool EverQuestMetaKeysScope::IsOpen()
 {
-    return OpenScopes != 0 || MWMetaMelee::DamageScope::IsOpen() == true || MWMetaPetKeys::IsRedirecting() == true;
+    return OpenScopes != 0 || MWMetaLink::IsApplying() == true || MWMetaMelee::DamageScope::IsOpen() == true || MWMetaPetKeys::IsRedirecting() == true;
 }
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()

@@ -15,12 +15,20 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // MW-DEV T1314: the Meta keystones 71 Spreading Misery, 73 Protective Inheritance, 75 Life Splash, 77 Identity Symbiosis, on the core path.  See EverQuest_MetaKeys.h
+// They act between units of every world, so the code is the core's: MWMetaLink.h (71, 73, 75) and MWAbilityLink::GetSymbiosisLock (77).  Their numbers are the
+// MetaMech<Name>* rows, which EverQuestMetaMod::FillRegistry hands to the core's registry.  Only the GM view's lines are left here
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaLink.h"
 
 class EverQuestMetaKeysLinkGroup : public EverQuestMetaKeysGroup
 {
+public:
+    void BuildStateLines(Player* player, std::vector<std::string>& lines) override
+    {
+        MWMetaLink::BuildStateLines(player, lines);
+    }
 };
 
 EverQuestMetaKeysGroup* GetEverQuestMetaKeysLink()
