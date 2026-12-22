@@ -31,6 +31,7 @@
 #include <unordered_set>
 #include <vector>
 
+enum WeaponAttackType : uint8;
 class Player;
 class Spell;
 class SpellInfo;
