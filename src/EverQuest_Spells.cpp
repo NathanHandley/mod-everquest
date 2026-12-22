@@ -194,6 +194,7 @@ void EverQuestMod::LoadSpellData()
                 case EQ_SKILL_ID_KICK:
                 case EQ_SKILL_ID_ROUND_KICK:
                 case EQ_SKILL_ID_TIGER_CLAW:
+                case EQ_SKILL_ID_TAUNT:
                     CombatSkillButtonSpellIDsByEQSkill[everQuestSpell.EQSkill] = everQuestSpell.SpellID;
                     break;
                 default:
