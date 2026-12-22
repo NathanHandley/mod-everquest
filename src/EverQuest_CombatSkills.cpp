@@ -92,6 +92,13 @@ void EverQuestMod::LoadSkillCapData()
         uint32(SkillCapsBySkillAndEQClass.size()), uint32(CombatSkillButtonSpellIDsByEQSkill.size()));
     // Research 38-P: the passives the conversion has (Block Body, Double Attack, Riposte, Safe Fall: 4 with the converter's combat skills on)
     LOG_INFO("module.EverQuest", ">> Loaded {} EverQuest combat skill passives", uint32(CombatSkillPassiveSpellIDsByEQSkill.size()));
+    // T1294: a riposte with no effect spell would show nothing but its parry
+    if (GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_RIPOSTE) != 0 && (ConfigSystemCombatSkillRiposteEffectSpellID == 0 || sSpellMgr->GetSpellInfo(ConfigSystemCombatSkillRiposteEffectSpellID) == nullptr))
+    {
+        LOG_ERROR("module.EverQuest", "The Riposte passive has no effect spell (systemconfigs CombatSkillRiposteEffectSpellID {}), so ripostes show and sound like nothing; run a convert that has it",
+            ConfigSystemCombatSkillRiposteEffectSpellID);
+        ConfigSystemCombatSkillRiposteEffectSpellID = 0;
+    }
 }
 
 uint16 EverQuestMod::GetEQSkillForSpell(uint32 spellID)
@@ -652,15 +659,12 @@ bool EverQuestMod::RollEQRiposte(Player* holder, Unit* attacker, bool isSpell, u
     return isRiposte;
 }
 
-// A riposte: the EverQuest line (D3822, Q6), then the counter swing queued to the holder's own update (never inside the attacker's swing)
+// A riposte: the counter swing queued to the holder's own update (never inside the attacker's swing).  No chat line (Nathan, T1294): the effect spell cast
+// with the counter swing shows it (UpdateCombatSkillsForPlayer)
 void EverQuestMod::QueueEQRiposteCounterSwing(Player* holder, Unit* attacker)
 {
     if (holder == nullptr || attacker == nullptr)
         return;
-    if (holder->GetSession() != nullptr)
-        ChatHandler(holder->GetSession()).SendSysMessage("You riposte!");
-    if (attacker->IsPlayer() == true && attacker->ToPlayer()->GetSession() != nullptr)
-        ChatHandler(attacker->ToPlayer()->GetSession()).PSendSysMessage("{} ripostes!", holder->GetName());
     EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(holder);
     if (state->PendingRiposteTargets.size() >= EQ_RIPOSTE_PENDING_TARGETS_MAX)
     {
@@ -831,8 +835,9 @@ char const* EverQuestMod::GetEQModuleSwingRefusal(Player* player, Unit* target, 
 }
 
 // One queued swing (kind: "Riposte counter", "Riposte second", "DoubleAttack offhand"), logged done or refused with the reason.  InModuleSwing is set
-// around it, so it rolls no Double Attack and its victim no Riposte (M1)
-bool EverQuestMod::DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind)
+// around it, so it rolls no Double Attack and its victim no Riposte (M1).  effectSpellID: a harmless spell the player casts on itself right before a swing
+// that goes out (T1294: the riposte's log line, sound and visual), none with a refused one
+bool EverQuestMod::DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind, uint32 effectSpellID)
 {
     if (player == nullptr)
         return false;
@@ -842,6 +847,11 @@ bool EverQuestMod::DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID,
     {
         LOG_DEBUG("module.EverQuest", "EQCombatSkill {} holder {} other {}: refused {}", kind, player->GetGUID().GetCounter(), targetGUID.GetCounter(), refusal);
         return false;
+    }
+    if (effectSpellID != 0)
+    {
+        SpellCastResult effectResult = player->CastSpell(player, effectSpellID, true);
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill {} holder {}: effect {} cast, result {}", kind, player->GetGUID().GetCounter(), effectSpellID, uint32(effectResult));
     }
     EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(player);
     state->InModuleSwing = true;
@@ -866,7 +876,7 @@ void EverQuestMod::UpdateCombatSkillsForPlayer(Player* player)
 
     for (ObjectGuid const& targetGUID : riposteTargets)
     {
-        if (DoEQModuleSwing(player, targetGUID, BASE_ATTACK, "Riposte counter") == false)
+        if (DoEQModuleSwing(player, targetGUID, BASE_ATTACK, "Riposte counter", ConfigSystemCombatSkillRiposteEffectSpellID) == false) // Its effect once, not again for a second swing
             continue;
         Unit* target = ObjectAccessor::GetUnit(*player, targetGUID);
         if (target != nullptr)

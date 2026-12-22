@@ -2282,6 +2282,7 @@ public:
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
     // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
     uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    uint32 ConfigSystemCombatSkillRiposteEffectSpellID = 0; // T1294: what a riposte shows, cast by the holder on itself before the counter swing
     // 34-A5 group C: the combat skill spells an EverQuest AA handler reads (0: skills off, or a world converted before group C)
     uint32 ConfigSystemCombatSkillBashSpellID = 0;
     uint32 ConfigSystemCombatSkillPiercingBackstabSpellID = 0;
@@ -3288,7 +3289,7 @@ public:
     bool RollEQBlockBody(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled);
     bool RollEQRiposte(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled);
     char const* GetEQModuleSwingRefusal(Player* player, Unit* target, WeaponAttackType attType);
-    bool DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind);
+    bool DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind, uint32 effectSpellID = 0);
     void QueueEQRiposteCounterSwing(Player* holder, Unit* attacker);
     void HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim, WeaponAttackType attType, MeleeHitOutcome& outcome, uint8& mwOutcomeFlags);
     SpellMissInfo HandleCombatSkillsOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo missCondition);
