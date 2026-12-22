@@ -17,7 +17,7 @@
 // MW-DEV research 36-X3: the Meta keystone mechanics on the core path (WoW and EverQuest spells, WoW melee), for any character that holds the node,
 // whatever its classes (research 36 D1706, O-120).  Seven mechanics (stats 20, 22, 25, 26, 28, 29, 31; Nathan's T1192 dropped 21, 23, 27 and 30), each
 // built to Grid v2's node text (data/sql/mw/meta/node_text.csv; the Integrator's readings of 2026-12-18).  The code is moved from the retired class
-// auras (research 36 D1712), not rewritten; 36-X2 deletes what is left there.
+// auras (research 36 D1712), not rewritten; 36-X2 deleted what was left there.
 // - Held: Player::GetMetaBonus(stat) > 0 (the live layout, research 30 D1757).  Numbers and spell ids come from the converter's MetaMech* rows in
 //   mod_everquest_systemconfigs, read once at startup into the core's MWMetaMechanics registry (D1707), which mod-rowow (36-X10) and
 //   mod-cityofheroes (36-X11) read too.  No rows (an older convert): every mechanic is off, with one INFO line.

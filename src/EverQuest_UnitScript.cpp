@@ -900,14 +900,6 @@ public:
         // A discipline's crit chance against this kind of victim
         crit_chance += EverQuest->GetDisciplineMeleeCritChanceBonus(attacker, victim);
 
-        if (victim->IsPlayer() == false)
-            return;
-
-        // The retired Warrior class aura's riposte, forced through this roll (until 36-X2 B).  Only the mod's own per-player state is written through the
-        // const_cast, plus the roll values this hook exists to change
-        if (attType != RANGED_ATTACK)
-            EverQuest->HandleClassAuraWarriorMeleeAttackedOnRoll(const_cast<Unit*>(victim)->ToPlayer(), attacker, miss_chance, dodge_chance, parry_chance, block_chance, crit_chance);
-
         // A Bard song no longer folds dodge and parry into miss here: the core keeps a singing Bard's avoidance itself (CORE-QUEUE 8g, answered below)
     }
 

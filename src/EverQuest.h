@@ -641,7 +641,6 @@ enum EverQuestLossOfControlCategory
 #define EQ_TRACKING_FOUND_DISTANCE                  15.0f   // Within this many yards, the tracked creature counts as found
 #define EQ_TRACKING_SCAN_MIN_INTERVAL_MS            2000    // Minimum time between track scans for one player (guards against command spam)
 
-#define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
 #define EQ_PLAYER_CUSTOMDATA_GAMEFORM               "EQGameForm"    // Research 36-X2 (EverQuestPlayerGameFormState)
 #define EQ_PLAYER_CUSTOMDATA_COMBATSKILL            "EQCombatSkill"     // Research 38-P (EverQuestPlayerCombatSkillState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
@@ -1281,91 +1280,6 @@ public:
     uint32 NativeDisplayID = 0;
 };
 
-// These need to sync with the converter's values (ClassAuraSpellType.cs)
-enum EverQuestClassAuraSpellType : uint32
-{
-    EQ_CLASSAURA_SPELL_ENCHANTER_PASSIVE = 0,
-    EQ_CLASSAURA_SPELL_ENCHANTER_AURA = 1,
-    EQ_CLASSAURA_SPELL_ENCHANTER_FOCUS = 2,
-    EQ_CLASSAURA_SPELL_BARD_PASSIVE = 3,
-    EQ_CLASSAURA_SPELL_BARD_AURA = 4,
-    EQ_CLASSAURA_SPELL_BARD_INSTRUMENT = 5,
-    EQ_CLASSAURA_SPELL_MONK_PASSIVE = 6,
-    EQ_CLASSAURA_SPELL_MONK_AURA = 7,
-    EQ_CLASSAURA_SPELL_MONK_LIGHT_ARMOR = 8,
-    EQ_CLASSAURA_SPELL_MONK_HEAVY_ARMOR = 9,
-    EQ_CLASSAURA_SPELL_RANGER_PASSIVE = 10,
-    EQ_CLASSAURA_SPELL_RANGER_AURA = 11,
-    EQ_CLASSAURA_SPELL_RANGER_FOCUS = 12,
-    EQ_CLASSAURA_SPELL_RANGER_COMPOUND_INJURY = 13,
-    EQ_CLASSAURA_SPELL_ROGUE_PASSIVE = 14,
-    EQ_CLASSAURA_SPELL_ROGUE_AURA = 15,
-    EQ_CLASSAURA_SPELL_ROGUE_EXPLOIT = 16,
-    EQ_CLASSAURA_SPELL_PALADIN_PASSIVE = 17,
-    EQ_CLASSAURA_SPELL_PALADIN_AURA = 18,
-    EQ_CLASSAURA_SPELL_PALADIN_HEAL = 19,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_PASSIVE = 20,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_AURA = 21,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_EDGE = 22,
-    EQ_CLASSAURA_SPELL_WARRIOR_PASSIVE = 23,
-    EQ_CLASSAURA_SPELL_WARRIOR_AURA = 24,
-    EQ_CLASSAURA_SPELL_WIZARD_PASSIVE = 25,
-    EQ_CLASSAURA_SPELL_WIZARD_AURA = 26,
-    EQ_CLASSAURA_SPELL_WIZARD_FOCUS = 27,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PASSIVE = 28,
-    EQ_CLASSAURA_SPELL_MAGICIAN_AURA = 29,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PET_PASSIVE = 30,
-    EQ_CLASSAURA_SPELL_MAGICIAN_OWNER_FOCUS = 31,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PET_FURY = 32,
-    EQ_CLASSAURA_SPELL_NECROMANCER_PASSIVE = 33,
-    EQ_CLASSAURA_SPELL_NECROMANCER_AURA = 34,
-    EQ_CLASSAURA_SPELL_NECROMANCER_MARK = 35,
-    EQ_CLASSAURA_SPELL_CLERIC_PASSIVE = 36,
-    EQ_CLASSAURA_SPELL_CLERIC_AURA = 37,
-    EQ_CLASSAURA_SPELL_CLERIC_CADENCE = 38,
-    EQ_CLASSAURA_SPELL_CLERIC_HASTE = 39,
-    EQ_CLASSAURA_SPELL_DRUID_PASSIVE = 40,
-    EQ_CLASSAURA_SPELL_DRUID_AURA = 41,
-    EQ_CLASSAURA_SPELL_DRUID_REGROWTH = 42,
-    EQ_CLASSAURA_SPELL_SHAMAN_PASSIVE = 43,
-    EQ_CLASSAURA_SPELL_SHAMAN_AURA = 44,
-    EQ_CLASSAURA_SPELL_SHAMAN_WARSPIRIT = 45,
-    EQ_CLASSAURA_SPELL_SHAMAN_VIGOR = 46,
-    EQ_CLASSAURA_SPELL_CAST_SPEED_HELPER = 47,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_FIRE = 48,
-    EQ_CLASSAURA_SPELL_WARRIOR_UNRELENTING_ASSAULT = 49,
-    EQ_CLASSAURA_SPELL_WARRIOR_RIPOSTE = 50,
-    EQ_CLASSAURA_SPELL_RANGER_REFLEX = 51, // Was the Bard's Virtuoso Vigor until the slot was reused
-    EQ_CLASSAURA_SPELL_MONK_CHI_SURGE = 52,
-    EQ_CLASSAURA_SPELL_PALADIN_DEFLECTION = 53,
-    EQ_CLASSAURA_SPELL_ROGUE_LUCKY_STRIKE = 54,
-    EQ_CLASSAURA_SPELL_ROGUE_LUCKY_STRIKE_HELPER = 55,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_COLD = 56,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_NATURE = 57,
-    EQ_CLASSAURA_SPELL_DRUID_ENTANGLE_STRIKE = 58,
-    EQ_CLASSAURA_SPELL_SHAMAN_WARSPIRIT_VIGOR = 59,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT = 60,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_CHARGE = 61,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_HEAL = 62,
-    EQ_CLASSAURA_SPELL_NECROMANCER_SHADOW_EXCHANGE = 63,
-    EQ_CLASSAURA_SPELL_RANGER_COMPOUND_INJURY_MOVING = 64,
-    EQ_CLASSAURA_SPELL_MAGICIAN_DETONATE_SUMMONED = 65,
-    EQ_CLASSAURA_SPELL_MAGICIAN_DETONATE_SUMMONED_BLAST = 66,
-    EQ_CLASSAURA_SPELL_CLERIC_RADIANCE = 67,
-    EQ_CLASSAURA_SPELL_CLERIC_RADIANCE_FREE_MANA = 68,
-    EQ_CLASSAURA_SPELL_WIZARD_INTENSIFIED_SKYFALL = 69,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_VITALITY = 70,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_SHADOW = 71,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_ARCANE = 72,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS = 73,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS_MANA = 74,
-    EQ_CLASSAURA_SPELL_BEASTLORD_PASSIVE = 75,
-    EQ_CLASSAURA_SPELL_BEASTLORD_AURA = 76,
-    EQ_CLASSAURA_SPELL_BEASTLORD_PET_PASSIVE = 77,
-    EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS = 78,
-    EQ_CLASSAURA_SPELL_TYPE_COUNT = 79
-};
-
 class EverQuestPlayerClientMoveState : public DataMap::Base
 {
 public:
@@ -1477,18 +1391,11 @@ public:
     uint8 EyeColor = 0; // The skin byte
 };
 
-// Research 36-X2: moved out of EverQuestPlayerClassAuraState, so the class aura removal does not take the Adventurer's form flag with it
+// Research 36-X2: the Adventurer's form flag (once a field of the retired class aura state)
 class EverQuestPlayerGameFormState : public DataMap::Base
 {
 public:
     bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
-};
-
-class EverQuestPlayerClassAuraState : public DataMap::Base
-{
-public:
-    uint64 NextUnrelentingAssaultStackAtMS = 0;
-    ObjectGuid PendingRiposteTargetGUID;
 };
 
 class EverQuestPlayerTrackingState : public DataMap::Base
@@ -2210,13 +2117,6 @@ public:
     uint32 ConfigSystemClassChangeSpellID = 0;
     uint32 ConfigSystemCastSpeedHelperSpellID = 0;      // Research 36-X2 (D1741): the cast speed helper aura (EverQuest_CastAdjustments.cpp)
     uint32 ConfigSystemVahShirInstinctsSpellID = 0;     // Research 36-X2 (D1741): the Vah Shir racial passive
-    bool ConfigSystemClassAuraEnabled = false;
-    uint32 ConfigSystemClassAuraSpellIDs[EQ_CLASSAURA_SPELL_TYPE_COUNT] = { 0 };
-    uint32 ConfigSystemClassAuraSpellIDMin = 0;
-    uint32 ConfigSystemClassAuraSpellIDMax = 0;
-    uint32 ConfigSystemClassAuraMonkDoubleToTripleAttackChancePercent = 50;
-    uint32 ConfigSystemClassAuraWarriorRiposteChancePercent = 5;
-    uint32 ConfigSystemClassAuraWarriorUnrelentingAssaultStackIntervalInMS = 4000;
     float ConfigSystemSlowBossEffectivenessMod = 0.5f;
     uint32 ConfigSystemRaidBossRespawnVarianceInSec;
     uint32 ConfigSystemRaidMiniBossRespawnVarianceInSec = 0;
@@ -2848,15 +2748,6 @@ public:
     void ClearEQCastTimeForPlayer(Player* player);
     void HandleEQCastTimeOnCast(Player* player, Spell* spell);
 
-    // What is left of the retired EQ class aura code until 36-X2 B (EverQuest_ClassAuras.cpp)
-    void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
-    bool IsClassAuraSystemEnabled();
-    uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
-    bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
-    EverQuestPlayerClassAuraState* GetClassAuraStateForPlayer(Player* player);
-    void UpdateClassAurasForPlayer(Player* player, uint32 diffInMS);
-    void UpdateWarriorClassAuraForPlayer(Player* player);
-    void HandleClassAuraWarriorMeleeAttackedOnRoll(Player* warrior, Unit const* attacker, int32& missChance, int32& dodgeChance, int32& parryChance, int32& blockChance, int32& critChance);
     uint32 GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType);
     uint32 GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
     uint32 GetBanishEffectMask(SpellInfo const* spellInfo);

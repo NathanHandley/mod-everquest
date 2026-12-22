@@ -599,7 +599,6 @@ public:
         EverQuest->ConsumePendingTemporaryFactionRecalculation(player);
         EverQuest->UpdateFactionGatedQuestsForPlayer(player, p_time);
         EverQuest->UpdatePlayerTracking(player, p_time);
-        EverQuest->UpdateClassAurasForPlayer(player, p_time);
         // Research 38-P: the queued counter swings and doubled off-hand swing
         EverQuest->UpdateCombatSkillsForPlayer(player);
         // Research 36-X3: the Meta keystone mechanics' derived auras and the Lucky Strike clock, every body (game forms included)

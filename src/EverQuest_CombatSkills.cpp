@@ -705,8 +705,7 @@ void EverQuestMod::HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim
             outcome = MELEE_HIT_BLOCK;
             mwOutcomeFlags |= MW_MELEE_OUTCOME_FULL_BLOCK;
         }
-        // 38-P D3843a, N4 until 36-X2 B: no riposte over a rolled block (a forced Paladin full block, or a WoW shield block, stands).  36-X2 B deletes
-        else if (outcome != MELEE_HIT_BLOCK && RollEQRiposte(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
+        else if (RollEQRiposte(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
         {
             outcome = MELEE_HIT_PARRY;
             mwOutcomeFlags |= MW_MELEE_OUTCOME_NO_PARRY_HASTE;

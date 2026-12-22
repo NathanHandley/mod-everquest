@@ -70,7 +70,7 @@ using namespace std;
 class EverQuestNorrathClassHandler : public MWClassWorldHandler
 {
 public:
-    char const* GetName() const override { return "mod-everquest: Norrath (autolearn spells and skills, class scrolls, disciplines, class auras)"; }
+    char const* GetName() const override { return "mod-everquest: Norrath (autolearn spells and skills, class scrolls, disciplines)"; }
 
     bool ClassOwnsSpell(uint16 classId, uint32 spellId) const override
     {
