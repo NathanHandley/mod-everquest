@@ -18,13 +18,15 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaLink.h"
 #include <array>
 
 static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; }
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; }
-bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0; }
+// The Link group heals and copies in the core (MWMetaLink), which keeps a mark of its own
+bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaLink::IsApplying() == true; }
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
 {
