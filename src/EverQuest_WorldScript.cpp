@@ -177,6 +177,7 @@ public:
 
         // The spell store isn't loaded yet when the module config does
         EverQuest->ValidateCarriedLightSpells();
+        EverQuest->ValidateRiposteEffectSpell();
 
         // MW-DEV round 40: the indoor rule's load, counted once (0 stripped with a round 40 convert; older data, as Live's before go-live, shows its count)
         LOG_INFO("module.EverQuest", "EverQuest indoor rule: {} mount spells stay outdoor only; {} other outdoor only spells are cast anywhere (attribute taken off at load)",

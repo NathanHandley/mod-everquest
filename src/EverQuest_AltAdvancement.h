@@ -294,6 +294,9 @@ public:
     // 34-A5 group D: SPA 260 (Instrument Mastery, Singing Mastery) per instrument type (the row's base2: 23 wind, 24 string, 25 brass,
     // 26 percussion, 50 singing), never in ScriptValues, where the types would sum into a value no song has
     std::map<int32, int32> InstrumentValues;
+    // Research 38-P: SPA 224 (GiveDoubleRiposte) per the row's base2 (0: a second counter swing, Double Riposte and Flash of Steel, summed;
+    // 26: Return Kick's Flying Kick), never in ScriptValues, where the two would sum into a chance neither has
+    std::map<int32, int32> DoubleRiposteValues;
     uint32 RegenTimerMS = 0;                         // 34-A5 group A: time toward the next regeneration tick
     uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
     int32 LastRegenHealth = 0;
@@ -516,6 +519,8 @@ public:
     uint32 GetAASongRadius(Unit* caster, uint32 radius);
     uint8 GetAASongLevels(Unit* caster, uint32 spellID);
     int32 GetAASongLevelAmount(Unit* caster, SpellInfo const* spellInfo, uint8 effectIndex);
+    // Research 38-P: the player's SPA 224 value for one base2 (EQ_AA_DOUBLE_RIPOSTE_SKILL_*), 0 while AA is off or the state is not loaded
+    int32 GetPlayerDoubleRiposteValue(Player* player, int32 skill);
     // OnPlayerUpdate (the player's map thread): group A's regeneration tick
     void UpdateAAScriptsForPlayer(Player* player, uint32 diff);
     void BuildCritLines(Player* player, uint32 spellID, std::vector<std::string>& lines);
@@ -568,6 +573,14 @@ public:
 #define EQ_AA_INSTRUMENT_TYPE_BRASS 25
 #define EQ_AA_INSTRUMENT_TYPE_PERCUSSION 26
 #define EQ_AA_INSTRUMENT_TYPE_SINGING 50
+// Research 38-P (EverQuest_CombatSkills.cpp reads them): Ferocity and Knight's Advantage (177, % of the Double Attack value), Bestial Frenzy and
+// Harmonious Attack (225, x5 added to it, and the roll without the spell), and SPA 224 by base2: Double Riposte and Flash of Steel (0, % chance of a
+// second counter swing) and Return Kick (26, the Flying Kick skill: % chance of a Flying Kick after a riposte)
+#define EQ_AA_SPA_SCRIPT_DOUBLE_ATTACK_CHANCE    177
+#define EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_RIPOSTE     224
+#define EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_ATTACK      225
+#define EQ_AA_DOUBLE_RIPOSTE_SKILL_RIPOSTE       0
+#define EQ_AA_DOUBLE_RIPOSTE_SKILL_FLYING_KICK   26
 // 34-A5 group B: Healing Gift (SPA 274), crit chance on heals, a spell modifier carrier the module aims (IsHealOnlyModifierCarrier)
 #define EQ_AA_SPA_HEAL_CRIT_CHANCE 274
 // 34-A5 group C (EverQuest_AltAdvancementCombat.cpp): the melee and combat skill script SPAs

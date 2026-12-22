@@ -397,6 +397,8 @@ bool EverQuestMod::LoadConfigurationSystemDataFromDB()
                 ConfigSystemMovementCastSnareSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillDisarmDebuffSpellID")
                 ConfigSystemCombatSkillDisarmDebuffSpellID = (uint32)atoi(value.c_str());
+            else if (key == "CombatSkillRiposteEffectSpellID")
+                ConfigSystemCombatSkillRiposteEffectSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillBashSpellID")
                 ConfigSystemCombatSkillBashSpellID = (uint32)atoi(value.c_str());
             else if (key == "CombatSkillPiercingBackstabSpellID")

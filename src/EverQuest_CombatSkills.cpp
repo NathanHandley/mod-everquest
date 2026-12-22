@@ -25,15 +25,24 @@
 #include "MWClasses.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ObjectAccessor.h"
 #include "Random.h"
 #include "Spell.h"
+#include "SpellAuraEffects.h"
+#include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "ThreatManager.h"
 #include "Unit.h"
+#include "WorldPacket.h"
 
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 
 using namespace std;
 
@@ -81,6 +90,19 @@ void EverQuestMod::LoadSkillCapData()
         LOG_INFO("module.EverQuest", "EverQuestMod::LoadSkillCapData: no EverQuest combat skills in this conversion");
     LOG_INFO("module.EverQuest", ">> Loaded {} EverQuest skill caps for {} class skills, and {} EverQuest combat skill buttons", rowCount,
         uint32(SkillCapsBySkillAndEQClass.size()), uint32(CombatSkillButtonSpellIDsByEQSkill.size()));
+    // Research 38-P: the passives the conversion has (Block Body, Double Attack, Riposte, Safe Fall: 4 with the converter's combat skills on)
+    LOG_INFO("module.EverQuest", ">> Loaded {} EverQuest combat skill passives", uint32(CombatSkillPassiveSpellIDsByEQSkill.size()));
+}
+
+// T1294: a riposte with no effect spell would show nothing but its parry.  Runs at startup: the spell store isn't loaded yet when LoadSkillCapData does
+void EverQuestMod::ValidateRiposteEffectSpell()
+{
+    if (GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_RIPOSTE) != 0 && (ConfigSystemCombatSkillRiposteEffectSpellID == 0 || sSpellMgr->GetSpellInfo(ConfigSystemCombatSkillRiposteEffectSpellID) == nullptr))
+    {
+        LOG_ERROR("module.EverQuest", "The Riposte passive has no effect spell (systemconfigs CombatSkillRiposteEffectSpellID {}), so ripostes show and sound like nothing; run a convert that has it",
+            ConfigSystemCombatSkillRiposteEffectSpellID);
+        ConfigSystemCombatSkillRiposteEffectSpellID = 0;
+    }
 }
 
 uint16 EverQuestMod::GetEQSkillForSpell(uint32 spellID)
@@ -143,11 +165,33 @@ uint8 EverQuestMod::GetEQSkillLevelForEQClass(Player* player, uint8 eqClassID)
 // is the disciplines' (a WoW Primary's class map base counts, plan Q4).  Read by the buttons here, and by 38-P's passives and 34-A5's handlers
 uint16 EverQuestMod::GetEQSkillValue(Player* player, uint16 eqSkill)
 {
+    uint8 level = 0;
+    uint8 eqClassID = 0;
+    return GetEQSkillValueAndLevel(player, eqSkill, level, eqClassID);
+}
+
+// The same value, with the EverQuest class whose cap won and the level its cap was read at (its held level, GetEQSkillLevelForEQClass: at most 65, 60 on a
+// Luclin server, never the real 70): Double Attack's level term (research 38-P, D3824).  Two classes at the same cap: the higher level.  0, 0 with no value
+uint16 EverQuestMod::GetEQSkillValueAndLevel(Player* player, uint16 eqSkill, uint8& level, uint8& eqClassID)
+{
+    level = 0;
+    eqClassID = 0;
     if (player == nullptr || eqSkill == 0)
         return 0;
     uint16 bestCap = 0;
     for (EverQuestPlayerEQClass const& eqClass : GetEQClassesForPlayer(player, true))
-        bestCap = std::max(bestCap, GetEQSkillCap(eqSkill, eqClass.EQClassID, GetEQSkillLevelForEQClass(player, eqClass.EQClassID)));
+    {
+        uint8 lookupLevel = GetEQSkillLevelForEQClass(player, eqClass.EQClassID);
+        uint16 cap = GetEQSkillCap(eqSkill, eqClass.EQClassID, lookupLevel);
+        if (cap == 0)
+            continue;
+        if (cap > bestCap || (cap == bestCap && lookupLevel > level))
+        {
+            bestCap = cap;
+            level = lookupLevel;
+            eqClassID = eqClass.EQClassID;
+        }
+    }
     return bestCap;
 }
 
@@ -443,4 +487,548 @@ bool EverQuestMod::IsSpellExcludedFromItemFocus(SpellInfo const* spellInfo, Ever
         && (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE || spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED))
         return true;
     return false;
+}
+
+// ---- Research 38-P: the passives Block Body, Riposte, Double Attack and Safe Fall (spec sections 2.4-2.7; PLAN-38P).  Block Body, Riposte and Double
+// Attack run in the core's UnitScript::OnAfterRollMeleeOutcome (CORE-QUEUE 8n), after the core rolled a white swing, and melee spells in
+// OnAfterSpellHitResult.  Safe Fall's aura 144 amount is set at the fall (OnPlayerCanTakeFallDamage).  Skill-ups: none (D3800)
+
+// TAKP's Block Body chance, (value + 100) / 25 % (an integer, zone/attack.cpp), then the systemconfigs scale.  Never above 100
+static uint32 GetEQBlockBodyChancePercent(uint16 value, uint32 scalePercent)
+{
+    uint32 chance = (uint32(value) + EQ_BLOCKBODY_CHANCE_VALUE_ADD) / EQ_BLOCKBODY_CHANCE_DIVISOR;
+    return std::min<uint32>(uint32((uint64(chance) * scalePercent) / 100), 100);
+}
+
+// TAKP's Riposte chance, (value + 100) / 55 % (an integer, zone/attack.cpp), then the systemconfigs scale.  No RiposteChance term: SPA 173 is a parry
+// rating carrier here (PLAN-38P section 3, deviation 3).  Never above 100
+static uint32 GetEQRiposteChancePercent(uint16 value, uint32 scalePercent)
+{
+    uint32 chance = (uint32(value) + EQ_RIPOSTE_CHANCE_VALUE_ADD) / EQ_RIPOSTE_CHANCE_DIVISOR;
+    return std::min<uint32>(uint32((uint64(chance) * scalePercent) / 100), 100);
+}
+
+// TAKP's Double Attack value (zone/attack.cpp GetDoubleAttackChance, D3824): the skill, plus the level only when the skill is above 0, plus SPA 225 x 5,
+// times (100 + SPA 177) / 100, then the systemconfigs scale (O-272: half EverQuest's chance).  Whether the scale also takes the AA bonus is
+// EQ_DOUBLEATTACK_SCALE_INCLUDES_AA (PLAN-38P Q4; Nathan 2026-12-21: no, the AA bonus stays whole: the scaled skill part plus everything the AA add to
+// TAKP's value).  A swing doubles when it is above urand(0, 499)
+static uint32 GetEQDoubleAttackRollValue(uint16 value, uint8 level, int32 giveDoubleAttack, int32 doubleAttackChancePercent, uint32 scalePercent,
+    int64& basePart, int64& aaBonusPart)
+{
+    int64 skillPart = int64(value) + (value > 0 ? int64(level) : 0);
+    int64 aaPart = int64(std::max<int32>(giveDoubleAttack, 0)) * EQ_DOUBLEATTACK_AA_GIVE_MULTIPLIER;
+    int64 chanceMultiplier = 100 + int64(std::max<int32>(doubleAttackChancePercent, 0));
+    int64 wholeValue = ((skillPart + aaPart) * chanceMultiplier) / 100;   // TAKP's value
+    basePart = skillPart;
+    aaBonusPart = wholeValue - skillPart;                                  // SPA 225 x 5 and SPA 177's percent, the AA's whole bonus
+    int64 rollValue = 0;
+    if (EQ_DOUBLEATTACK_SCALE_INCLUDES_AA == true)
+        rollValue = (wholeValue * int64(scalePercent)) / 100;
+    else
+        rollValue = (skillPart * int64(scalePercent)) / 100 + (wholeValue - skillPart);   // WAR 60 + Ferocity 3: 152 + 27 = 179
+    return uint32(std::clamp<int64>(rollValue, 0, int64(std::numeric_limits<uint32>::max())));
+}
+
+// An enraged EverQuest creature cannot be riposted (TAKP zone/attack.cpp: an enraged attacker's swing skips the riposte roll).  The creature's own
+// enraged state, wherever it faces (IsCreatureEnragedForRiposte asks the other way round: the creature as the one that ripostes)
+static bool IsEQCreatureEnraged(Unit* unit)
+{
+    if (unit == nullptr || unit->IsCreature() == false)
+        return false;
+    EverQuestCreatureCombatAbilityState const* state = unit->CustomData.Get<EverQuestCreatureCombatAbilityState>(EQ_CREATURE_CUSTOMDATA_COMBATABILITY);
+    return state != nullptr && state->IsEnraged == true;
+}
+
+uint32 EverQuestMod::GetEQCombatSkillPassiveSpellID(uint16 eqSkill)
+{
+    auto passiveIter = CombatSkillPassiveSpellIDsByEQSkill.find(eqSkill);
+    return passiveIter != CombatSkillPassiveSpellIDsByEQSkill.end() ? passiveIter->second : 0;
+}
+
+// A holder (D3807): the passive's spell is on (its aura: a game identity form takes it off with the buffs) and a seated class has the skill
+bool EverQuestMod::HasEQPassive(Player* player, uint16 eqSkill)
+{
+    if (player == nullptr)
+        return false;
+    uint32 spellID = GetEQCombatSkillPassiveSpellID(eqSkill);
+    if (spellID == 0 || player->HasAura(spellID) == false)
+        return false;
+    return GetEQSkillValue(player, eqSkill) > 0;
+}
+
+EverQuestPlayerCombatSkillState* EverQuestMod::GetCombatSkillStateForPlayer(Player* player)
+{
+    return player->CustomData.GetDefault<EverQuestPlayerCombatSkillState>(EQ_PLAYER_CUSTOMDATA_COMBATSKILL);
+}
+
+// Is this unit swinging one of the module's queued swings (a counter swing, a second counter swing, a doubled off-hand swing)?  Asked on every
+// swing, so it never creates the state
+bool EverQuestMod::IsInEQModuleSwing(Unit* unit)
+{
+    if (unit == nullptr || unit->IsPlayer() == false)
+        return false;
+    EverQuestPlayerCombatSkillState const* state = unit->CustomData.Get<EverQuestPlayerCombatSkillState>(EQ_PLAYER_CUSTOMDATA_COMBATSKILL);
+    return state != nullptr && state->InModuleSwing == true;
+}
+
+// Research 38 D3833 and D3834: 38-D's riposte disciplines (Furious, Whirlwind, Counterattack) and Kinesthetics force these rolls to 100% (the off hand
+// regardless of the 150 rule).  False until 38-D fills them
+bool EverQuestMod::IsEQRiposteForced(Player* player)
+{
+    if (player == nullptr)
+        return false;
+    return false;
+}
+
+bool EverQuestMod::IsEQDoubleAttackForced(Player* player)
+{
+    if (player == nullptr)
+        return false;
+    return false;
+}
+
+// Block Body and Riposte are refused as the core refuses a dodge, parry or block (Unit::RollMeleeOutcomeAgainst, "cant dodge/parry/block while casting
+// or stunned"; PLAN-38P Q5): a dead holder, a controlled one, or one casting a non-melee spell unless the core keeps it in combat (8g: a singing Bard)
+bool EverQuestMod::IsEQCombatSkillAvoidanceAllowed(Player* holder)
+{
+    if (holder == nullptr || holder->IsAlive() == false)
+        return false;
+    if ((holder->IsNonMeleeSpellCast(false, false, true) == true && holder->IsKeepingCombatWhileCasting() == false) || holder->HasUnitState(UNIT_STATE_CONTROLLED) == true)
+        return false;
+    return true;
+}
+
+// Block Body (EQ skill 11, D3820, D3822a): from any side, first.  One debug line per roll, fired or not; no line when nothing is rolled (no holder, or
+// refused).  isSpell: a melee spell (detail its id, rolled its SpellMissInfo), else a white swing (detail its WeaponAttackType, rolled its MeleeHitOutcome).
+// The line ends with the result, its outcome (or SpellMissInfo) and the MWMeleeOutcomeFlags it sets
+bool EverQuestMod::RollEQBlockBody(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled)
+{
+    if (holder == nullptr || attacker == nullptr)
+        return false;
+    uint32 spellID = GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_BLOCK);
+    if (spellID == 0 || holder->HasAura(spellID) == false)
+        return false;
+    uint8 level = 0;
+    uint8 eqClassID = 0;
+    uint16 value = GetEQSkillValueAndLevel(holder, EQ_SKILL_ID_BLOCK, level, eqClassID);
+    if (value == 0)
+        return false;
+    if (IsEQCombatSkillAvoidanceAllowed(holder) == false)
+        return false;
+    uint32 chance = GetEQBlockBodyChancePercent(value, ConfigSystemCombatSkillBlockBodyChanceScalePercent);
+    uint32 roll = urand(1, 100);
+    bool isBlocked = roll <= chance;
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill BlockBody holder {} other {} {} {} rolled {} front {} value {} class {} level {} chance {} roll {} -> {} {} flags {}",
+        holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter(), isSpell == true ? "spell" : "att", detail, rolled, holder->HasInArc(M_PI, attacker) == true ? 1 : 0,
+        value, uint32(eqClassID), uint32(level), chance, roll, isBlocked == true ? "block" : "none",
+        isBlocked == true ? (isSpell == true ? uint32(SPELL_MISS_BLOCK) : uint32(MELEE_HIT_BLOCK)) : rolled,
+        (isBlocked == true && isSpell == false) ? uint32(MW_MELEE_OUTCOME_FULL_BLOCK) : uint32(0));
+    return isBlocked;
+}
+
+// Riposte (EQ skill 37, D3822, D3822a): from the front only, after Block Body.  Not rolled at all (no line) for an attacker swinging one of the
+// module's own swings (Lane Core's M1: TAKP never ripostes a riposte), an enraged creature or a player under a forced riposte (TAKP zone/attack.cpp)
+bool EverQuestMod::RollEQRiposte(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled)
+{
+    if (holder == nullptr || attacker == nullptr)
+        return false;
+    bool isForced = IsEQRiposteForced(holder);
+    uint32 spellID = GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_RIPOSTE);
+    bool hasSpell = spellID != 0 && holder->HasAura(spellID) == true;
+    if (hasSpell == false && isForced == false)
+        return false;
+    if (IsInEQModuleSwing(attacker) == true)
+        return false;
+    if (IsEQCreatureEnraged(attacker) == true)
+        return false;
+    if (attacker->IsPlayer() == true && IsEQRiposteForced(attacker->ToPlayer()) == true)
+        return false;
+    if (holder->HasInArc(M_PI, attacker) == false)
+        return false;
+    uint8 level = 0;
+    uint8 eqClassID = 0;
+    uint16 value = hasSpell == true ? GetEQSkillValueAndLevel(holder, EQ_SKILL_ID_RIPOSTE, level, eqClassID) : 0;
+    if (value == 0 && isForced == false)
+        return false;
+    if (IsEQCombatSkillAvoidanceAllowed(holder) == false)
+        return false;
+    uint32 chance = isForced == true ? 100 : GetEQRiposteChancePercent(value, ConfigSystemCombatSkillRiposteChanceScalePercent);
+    uint32 roll = urand(1, 100);
+    bool isRiposte = roll <= chance;
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill Riposte holder {} other {} {} {} rolled {} front 1 value {} class {} level {} forced {} chance {} roll {} -> {} {} flags {}",
+        holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter(), isSpell == true ? "spell" : "att", detail, rolled, value, uint32(eqClassID), uint32(level),
+        isForced == true ? 1 : 0, chance, roll, isRiposte == true ? "riposte" : "none",
+        isRiposte == true ? (isSpell == true ? uint32(SPELL_MISS_PARRY) : uint32(MELEE_HIT_PARRY)) : rolled,
+        (isRiposte == true && isSpell == false) ? uint32(MW_MELEE_OUTCOME_NO_PARRY_HASTE) : uint32(0));
+    return isRiposte;
+}
+
+// A riposte: the counter swing queued to the holder's own update (never inside the attacker's swing).  No chat line (Nathan, T1294): the effect spell cast
+// with the counter swing shows it (UpdateCombatSkillsForPlayer)
+void EverQuestMod::QueueEQRiposteCounterSwing(Player* holder, Unit* attacker)
+{
+    if (holder == nullptr || attacker == nullptr)
+        return;
+    EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(holder);
+    if (state->PendingRiposteTargets.size() >= EQ_RIPOSTE_PENDING_TARGETS_MAX)
+    {
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill Riposte counter holder {} other {}: refused queue full", holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter());
+        return;
+    }
+    state->PendingRiposteTargets.push_back(attacker->GetGUID());
+}
+
+// The swing the core rolled (PLAN-38P B).  Victim side: Block Body, then Riposte; attacker side: Double Attack.  Accepted limits: a script-calculated swing
+// (mod-rowow, OnCalculateMeleeDamage true) never reaches this (8n's N5), so an RO body's white swings get no passive; a Death Knight's Dancing Rune Weapon
+// mirror swing does reach it through the Death Knight's own CalculateMeleeDamage (spell_dk.cpp, Lane Core's N1), so a Double Attack seat can roll one
+// real extra swing off a mirror, and a holder hit by the mirror can block or riposte it (rare, and the mirror is a real hit on the victim)
+void EverQuestMod::HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim, WeaponAttackType attType, MeleeHitOutcome& outcome, uint8& mwOutcomeFlags)
+{
+    if (attacker == nullptr || victim == nullptr || attacker == victim)
+        return;
+    if (attType != BASE_ATTACK && attType != OFF_ATTACK)
+        return;
+    if (attacker->IsPlayer() == false && victim->IsPlayer() == false)
+        return;
+
+    if (victim->IsPlayer() == true)
+    {
+        Player* holder = victim->ToPlayer();
+        // Either replaces any rolled outcome (D3822a); the core never offers an evade
+        if (RollEQBlockBody(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
+        {
+            outcome = MELEE_HIT_BLOCK;
+            mwOutcomeFlags |= MW_MELEE_OUTCOME_FULL_BLOCK;
+        }
+        // 38-P D3843a, N4 until 36-X2 B: no riposte over a rolled block (a forced Paladin full block, or a WoW shield block, stands).  36-X2 B deletes
+        else if (outcome != MELEE_HIT_BLOCK && RollEQRiposte(holder, attacker, false, uint32(attType), uint32(outcome)) == true)
+        {
+            outcome = MELEE_HIT_PARRY;
+            mwOutcomeFlags |= MW_MELEE_OUTCOME_NO_PARRY_HASTE;
+            QueueEQRiposteCounterSwing(holder, attacker);
+        }
+    }
+
+    if (attacker->IsPlayer() == true)
+        HandleEQDoubleAttackOnSwing(attacker->ToPlayer(), victim, attType, outcome);
+}
+
+// Melee spells, any caster (PLAN-38P D; D3821, LQ12, N11): a melee spell that landed (SPELL_MISS_NONE) on a holder can be blocked (Block Body) or, from the
+// front, riposted with a counter swing.  A spell that already missed, was dodged, parried, blocked, resisted or immuned stays so (deviation 6), and a helpful
+// melee class spell (Intervene) is no attack
+SpellMissInfo EverQuestMod::HandleCombatSkillsOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo missCondition)
+{
+    if (spell == nullptr || target == nullptr || target->IsPlayer() == false || missCondition != SPELL_MISS_NONE)
+        return missCondition;
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    if (spellInfo == nullptr || spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE || spellInfo->IsPositive() == true)
+        return missCondition;
+    Unit* caster = spell->GetCaster() != nullptr ? spell->GetCaster()->ToUnit() : nullptr;
+    if (caster == nullptr || caster == target)
+        return missCondition;
+    Player* holder = target->ToPlayer();
+    if (RollEQBlockBody(holder, caster, true, spellInfo->Id, uint32(missCondition)) == true)
+        return SPELL_MISS_BLOCK;
+    if (RollEQRiposte(holder, caster, true, spellInfo->Id, uint32(missCondition)) == true)
+    {
+        QueueEQRiposteCounterSwing(holder, caster);
+        return SPELL_MISS_PARRY;
+    }
+    return missCondition;
+}
+
+// Double Attack (EQ skill 20, D3824, D3825): one roll per white swing the core rolled, a miss, dodge or parry included.  The main hand doubles through the
+// core's extra attack (drained next update); the off hand, which 3.3.5 extra attacks cannot swing, through a queued swing (UpdateCombatSkillsForPlayer),
+// and only from a value of 150, by AA (SPA 225) or forced.  A holder: the spell is on with a value, or SPA 225 above 0 without the spell (Bard and
+// Beastlord, value 0 and no level term).  Never on an extra swing (any extra attack effect's, ours too) or one of the module's queued swings
+void EverQuestMod::HandleEQDoubleAttackOnSwing(Player* player, Unit* victim, WeaponAttackType attType, MeleeHitOutcome outcome)
+{
+    if (player == nullptr || victim == nullptr)
+        return;
+    // The extra attack's source must be a spell id: an id of 0 would stop the core draining it and the chain test below seeing it
+    uint32 spellID = GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_DOUBLE_ATTACK);
+    if (spellID == 0)
+        return;
+    if (player->GetLastExtraAttackSpell() != 0 || IsInEQModuleSwing(player) == true)
+        return;
+    bool isForced = IsEQDoubleAttackForced(player);
+    bool hasSpell = player->HasAura(spellID);
+    int32 giveDoubleAttack = 0;
+    if (hasSpell == false && isForced == false)
+    {
+        // The AA-only holder: a game identity form has none of the character's EverQuest abilities (its buffs, the spell's aura included, are off)
+        if (IsInGameIdentityForm(player) == true)
+            return;
+        giveDoubleAttack = EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_ATTACK);
+        if (giveDoubleAttack <= 0)
+            return;
+    }
+    else
+        giveDoubleAttack = EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_ATTACK);
+    uint8 level = 0;
+    uint8 eqClassID = 0;
+    uint16 value = hasSpell == true ? GetEQSkillValueAndLevel(player, EQ_SKILL_ID_DOUBLE_ATTACK, level, eqClassID) : 0;
+    if (value == 0 && giveDoubleAttack <= 0 && isForced == false)
+        return; // D3807: the spell known, no seated class with the skill
+    bool isOffhandAllowed = value >= EQ_DOUBLEATTACK_OFFHAND_MIN_VALUE || giveDoubleAttack > 0 || isForced == true;
+    if (attType == OFF_ATTACK && isOffhandAllowed == false)
+        return;
+    int32 doubleAttackChancePercent = EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_DOUBLE_ATTACK_CHANCE);
+    int64 basePart = 0;
+    int64 aaBonusPart = 0;
+    uint32 rollValue = GetEQDoubleAttackRollValue(value, level, giveDoubleAttack, doubleAttackChancePercent, ConfigSystemCombatSkillDoubleAttackChanceScalePercent,
+        basePart, aaBonusPart);
+    uint32 roll = urand(0, EQ_DOUBLEATTACK_ROLL_RANGE - 1);
+    bool isDoubled = isForced == true || rollValue > roll;
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill DoubleAttack holder {} other {} att {} rolled {} value {} class {} level {} spa225 {} spa177 {} base {} aa {} v {} forced {} offhand {} chance {}/{} roll {} -> {}",
+        player->GetGUID().GetCounter(), victim->GetGUID().GetCounter(), uint32(attType), uint32(outcome), value, uint32(eqClassID), uint32(level), giveDoubleAttack,
+        doubleAttackChancePercent, basePart, aaBonusPart, rollValue, isForced == true ? 1 : 0, isOffhandAllowed == true ? 1 : 0, rollValue, EQ_DOUBLEATTACK_ROLL_RANGE, roll, isDoubled == true ? "double" : "none");
+    if (isDoubled == false)
+        return;
+
+    if (attType == OFF_ATTACK)
+    {
+        GetCombatSkillStateForPlayer(player)->PendingOffhandDoubleTarget = victim->GetGUID();
+        return;
+    }
+    // The core records the swing's target only after this hook and clears it every update, and AddExtraAttacks falls back to the selection without it, so
+    // the target is pinned first (Unit::AddExtraAttacks)
+    player->SetLastDamagedTargetGuid(victim->GetGUID());
+    player->AddExtraAttacks(1);
+    player->SetLastExtraAttackSpell(spellID);
+    // The combat log line an extra attack effect sends: "gains 1 extra attack through Double Attack"
+    WorldPacket data(SMSG_SPELLLOGEXECUTE, 8 + 4 + 4 + 4 + 4 + 8 + 4);
+    data << player->GetPackGUID();
+    data << uint32(spellID);
+    data << uint32(1);                                  // Effect count
+    data << uint32(SPELL_EFFECT_ADD_EXTRA_ATTACKS);
+    data << uint32(1);                                  // Target count for this effect (Spell::InitEffectExecuteData always leads with it)
+    data << player->GetPackGUID();
+    data << uint32(1);
+    player->SendMessageToSet(&data, true);
+}
+
+// Why one of the module's queued swings can't go out now, else nullptr.  AttackerStateUpdate's extra swing skips the core's own lost-control and casting
+// gate, so these are the gates (TAKP DoRiposte: not stunned; PLAN-38P Q8: not while casting a non-melee spell, a singing Bard excepted).  No sitting test:
+// the core stood the holder up before the swing that earned it (spec :240-241)
+char const* EverQuestMod::GetEQModuleSwingRefusal(Player* player, Unit* target, WeaponAttackType attType)
+{
+    if (player == nullptr || player->IsAlive() == false)
+        return "dead";
+    if (player->HasUnitState(UNIT_STATE_STUNNED) == true)
+        return "stunned";
+    if (player->HasUnitState(UNIT_STATE_CONTROLLED) == true)
+        return "controlled";
+    if (player->HasUnitFlag(UNIT_FLAG_PACIFIED) == true)
+        return "pacified";
+    if (player->IsNonMeleeSpellCast(false, false, true) == true && player->IsKeepingCombatWhileCasting() == false)
+        return "casting";
+    if (target == nullptr)
+        return "no target";
+    if (target->IsAlive() == false)
+        return "target dead";
+    if (player->IsValidAttackTarget(target) == false)
+        return "not attackable";
+    if (player->IsWithinMeleeRange(target) == false)
+        return "out of range";
+    if (player->IsWithinLOSInMap(target) == false)
+        return "no line of sight";
+    if (attType == OFF_ATTACK && (player->haveOffhandWeapon() == false || player->CanUseAttackType(OFF_ATTACK) == false))
+        return "no off-hand weapon";
+    return nullptr;
+}
+
+// One queued swing (kind: "Riposte counter", "Riposte second", "DoubleAttack offhand"), logged done or refused with the reason.  InModuleSwing is set
+// around it, so it rolls no Double Attack and its victim no Riposte (M1).  effectSpellID: a harmless spell the player casts on itself right before a swing
+// that goes out (T1294: the riposte's log line, sound and visual), none with a refused one
+bool EverQuestMod::DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind, uint32 effectSpellID)
+{
+    if (player == nullptr)
+        return false;
+    Unit* target = ObjectAccessor::GetUnit(*player, targetGUID);
+    char const* refusal = GetEQModuleSwingRefusal(player, target, attType);
+    if (refusal != nullptr)
+    {
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill {} holder {} other {}: refused {}", kind, player->GetGUID().GetCounter(), targetGUID.GetCounter(), refusal);
+        return false;
+    }
+    if (effectSpellID != 0)
+    {
+        SpellCastResult effectResult = player->CastSpell(player, effectSpellID, true);
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill {} holder {}: effect {} cast, result {}", kind, player->GetGUID().GetCounter(), effectSpellID, uint32(effectResult));
+    }
+    EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(player);
+    state->InModuleSwing = true;
+    player->AttackerStateUpdate(target, attType, true);
+    state->InModuleSwing = false;
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill {} holder {} other {}: done", kind, player->GetGUID().GetCounter(), targetGUID.GetCounter());
+    return true;
+}
+
+// OnPlayerUpdate (the player's map thread): the counter swings, then the doubled off-hand swing, queued since the last update
+void EverQuestMod::UpdateCombatSkillsForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return;
+    EverQuestPlayerCombatSkillState* state = player->CustomData.Get<EverQuestPlayerCombatSkillState>(EQ_PLAYER_CUSTOMDATA_COMBATSKILL);
+    if (state == nullptr || (state->PendingRiposteTargets.empty() == true && state->PendingOffhandDoubleTarget.IsEmpty() == true))
+        return;
+    std::vector<ObjectGuid> riposteTargets;
+    riposteTargets.swap(state->PendingRiposteTargets);
+    ObjectGuid offhandTarget = state->PendingOffhandDoubleTarget;
+    state->PendingOffhandDoubleTarget.Clear();
+
+    for (ObjectGuid const& targetGUID : riposteTargets)
+    {
+        if (DoEQModuleSwing(player, targetGUID, BASE_ATTACK, "Riposte counter", ConfigSystemCombatSkillRiposteEffectSpellID) == false) // Its effect once, not again for a second swing
+            continue;
+        Unit* target = ObjectAccessor::GetUnit(*player, targetGUID);
+        if (target != nullptr)
+            OnEQRiposte(player, target);
+    }
+    if (offhandTarget.IsEmpty() == false)
+        DoEQModuleSwing(player, offhandTarget, OFF_ATTACK, "DoubleAttack offhand");
+}
+
+// After a counter swing (D3823), the AA that read a riposte (SPA 224, PLAN-38P F): Double Riposte and Flash of Steel's summed % for a second counter swing
+// (D3836: the AA text, not TAKP's overwrite), and Return Kick's % for a triggered Flying Kick at the attacker (needs Flying Kick by D3807; a triggered
+// cast ignores its cooldown, as TAKP's).  38-D's riposte disciplines call here too
+void EverQuestMod::OnEQRiposte(Player* holder, Unit* attacker)
+{
+    if (holder == nullptr || attacker == nullptr)
+        return;
+    int32 doubleRiposteChance = EverQuestAA->GetPlayerDoubleRiposteValue(holder, EQ_AA_DOUBLE_RIPOSTE_SKILL_RIPOSTE);
+    if (doubleRiposteChance > 0)
+    {
+        uint32 roll = urand(1, 100);
+        bool isDoubled = int32(roll) <= doubleRiposteChance;
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill DoubleRiposte holder {} other {} chance {} roll {} -> {}", holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter(),
+            doubleRiposteChance, roll, isDoubled == true ? "second" : "none");
+        if (isDoubled == true)
+            DoEQModuleSwing(holder, attacker->GetGUID(), BASE_ATTACK, "Riposte second");
+    }
+    int32 returnKickChance = EverQuestAA->GetPlayerDoubleRiposteValue(holder, EQ_AA_DOUBLE_RIPOSTE_SKILL_FLYING_KICK);
+    if (returnKickChance > 0)
+    {
+        auto buttonIter = CombatSkillButtonSpellIDsByEQSkill.find(EQ_SKILL_ID_FLYING_KICK);
+        uint32 flyingKickSpellID = buttonIter != CombatSkillButtonSpellIDsByEQSkill.end() ? buttonIter->second : 0;
+        uint32 roll = urand(1, 100);
+        bool isKicked = int32(roll) <= returnKickChance;
+        char const* refusal = nullptr;
+        if (isKicked == true)
+        {
+            if (flyingKickSpellID == 0)
+                refusal = "no Flying Kick spell";
+            else if (GetEQSkillValue(holder, EQ_SKILL_ID_FLYING_KICK) == 0)
+                refusal = "no Flying Kick skill";
+            else
+                refusal = GetEQModuleSwingRefusal(holder, attacker, BASE_ATTACK);
+        }
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill ReturnKick holder {} other {} chance {} roll {} -> {}{}", holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter(),
+            returnKickChance, roll, isKicked == false ? "none" : (refusal == nullptr ? "kick" : "refused "), refusal != nullptr ? refusal : "");
+        // The kick is one of the module's swings too, so a holder it lands on rolls no Riposte against it (Lane Core's M1)
+        if (isKicked == true && refusal == nullptr)
+        {
+            EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(holder);
+            state->InModuleSwing = true;
+            holder->CastSpell(attacker, flyingKickSpellID, true);
+            state->InModuleSwing = false;
+        }
+    }
+}
+
+// Acrobatics (AA 283, D3827: 3/6/11 yards by rank) has no effect rows yet (34-A9 owes them), so it adds nothing
+uint32 EverQuestMod::GetEQAcrobaticsYards(Player* /*player*/)
+{
+    return 0;
+}
+
+// Safe Fall (EQ skill 39, D3826-D3828): the passive's aura 144 amount, set just before the core reads the aura total at a fall (OnPlayerCanTakeFallDamage),
+// so it is right at every fall without a recalculation point (PLAN-38P E, deviation 2).  The class yards are value x CombatSkillSafeFallYardsPerPoint, less
+// any other safe fall (the Vah Shir racial's 20, or any), so the larger applies, not both; Acrobatics adds on top.  The amount changes only when it
+// differs (Lane Core's M2: a landing with nothing changed sends no aura update)
+void EverQuestMod::UpdateEQSafeFallAmountForPlayer(Player* player)
+{
+    if (player == nullptr)
+        return;
+    uint32 spellID = GetEQCombatSkillPassiveSpellID(EQ_SKILL_ID_SAFE_FALL);
+    if (spellID == 0)
+        return;
+    AuraEffect* safeFallEffect = nullptr;
+    int32 totalYards = 0;
+    for (AuraEffect* auraEffect : player->GetAuraEffectsByType(SPELL_AURA_SAFE_FALL))
+    {
+        totalYards += auraEffect->GetAmount();
+        if (safeFallEffect == nullptr && auraEffect->GetId() == spellID)
+            safeFallEffect = auraEffect;
+    }
+    if (safeFallEffect == nullptr)
+        return;
+    int32 otherYards = totalYards - safeFallEffect->GetAmount();
+    uint16 value = GetEQSkillValue(player, EQ_SKILL_ID_SAFE_FALL);
+    int32 classYards = value > 0 ? int32(std::lround(float(value) * ConfigSystemCombatSkillSafeFallYardsPerPoint)) : 0;
+    int32 acrobaticsYards = int32(GetEQAcrobaticsYards(player));
+    int32 amount = std::max<int32>(0, classYards - otherYards) + acrobaticsYards;
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill SafeFall holder {} value {} class yards {} other {} acrobatics {} amount {} (was {})", player->GetGUID().GetCounter(), value,
+        classYards, otherYards, acrobaticsYards, amount, safeFallEffect->GetAmount());
+    if (safeFallEffect->GetAmount() != amount)
+        safeFallEffect->ChangeAmount(amount);
+}
+
+// .eqskill (GM, read-only): each passive as the rolls read it now
+void EverQuestMod::BuildCombatSkillPassiveLines(Player* player, std::vector<std::string>& lines)
+{
+    if (player == nullptr)
+        return;
+    std::array<std::pair<uint16, char const*>, 4> const passives = { { { EQ_SKILL_ID_BLOCK, "Block Body" }, { EQ_SKILL_ID_RIPOSTE, "Riposte" },
+        { EQ_SKILL_ID_DOUBLE_ATTACK, "Double Attack" }, { EQ_SKILL_ID_SAFE_FALL, "Safe Fall" } } };
+    int32 giveDoubleAttack = EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_GIVE_DOUBLE_ATTACK);
+    int32 doubleAttackChancePercent = EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_DOUBLE_ATTACK_CHANCE);
+    for (auto const& passive : passives)
+    {
+        uint16 eqSkill = passive.first;
+        uint32 spellID = GetEQCombatSkillPassiveSpellID(eqSkill);
+        bool hasAura = spellID != 0 && player->HasAura(spellID) == true;
+        uint8 level = 0;
+        uint8 eqClassID = 0;
+        uint16 value = GetEQSkillValueAndLevel(player, eqSkill, level, eqClassID);
+        std::string head = fmt::format("{}: {} (skill {}): spell {} known {} aura {}, value {} (class {} level {})", player->GetName(), passive.second, eqSkill, spellID,
+            (spellID != 0 && player->HasSpell(spellID) == true) ? 1 : 0, hasAura == true ? 1 : 0, value, uint32(eqClassID), uint32(level));
+        if (eqSkill == EQ_SKILL_ID_BLOCK)
+            lines.push_back(fmt::format("{}, chance {}% (scale {}%)", head, value > 0 ? GetEQBlockBodyChancePercent(value, ConfigSystemCombatSkillBlockBodyChanceScalePercent) : 0,
+                ConfigSystemCombatSkillBlockBodyChanceScalePercent));
+        else if (eqSkill == EQ_SKILL_ID_RIPOSTE)
+            lines.push_back(fmt::format("{}, chance {}% from the front (scale {}%), forced {}; AA second counter swing {}%, Return Kick {}%", head,
+                value > 0 ? GetEQRiposteChancePercent(value, ConfigSystemCombatSkillRiposteChanceScalePercent) : 0, ConfigSystemCombatSkillRiposteChanceScalePercent,
+                IsEQRiposteForced(player) == true ? 1 : 0, EverQuestAA->GetPlayerDoubleRiposteValue(player, EQ_AA_DOUBLE_RIPOSTE_SKILL_RIPOSTE),
+                EverQuestAA->GetPlayerDoubleRiposteValue(player, EQ_AA_DOUBLE_RIPOSTE_SKILL_FLYING_KICK)));
+        else if (eqSkill == EQ_SKILL_ID_DOUBLE_ATTACK)
+        {
+            // As the roll reads it: the skill only with the spell on; without it, SPA 225 alone (value 0, no level term)
+            uint16 rollSkill = hasAura == true ? value : 0;
+            bool isRolled = (hasAura == true && value > 0) || giveDoubleAttack > 0 || IsEQDoubleAttackForced(player) == true;
+            int64 basePart = 0;
+            int64 aaBonusPart = 0;
+            uint32 rollValue = isRolled == true ? GetEQDoubleAttackRollValue(rollSkill, level, giveDoubleAttack, doubleAttackChancePercent,
+                ConfigSystemCombatSkillDoubleAttackChanceScalePercent, basePart, aaBonusPart) : 0;
+            bool isOffhandAllowed = rollSkill >= EQ_DOUBLEATTACK_OFFHAND_MIN_VALUE || giveDoubleAttack > 0 || IsEQDoubleAttackForced(player) == true;
+            lines.push_back(fmt::format("{}, AA spa225 {} spa177 {}%, base {} aa {} v {}, chance {}/{} a swing (scale {}% on the base), off hand {}, forced {}", head,
+                giveDoubleAttack, doubleAttackChancePercent, basePart, aaBonusPart, rollValue, rollValue, EQ_DOUBLEATTACK_ROLL_RANGE, ConfigSystemCombatSkillDoubleAttackChanceScalePercent,
+                isOffhandAllowed == true ? 1 : 0, IsEQDoubleAttackForced(player) == true ? 1 : 0));
+        }
+        else if (eqSkill == EQ_SKILL_ID_SAFE_FALL)
+        {
+            int32 currentYards = 0;
+            int32 totalYards = 0;
+            for (AuraEffect* auraEffect : player->GetAuraEffectsByType(SPELL_AURA_SAFE_FALL))
+            {
+                totalYards += auraEffect->GetAmount();
+                if (auraEffect->GetId() == spellID)
+                    currentYards = auraEffect->GetAmount();
+            }
+            int32 classYards = value > 0 ? int32(std::lround(float(value) * ConfigSystemCombatSkillSafeFallYardsPerPoint)) : 0;
+            lines.push_back(fmt::format("{}, class yards {} ({} a point), other safe fall {}, acrobatics {}; aura amount now {} (set at the next fall), safe fall total {}",
+                head, classYards, ConfigSystemCombatSkillSafeFallYardsPerPoint, totalYards - currentYards, GetEQAcrobaticsYards(player), currentYards, totalYards));
+        }
+    }
 }

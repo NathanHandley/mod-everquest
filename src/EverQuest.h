@@ -200,13 +200,31 @@ struct BuildValuesCachePosPointers;
 
 // EverQuest combat skills (research 38).  The skill IDs are TAKP's (common/skills.h), as the converter writes them to mod_everquest_spell.EQSkill and
 // mod_everquest_skillcap.skill
+#define EQ_SKILL_ID_BLOCK                           11  // Block Body, a passive (38-P)
 #define EQ_SKILL_ID_DISARM                          16
+#define EQ_SKILL_ID_DOUBLE_ATTACK                   20  // A passive (38-P)
 #define EQ_SKILL_ID_DRAGON_PUNCH                    21
 #define EQ_SKILL_ID_EAGLE_STRIKE                    23
 #define EQ_SKILL_ID_FLYING_KICK                     26
 #define EQ_SKILL_ID_KICK                            30
+#define EQ_SKILL_ID_RIPOSTE                         37  // A passive (38-P)
 #define EQ_SKILL_ID_ROUND_KICK                      38
+#define EQ_SKILL_ID_SAFE_FALL                       39  // A passive (38-P)
 #define EQ_SKILL_ID_TIGER_CLAW                      52
+// The passives' rules (research 38 sections 2.4-2.6, row 38-P; TAKP zone/attack.cpp): Block Body (value + 100) / 25 %, Riposte (value + 100) / 55 %, both
+// integer percents; Double Attack's value against a 0-499 roll.  Each is then scaled by its systemconfigs CombatSkill*ChanceScalePercent
+#define EQ_BLOCKBODY_CHANCE_VALUE_ADD               100
+#define EQ_BLOCKBODY_CHANCE_DIVISOR                 25
+#define EQ_RIPOSTE_CHANCE_VALUE_ADD                 100
+#define EQ_RIPOSTE_CHANCE_DIVISOR                   55
+#define EQ_DOUBLEATTACK_ROLL_RANGE                  500 // TAKP: success when the value is above urand(0, 499)
+#define EQ_DOUBLEATTACK_AA_GIVE_MULTIPLIER          5   // TAKP: SPA 225 (GiveDoubleAttack) adds its value x 5
+// PLAN-38P Q4: does CombatSkillDoubleAttackChanceScalePercent (O-272's half) scale the AA bonus too?  Nathan 2026-12-21: "Keep the AA bonus whole", so
+// false: the scale takes the skill and level part only, and what the AA add (SPA 225 x 5, and SPA 177's percent) is added at full size (Harmonious
+// Attack 5: 15%, not 7.4%).  true would scale the whole value (the plan's first default)
+#define EQ_DOUBLEATTACK_SCALE_INCLUDES_AA           false
+#define EQ_DOUBLEATTACK_OFFHAND_MIN_VALUE           150 // TAKP client_process.cpp: the off hand doubles only from a skill of 150 (or by AA)
+#define EQ_RIPOSTE_PENDING_TARGETS_MAX              4   // Counter swings queued per holder at once; one more in the same update is dropped
 #define EQ_SKILL_CAP_MAX_LEVEL                      65  // TAKP's skill cap table stops at 65
 #define EQ_SKILL_CAP_LUCLIN_MAX_LEVEL               60  // TAKP's Luclin characters stopped at 60, so a Luclin server holds the caps there (D3806a)
 // TAKP's Disarm chance: skill / (max(target offense, 5) x 3) (zone/client_packet.cpp Handle_OP_Disarm)
@@ -624,6 +642,7 @@ enum EverQuestLossOfControlCategory
 
 #define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
 #define EQ_PLAYER_CUSTOMDATA_GAMEFORM               "EQGameForm"    // Research 36-X2 (EverQuestPlayerGameFormState)
+#define EQ_PLAYER_CUSTOMDATA_COMBATSKILL            "EQCombatSkill"     // Research 38-P (EverQuestPlayerCombatSkillState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
@@ -1393,6 +1412,16 @@ struct EverQuestNaturesBalanceRainPayout
     uint32 Percent = 0;
     uint64 CastAtMS = 0;
     uint32 PayoutWindowInMS = 0;
+};
+
+// Research 38-P: a combat skill passive holder's queued swings, run on the holder's own update (UpdateCombatSkillsForPlayer), never inside the swing that
+// earned them.  InModuleSwing is set while one of them swings, so that swing rolls no Double Attack and the victim no Riposte (Lane Core's M1)
+class EverQuestPlayerCombatSkillState : public DataMap::Base
+{
+public:
+    std::vector<ObjectGuid> PendingRiposteTargets;  // Each riposte's attacker, a counter swing each (at most EQ_RIPOSTE_PENDING_TARGETS_MAX)
+    ObjectGuid PendingOffhandDoubleTarget;          // A doubled off-hand swing's target (3.3.5 extra attacks are main hand only)
+    bool InModuleSwing = false;
 };
 
 class EverQuestPlayerStartOptionState : public DataMap::Base
@@ -2275,6 +2304,7 @@ public:
     uint32 ConfigSystemMovementCastSnareSpellID = 0;
     // EverQuest combat skills (research 38; written by the converter, read by 38-P and 38-B)
     uint32 ConfigSystemCombatSkillDisarmDebuffSpellID = 0;
+    uint32 ConfigSystemCombatSkillRiposteEffectSpellID = 0; // T1294: what a riposte shows, cast by the holder on itself before the counter swing
     // 34-A5 group C: the combat skill spells an EverQuest AA handler reads (0: skills off, or a world converted before group C)
     uint32 ConfigSystemCombatSkillBashSpellID = 0;
     uint32 ConfigSystemCombatSkillPiercingBackstabSpellID = 0;
@@ -2493,6 +2523,7 @@ public:
     unordered_map<uint32, EverQuestSpell> SpellDataBySpellID;
     // Research 38 (38-B): filled at startup, read-only after
     unordered_map<uint16, uint32> CombatSkillButtonSpellIDsByEQSkill;      // The pressed combat skills (not passives) by their TAKP skill ID
+    unordered_map<uint16, uint32> CombatSkillPassiveSpellIDsByEQSkill;     // Research 38-P: Block Body, Double Attack, Riposte and Safe Fall by their TAKP skill ID
     unordered_map<uint32, std::array<uint16, EQ_SKILL_CAP_MAX_LEVEL + 1>> SkillCapsBySkillAndEQClass; // (skill << 8 | EQ class), cap by level 1-65, 0 = none
     uint32 ItemFocusMeleeAbilityCount = 0;                                  // EQ melee/ranged abilities the O-278 switch covers, counted at spell load for the log
     unordered_set<uint32> BardSongTickSpellIDs;
@@ -3269,12 +3300,35 @@ public:
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
     // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
     void LoadSkillCapData();
+    void ValidateRiposteEffectSpell();
     uint16 GetEQSkillForSpell(uint32 spellID);
     bool IsEQCombatSkillButton(uint32 spellID);
     bool IsEQMonkAttackSkill(uint16 eqSkill);
     uint16 GetEQSkillCap(uint16 eqSkill, uint8 eqClassID, uint8 level);
     uint8 GetEQSkillLevelForEQClass(Player* player, uint8 eqClassID);
     uint16 GetEQSkillValue(Player* player, uint16 eqSkill);
+    // Research 38-P (EverQuest_CombatSkills.cpp): the passives Block Body, Riposte, Double Attack and Safe Fall
+    uint16 GetEQSkillValueAndLevel(Player* player, uint16 eqSkill, uint8& level, uint8& eqClassID);
+    uint32 GetEQCombatSkillPassiveSpellID(uint16 eqSkill);
+    bool HasEQPassive(Player* player, uint16 eqSkill);
+    EverQuestPlayerCombatSkillState* GetCombatSkillStateForPlayer(Player* player);
+    bool IsInEQModuleSwing(Unit* unit);
+    bool IsEQRiposteForced(Player* player);
+    bool IsEQDoubleAttackForced(Player* player);
+    bool IsEQCombatSkillAvoidanceAllowed(Player* holder);
+    bool RollEQBlockBody(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled);
+    bool RollEQRiposte(Player* holder, Unit* attacker, bool isSpell, uint32 detail, uint32 rolled);
+    char const* GetEQModuleSwingRefusal(Player* player, Unit* target, WeaponAttackType attType);
+    bool DoEQModuleSwing(Player* player, ObjectGuid const& targetGUID, WeaponAttackType attType, char const* kind, uint32 effectSpellID = 0);
+    void QueueEQRiposteCounterSwing(Player* holder, Unit* attacker);
+    void HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim, WeaponAttackType attType, MeleeHitOutcome& outcome, uint8& mwOutcomeFlags);
+    SpellMissInfo HandleCombatSkillsOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo missCondition);
+    void HandleEQDoubleAttackOnSwing(Player* player, Unit* victim, WeaponAttackType attType, MeleeHitOutcome outcome);
+    void UpdateCombatSkillsForPlayer(Player* player);
+    void OnEQRiposte(Player* holder, Unit* attacker);
+    uint32 GetEQAcrobaticsYards(Player* player);
+    void UpdateEQSafeFallAmountForPlayer(Player* player);
+    void BuildCombatSkillPassiveLines(Player* player, std::vector<std::string>& lines);
     bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);
     bool IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill);
     bool IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster);
