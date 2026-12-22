@@ -133,7 +133,126 @@ bool EverQuestMod::HandleDisciplineOnCheckCast(Player* player, Spell* spell, Spe
             return true;
         }
     }
+
+    // One that waits for a Monk attack needs that attack: its button known, and a seated class with the skill (research 38 D3830, D3807).  The riposte
+    // disciplines and Kinesthetics work without the Riposte or Double Attack spell
+    for (EverQuestDisciplineSkill const& disciplineSkill : DisciplineSkills)
+    {
+        if (disciplineSkill.SpellID != spellID || IsEQMonkAttackSkill(disciplineSkill.EQSkill) == false)
+            continue;
+        auto buttonIter = CombatSkillButtonSpellIDsByEQSkill.find(disciplineSkill.EQSkill);
+        uint32 buttonSpellID = buttonIter != CombatSkillButtonSpellIDsByEQSkill.end() ? buttonIter->second : 0;
+        if (buttonSpellID != 0 && player->HasSpell(buttonSpellID) == true && GetEQSkillValue(player, disciplineSkill.EQSkill) > 0)
+            continue;
+        SpellInfo const* buttonSpellInfo = buttonSpellID != 0 ? sSpellMgr->GetSpellInfo(buttonSpellID) : nullptr;
+        char const* skillName = buttonSpellInfo != nullptr ? buttonSpellInfo->SpellName[0] : "a skill this server does not have";
+        if (spell->IsMWDryCheck() == true)
+            LogQuietSpellCheck(player, spellID, "the attack this discipline waits for is not known or no seated class has it");
+        else
+            ChatHandler(player->GetSession()).SendSysMessage(fmt::format("You need {} to use this discipline.", skillName));
+        // CUSTOM_ERROR with custom id 0 has no client text, so the chat line stays the only message, and unlike DONT_REPORT it leaves no lockout (EQ-GCD-refusal)
+        res = SPELL_FAILED_CUSTOM_ERROR;
+        return true;
+    }
     return false;
+}
+
+// As the spells load: a discipline's Dummy effects that name an EverQuest skill in their misc value (the converter's gen_disciplines.py).  The first one's amount
+// is the percent, a second one's the hit bonus.  A misc value of 0 names none (Holyforge's Dummy is its crippling blow chance)
+void EverQuestMod::RegisterDisciplineSkillOnLoad(SpellInfo const* spellInfo)
+{
+    if (spellInfo == nullptr || IsDisciplineSpell(spellInfo->Id) == false)
+        return;
+    std::erase_if(DisciplineSkills, [spellInfo](EverQuestDisciplineSkill const& known) { return known.SpellID == spellInfo->Id; });
+    EverQuestDisciplineSkill disciplineSkill;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[i];
+        if (effect.Effect != SPELL_EFFECT_APPLY_AURA || effect.ApplyAuraName != SPELL_AURA_DUMMY || effect.MiscValue <= 0)
+            continue;
+        if (disciplineSkill.EQSkill == 0)
+        {
+            disciplineSkill.SpellID = spellInfo->Id;
+            disciplineSkill.EQSkill = uint16(effect.MiscValue);
+            disciplineSkill.Percent = effect.CalcValue();
+        }
+        else if (disciplineSkill.EQSkill == uint16(effect.MiscValue))
+            disciplineSkill.HitPercent = effect.CalcValue();
+    }
+    if (disciplineSkill.EQSkill == 0)
+        return;
+    LOG_INFO("module.EverQuest", ">> Discipline {} acts on EverQuest skill {}: percent {}, hit {}", disciplineSkill.SpellID, disciplineSkill.EQSkill, disciplineSkill.Percent,
+        disciplineSkill.HitPercent);
+    DisciplineSkills.push_back(disciplineSkill);
+}
+
+// The discipline the player has on that acts on this skill, or null.  Asked on every swing at or by a player, so the few aura checks come first and the form last.
+// Another game's form (Ragnarok Online, City of Heroes) has none of the character's EverQuest abilities, whatever auras are still on it
+EverQuestDisciplineSkill const* EverQuestMod::GetActiveDisciplineSkill(Player* player, uint16 eqSkill)
+{
+    if (player == nullptr || eqSkill == 0)
+        return nullptr;
+    for (EverQuestDisciplineSkill const& disciplineSkill : DisciplineSkills)
+    {
+        if (disciplineSkill.EQSkill != eqSkill || player->HasAura(disciplineSkill.SpellID) == false)
+            continue;
+        return IsInGameIdentityForm(player) == false ? &disciplineSkill : nullptr;
+    }
+    return nullptr;
+}
+
+// A Monk attack's hit result under the discipline that waits for it (research 38 D3830, D3832).  Thunderkick's bonus comes off the miss chance: the core has
+// rolled already, so a miss turns into a hit with chance bonus / miss chance, and is then still open to a Block Body or Riposte.  Silentfist's punch can't be
+// missed, dodged, parried or blocked at all.  Returns true for that one, so nothing else avoids it.  A creature's ordinary block, which only takes its block
+// value off the damage, is rolled with the damage in the core and stays
+bool EverQuestMod::HandleDisciplineOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo& missCondition)
+{
+    if (spell == nullptr || target == nullptr || spell->GetCaster() == nullptr || spell->GetCaster()->IsPlayer() == false || spell->GetCaster() == target)
+        return false;
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    uint16 eqSkill = spellInfo != nullptr ? GetEQSkillForSpell(spellInfo->Id) : 0;
+    if (IsEQMonkAttackSkill(eqSkill) == false)
+        return false;
+    Player* player = spell->GetCaster()->ToPlayer();
+    EverQuestDisciplineSkill const* disciplineSkill = GetActiveDisciplineSkill(player, eqSkill);
+    if (disciplineSkill == nullptr || disciplineSkill->HitPercent <= 0)
+        return false;
+
+    if (disciplineSkill->HitPercent >= EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT)
+    {
+        if (missCondition != SPELL_MISS_NONE && missCondition != SPELL_MISS_MISS && missCondition != SPELL_MISS_DODGE && missCondition != SPELL_MISS_PARRY
+            && missCondition != SPELL_MISS_BLOCK)
+            return false;
+        LOG_DEBUG("module.EverQuest", "EQDiscipline NeverAvoided player {} target {} discipline {} skill {} rolled {} -> 0", player->GetGUID().GetCounter(),
+            target->GetGUID().GetCounter(), disciplineSkill->SpellID, eqSkill, uint32(missCondition));
+        missCondition = SPELL_MISS_NONE;
+        return true;
+    }
+
+    if (missCondition != SPELL_MISS_MISS)
+        return false;
+    // The miss chance the core rolled against (Unit::MeleeSpellHitResult)
+    int32 skillDiff = int32(player->GetWeaponSkillValue(BASE_ATTACK, target)) - int32(target->GetMaxSkillValueForLevel(player));
+    float missChance = player->MeleeSpellMissChance(target, BASE_ATTACK, skillDiff, spellInfo->Id);
+    float hitChance = missChance > 0.0f ? std::min(100.0f, 100.0f * float(disciplineSkill->HitPercent) / missChance) : 100.0f;
+    bool isHit = roll_chance_f(hitChance);
+    LOG_DEBUG("module.EverQuest", "EQDiscipline HitBonus player {} target {} discipline {} skill {} miss chance {:.2f} bonus {} chance {:.2f} -> {}", player->GetGUID().GetCounter(),
+        target->GetGUID().GetCounter(), disciplineSkill->SpellID, eqSkill, missChance, disciplineSkill->HitPercent, hitChance, isHit == true ? "hit" : "miss");
+    if (isHit == true)
+        missCondition = SPELL_MISS_NONE;
+    return false;
+}
+
+// Is this spell the attack a never avoided discipline (Silentfist) the attacker has on waits for?
+bool EverQuestMod::IsDisciplineAttackNeverAvoided(Unit* attacker, SpellInfo const* spellInfo)
+{
+    if (attacker == nullptr || spellInfo == nullptr || attacker->IsPlayer() == false)
+        return false;
+    uint16 eqSkill = GetEQSkillForSpell(spellInfo->Id);
+    if (IsEQMonkAttackSkill(eqSkill) == false)
+        return false;
+    EverQuestDisciplineSkill const* disciplineSkill = GetActiveDisciplineSkill(attacker->ToPlayer(), eqSkill);
+    return disciplineSkill != nullptr && disciplineSkill->HitPercent >= EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT;
 }
 
 // The classes the core leaves no parry chance, whatever their auras say
@@ -158,15 +277,15 @@ void EverQuestMod::HandleDisciplineCast(Player* player, SpellInfo const* spellIn
         return;
     EverQuestDiscipline const& discipline = disciplineIter->second;
 
-    // Only one runs at a time, so one waiting for its strike makes way
+    // Only one runs at a time, so one waiting for its attack makes way
     for (auto const& disciplineEntry : DisciplinesBySpellID)
     {
         if (disciplineEntry.first != spellInfo->Id)
             player->RemoveAurasDueToSpell(disciplineEntry.first);
     }
 
-    // A character who can't parry gets the same cover as a dodge from the front, from a second class's discipline.  It lasts as the discipline does, and goes
-    // with it if the discipline ends early (see RemoveDisciplineStandInsOnAuraRemove)
+    // A character who can't parry gets a parry discipline's (Weapon Shield's) cover as a dodge from the front, from a second class's discipline.  It lasts as the
+    // discipline does, and goes with it if the discipline ends early (see RemoveDisciplineStandInsOnAuraRemove)
     if (spellInfo->HasAura(SPELL_AURA_MOD_PARRY_PERCENT) == true && CanPlayerParry(player) == false)
     {
         Aura* dodgeAura = player->AddAura(EQ_DISCIPLINE_NIMBLE_SPELL_ID, player);

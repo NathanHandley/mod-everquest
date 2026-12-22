@@ -107,6 +107,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_DISCIPLINE_UNHOLY_AURA_SPELL_ID          97687
 #define EQ_DISCIPLINE_UNHOLY_AURA_DAMAGE_PERCENT    150
 #define EQ_DISCIPLINE_NIMBLE_SPELL_ID               97680
+#define EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT     100     // Silentfist's hit bonus: its attack isn't missed, dodged, parried or fully blocked either
 #define EQ_DISCIPLINE_PURETONE_SPELL_ID             97690
 #define EQ_DISCIPLINE_PURETONE_BOOST_PERCENT        180
 #define EQ_DISCIPLINE_HOLYFORGE_SPELL_ID            97683
@@ -1723,6 +1724,16 @@ public:
     unordered_map<uint8, uint8> UseLevelsByEQClassID;
 };
 
+// What a discipline does to one EverQuest skill (research 38 D3830-D3834): its Dummy effects with the skill in their misc value (the converter's Disciplines.csv)
+class EverQuestDisciplineSkill
+{
+public:
+    uint32 SpellID = 0;
+    uint16 EQSkill = 0;
+    int32 Percent = 0;                                      // Damage for a Monk attack.  100 for Riposte and Double Attack, which are on or off
+    int32 HitPercent = 0;                                   // Monk attacks: comes off the miss chance.  EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT also stops a dodge, parry and block
+};
+
 class EverQuestAutoLearnSpell
 {
 public:
@@ -2329,6 +2340,7 @@ public:
     unordered_map<uint32, EverQuestItemFocus> ItemFocusByItemTemplateID;
     unordered_map<uint32, unordered_map<uint8, uint32>> ScrollLearnLevelByEQClassIDBySpellID; // Filled at startup with the item focus data, and only read after
     unordered_map<uint32, EverQuestDiscipline> DisciplinesBySpellID;    // Filled at startup, and only read after
+    vector<EverQuestDisciplineSkill> DisciplineSkills;                  // Filled as the spells load, and only read after
     unordered_map<uint32, vector<EverQuestTrap>> TrapsByMapID;          // Filled at startup, and only read after
     std::mutex TrapRearmTimesMutex;
     unordered_map<uint64, time_t> TrapRearmTimesByMapInstanceAndTrapKey;    // Under TrapRearmTimesMutex, as is the prune time
@@ -3045,6 +3057,10 @@ public:
     void UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS);
     bool IsDisciplineSpell(uint32 spellID);
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+    void RegisterDisciplineSkillOnLoad(SpellInfo const* spellInfo);
+    EverQuestDisciplineSkill const* GetActiveDisciplineSkill(Player* player, uint16 eqSkill);
+    bool HandleDisciplineOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo& missCondition);
+    bool IsDisciplineAttackNeverAvoided(Unit* attacker, SpellInfo const* spellInfo);
     // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
     void LoadSkillCapData();
     void ValidateRiposteEffectSpell();

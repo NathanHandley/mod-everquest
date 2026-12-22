@@ -93,7 +93,8 @@ public:
         if (attacker == nullptr)
             return true;
 
-        if (attacker->isSpellBlocked(defender, aura->GetSpellInfo(), BASE_ATTACK) == true)
+        // A Silentfist punch is never blocked (research 38 D3832), and its discipline is still on here: the hit's damage, which spends it, comes after its auras
+        if (EverQuest->IsDisciplineAttackNeverAvoided(attacker, aura->GetSpellInfo()) == false && attacker->isSpellBlocked(defender, aura->GetSpellInfo(), BASE_ATTACK) == true)
         {
             defender->RemoveAura(aura);
             return true;

@@ -95,6 +95,9 @@ public:
                 spell->SpellFamilyName = SPELLFAMILY_GENERIC;
         }
 
+        // Research 38-D: which EverQuest skill a discipline acts on.  The discipline table loads at OnAfterConfigLoad, before this
+        EverQuest->RegisterDisciplineSkillOnLoad(spell);
+
         // Only adjust EQ-generated spells
         if (spell->World != MW_WORLD_NORRATH)
             return;
