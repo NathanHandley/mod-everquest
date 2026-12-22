@@ -372,7 +372,8 @@ bool EverQuestMetaMod::IsCloseQuartersSpell(SpellInfo const* spellInfo) const
 }
 
 // A stock WoW spell (below the converter's spell range) that is harmful magic with a real cast.  Channels are left out since their time is not a cast to
-// skip, and so is anything with a minimum range, which the melee range cap would leave with no range to be cast from
+// skip, and so is anything with a minimum range, which the melee range cap would leave with no range to be cast from.  The client's link window has a copy
+// (MWAbilityLink_Scripts.cpp, IsBattlemageStockSpell): change both together
 bool EverQuestMetaMod::IsCloseQuartersStockSpell(SpellInfo const* spellInfo) const
 {
     if (spellInfo == nullptr || EverQuest->ConfigSystemSpellDBCIDMin == 0 || spellInfo->Id >= EverQuest->ConfigSystemSpellDBCIDMin)
