@@ -500,21 +500,15 @@ class EverQuest_EmpoweredRenewSpellScript : public AuraScript
     }
 };
 
-// The rogue poison talents reach EQ weapon poisons through this script, which the converter attaches to every spell an EQ rogue
-// poison procs.  Master Poisoner is built here rather than aligned because the spell its own talent triggers (45176) does not
-// exist in 3.3.5 at all, so its critical hit bonus never worked for WOW poisons either, and Deadly Brew's core script only ever
-// sees spells in the rogue poison family
-static constexpr uint32 EQ_SPELL_ID_ROGUE_MASTER_POISONER_RANK1 = 31226;
-static constexpr uint32 EQ_SPELL_ID_ROGUE_DEADLY_BREW_RANK1 = 51625;
-static constexpr uint32 EQ_SPELL_ID_ROGUE_CRIPPLING_POISON = 3409;
-
+// Marks what an EQ weapon poison hits as poisoned, so that a direct damage poison leaves something behind that reads as a poison too.  The converter attaches it to every
+// spell an EQ rogue poison procs.  T1323: the mark is all it does.  It carries no critical hit bonus (Master Poisoner's) and brings no Crippling Poison (Deadly Brew's)
 class EverQuest_RoguePoisonSpellScript : public SpellScript
 {
     PrepareSpellScript(EverQuest_RoguePoisonSpellScript);
 
     void HandleAfterHit()
     {
-        if (IsEQTalentInteractionEnabled() == false)
+        if (EverQuest->IsEnabled == false || EverQuest->ConfigSystemRoguePoisonMarkerSpellID == 0)
             return;
 
         Unit* caster = GetCaster();
@@ -525,23 +519,8 @@ class EverQuest_RoguePoisonSpellScript : public SpellScript
         if (player == nullptr)
             return;
 
-        // Mark the target as poisoned, carrying whatever critical hit bonus Master Poisoner grants this rogue.  The mark lands
-        // for every poison, talented or not, so that a direct damage poison still leaves something behind that reads as a poison
-        if (EverQuest->ConfigSystemRoguePoisonMarkerSpellID != 0)
-        {
-            int32 criticalHitPercent = 0;
-            if (AuraEffect const* masterPoisonerEffect = player->GetAuraEffectOfRankedSpell(EQ_SPELL_ID_ROGUE_MASTER_POISONER_RANK1, EFFECT_0))
-                criticalHitPercent = masterPoisonerEffect->GetAmount();
-            player->CastCustomSpell(target, EverQuest->ConfigSystemRoguePoisonMarkerSpellID, &criticalHitPercent, nullptr, nullptr, true);
-        }
-
-        // Deadly Brew gives a poison application its chance to also apply Crippling Poison, the same chance the talent carries
-        if (AuraEffect const* deadlyBrewEffect = player->GetAuraEffectOfRankedSpell(EQ_SPELL_ID_ROGUE_DEADLY_BREW_RANK1, EFFECT_0))
-        {
-            SpellInfo const* deadlyBrewSpellInfo = deadlyBrewEffect->GetSpellInfo();
-            if (deadlyBrewSpellInfo != nullptr && roll_chance_i(int32(deadlyBrewSpellInfo->ProcChance)) == true)
-                player->CastSpell(target, EQ_SPELL_ID_ROGUE_CRIPPLING_POISON, true);
-        }
+        int32 criticalHitPercent = 0;
+        player->CastCustomSpell(target, EverQuest->ConfigSystemRoguePoisonMarkerSpellID, &criticalHitPercent, nullptr, nullptr, true);
     }
 
     void Register() override
@@ -745,20 +724,8 @@ void EverQuestMod::HandleEQDeathKnightTalentsOnSpellCast(Player* player, Spell* 
     }
 }
 
+// T1323: the talents' own scripts aren't registered any more, as no spell_script_names row names them (a registered script without a row is an error line at start)
 void AddEverQuestTalentInteractionScripts()
 {
-    RegisterSpellScript(EverQuest_ColdSnapSpellScript);
-    RegisterSpellScript(EverQuest_HotStreakAuraScript);
-    RegisterSpellScript(EverQuest_BrainFreezeAuraScript);
-    RegisterSpellScript(EverQuest_NightfallAuraScript);
-    RegisterSpellScript(EverQuest_ShadowEmbraceAuraScript);
-    RegisterSpellScript(EverQuest_EradicationAuraScript);
-    RegisterSpellScript(EverQuest_ImprovedFearAuraScript);
-    RegisterSpellScript(EverQuest_GraceAuraScript);
-    RegisterSpellScript(EverQuest_HolyConcentrationAuraScript);
-    RegisterSpellScript(EverQuest_ImprovedSpiritTapAuraScript);
-    RegisterSpellScript(EverQuest_ShadowWeavingSpellScript);
-    RegisterSpellScript(EverQuest_EmpoweredRenewSpellScript);
     RegisterSpellScript(EverQuest_RoguePoisonSpellScript);
-    RegisterSpellScript(EverQuest_DemonicEmpowermentSpellScript);
 }

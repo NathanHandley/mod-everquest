@@ -65,7 +65,7 @@ class EverQuest_FrostbiteChillSpellScript : public SpellScript
     }
 };
 
+// T1323: not registered any more, as no spell_script_names row names it
 void AddEverQuestFrostbiteChillSpellScripts()
 {
-    RegisterSpellScript(EverQuest_FrostbiteChillSpellScript);
 }

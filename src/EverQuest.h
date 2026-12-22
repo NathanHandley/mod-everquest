@@ -2162,7 +2162,9 @@ public:
     uint32 ConfigDeathFallbackGraveyardID = 0;
     bool ConfigLoginReturnCharactersToNorrath = true;
     bool ConfigClientVersionCheckEnabled = false;
-    bool ConfigSpellTalentAlignmentEnabled;
+    // T1323: WoW talents don't influence EverQuest spells, for good.  Not a setting any more: a conf that still has EverQuest.Spell.TalentAlignmentEnabled turns nothing on.
+    // The code behind it goes after the release
+    static constexpr bool ConfigSpellTalentAlignmentEnabled = false;
     bool ConfigQuestGrantExpOnRepeatCompletion;
     uint32 ConfigEventSpawnMaxLifetimeInSeconds = 1800;
     bool ConfigExpLossOnDeathEnabled;
