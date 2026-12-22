@@ -191,9 +191,17 @@ void EverQuestMod::ShadowStepPlayer(Player* player)
         player->NearTeleportTo(x, y, z, player->GetOrientation());
 }
 
-void EverQuestMod::ReclaimPetForPlayer(Player* player)
+void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo)
 {
-    Pet* pet = player->GetPet();
+    // 24-P6: the pet the spell means, the casting class's own even when another class's pet is focused (GetPetForSpell; key 0: GetPet())
+    Pet* pet = player->GetPetForSpell(spellInfo);
+    // The caster's own pet of no class (a sourceless pet spell's) is still taken when the casting class has none out; another class's never is
+    if (pet == nullptr)
+    {
+        Pet* focusedPet = player->GetPet();
+        if (focusedPet != nullptr && player->BucketForMinion(focusedPet) == MW_PET_BUCKET_CHARACTER)
+            pet = focusedPet;
+    }
     if (pet == nullptr || pet->IsAlive() == false || pet->getPetType() != SUMMON_PET)
         return;
 
@@ -1273,11 +1281,13 @@ void EverQuestMod::LogQuietSpellCheck(Player* player, uint32 spellID, char const
 }
 
 // quiet: a dry check (CoH-Q3), the same answer with no chat line
-SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster, bool quiet)
+SpellCastResult EverQuestMod::GetCallPetCastResult(Unit* caster, SpellInfo const* spellInfo, bool quiet)
 {
     if (caster == nullptr)
         return SPELL_FAILED_DONT_REPORT;
-    Guardian* pet = caster->GetGuardianPet();
+    // 24-P6 EQ-b: a player's is the pet the spell's TARGET_UNIT_PET teleports, the casting class's own even when another class's pet is focused
+    // (GetGuardianPetForSpell; key 0: GetGuardianPet())
+    Guardian* pet = caster->IsPlayer() == true ? caster->ToPlayer()->GetGuardianPetForSpell(spellInfo) : caster->GetGuardianPet();
     if (pet == nullptr || pet->IsAlive() == false)
         return SPELL_FAILED_NO_PET;
     if (pet->GetThreatMgr().IsThreateningAnyone() == true)

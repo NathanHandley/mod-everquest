@@ -107,6 +107,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_DISCIPLINE_UNHOLY_AURA_SPELL_ID          97687
 #define EQ_DISCIPLINE_UNHOLY_AURA_DAMAGE_PERCENT    150
 #define EQ_DISCIPLINE_NIMBLE_SPELL_ID               97680
+#define EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT     100     // Silentfist's hit bonus: its attack isn't missed, dodged, parried or fully blocked either
 #define EQ_DISCIPLINE_PURETONE_SPELL_ID             97690
 #define EQ_DISCIPLINE_PURETONE_BOOST_PERCENT        180
 #define EQ_DISCIPLINE_HOLYFORGE_SPELL_ID            97683
@@ -212,6 +213,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_SKILL_ID_ROUND_KICK                      38
 #define EQ_SKILL_ID_SAFE_FALL                       39  // A passive (38-P)
 #define EQ_SKILL_ID_TIGER_CLAW                      52
+#define EQ_SKILL_ID_TAUNT                           73  // No roll and no rank: it only says which class has Taunt, and from which level (T1308)
 // The passives' rules (research 38 sections 2.4-2.6, row 38-P; TAKP zone/attack.cpp): Block Body (value + 100) / 25 %, Riposte (value + 100) / 55 %, both
 // integer percents; Double Attack's value against a 0-499 roll.  Each is then scaled by its systemconfigs CombatSkill*ChanceScalePercent
 #define EQ_BLOCKBODY_CHANCE_VALUE_ADD               100
@@ -641,7 +643,6 @@ enum EverQuestLossOfControlCategory
 #define EQ_TRACKING_FOUND_DISTANCE                  15.0f   // Within this many yards, the tracked creature counts as found
 #define EQ_TRACKING_SCAN_MIN_INTERVAL_MS            2000    // Minimum time between track scans for one player (guards against command spam)
 
-#define EQ_PLAYER_CUSTOMDATA_CLASSAURA              "EQClassAura"
 #define EQ_PLAYER_CUSTOMDATA_GAMEFORM               "EQGameForm"    // Research 36-X2 (EverQuestPlayerGameFormState)
 #define EQ_PLAYER_CUSTOMDATA_COMBATSKILL            "EQCombatSkill"     // Research 38-P (EverQuestPlayerCombatSkillState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
@@ -1281,91 +1282,6 @@ public:
     uint32 NativeDisplayID = 0;
 };
 
-// These need to sync with the converter's values (ClassAuraSpellType.cs)
-enum EverQuestClassAuraSpellType : uint32
-{
-    EQ_CLASSAURA_SPELL_ENCHANTER_PASSIVE = 0,
-    EQ_CLASSAURA_SPELL_ENCHANTER_AURA = 1,
-    EQ_CLASSAURA_SPELL_ENCHANTER_FOCUS = 2,
-    EQ_CLASSAURA_SPELL_BARD_PASSIVE = 3,
-    EQ_CLASSAURA_SPELL_BARD_AURA = 4,
-    EQ_CLASSAURA_SPELL_BARD_INSTRUMENT = 5,
-    EQ_CLASSAURA_SPELL_MONK_PASSIVE = 6,
-    EQ_CLASSAURA_SPELL_MONK_AURA = 7,
-    EQ_CLASSAURA_SPELL_MONK_LIGHT_ARMOR = 8,
-    EQ_CLASSAURA_SPELL_MONK_HEAVY_ARMOR = 9,
-    EQ_CLASSAURA_SPELL_RANGER_PASSIVE = 10,
-    EQ_CLASSAURA_SPELL_RANGER_AURA = 11,
-    EQ_CLASSAURA_SPELL_RANGER_FOCUS = 12,
-    EQ_CLASSAURA_SPELL_RANGER_COMPOUND_INJURY = 13,
-    EQ_CLASSAURA_SPELL_ROGUE_PASSIVE = 14,
-    EQ_CLASSAURA_SPELL_ROGUE_AURA = 15,
-    EQ_CLASSAURA_SPELL_ROGUE_EXPLOIT = 16,
-    EQ_CLASSAURA_SPELL_PALADIN_PASSIVE = 17,
-    EQ_CLASSAURA_SPELL_PALADIN_AURA = 18,
-    EQ_CLASSAURA_SPELL_PALADIN_HEAL = 19,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_PASSIVE = 20,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_AURA = 21,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_EDGE = 22,
-    EQ_CLASSAURA_SPELL_WARRIOR_PASSIVE = 23,
-    EQ_CLASSAURA_SPELL_WARRIOR_AURA = 24,
-    EQ_CLASSAURA_SPELL_WIZARD_PASSIVE = 25,
-    EQ_CLASSAURA_SPELL_WIZARD_AURA = 26,
-    EQ_CLASSAURA_SPELL_WIZARD_FOCUS = 27,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PASSIVE = 28,
-    EQ_CLASSAURA_SPELL_MAGICIAN_AURA = 29,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PET_PASSIVE = 30,
-    EQ_CLASSAURA_SPELL_MAGICIAN_OWNER_FOCUS = 31,
-    EQ_CLASSAURA_SPELL_MAGICIAN_PET_FURY = 32,
-    EQ_CLASSAURA_SPELL_NECROMANCER_PASSIVE = 33,
-    EQ_CLASSAURA_SPELL_NECROMANCER_AURA = 34,
-    EQ_CLASSAURA_SPELL_NECROMANCER_MARK = 35,
-    EQ_CLASSAURA_SPELL_CLERIC_PASSIVE = 36,
-    EQ_CLASSAURA_SPELL_CLERIC_AURA = 37,
-    EQ_CLASSAURA_SPELL_CLERIC_CADENCE = 38,
-    EQ_CLASSAURA_SPELL_CLERIC_HASTE = 39,
-    EQ_CLASSAURA_SPELL_DRUID_PASSIVE = 40,
-    EQ_CLASSAURA_SPELL_DRUID_AURA = 41,
-    EQ_CLASSAURA_SPELL_DRUID_REGROWTH = 42,
-    EQ_CLASSAURA_SPELL_SHAMAN_PASSIVE = 43,
-    EQ_CLASSAURA_SPELL_SHAMAN_AURA = 44,
-    EQ_CLASSAURA_SPELL_SHAMAN_WARSPIRIT = 45,
-    EQ_CLASSAURA_SPELL_SHAMAN_VIGOR = 46,
-    EQ_CLASSAURA_SPELL_CAST_SPEED_HELPER = 47,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_FIRE = 48,
-    EQ_CLASSAURA_SPELL_WARRIOR_UNRELENTING_ASSAULT = 49,
-    EQ_CLASSAURA_SPELL_WARRIOR_RIPOSTE = 50,
-    EQ_CLASSAURA_SPELL_RANGER_REFLEX = 51, // Was the Bard's Virtuoso Vigor until the slot was reused
-    EQ_CLASSAURA_SPELL_MONK_CHI_SURGE = 52,
-    EQ_CLASSAURA_SPELL_PALADIN_DEFLECTION = 53,
-    EQ_CLASSAURA_SPELL_ROGUE_LUCKY_STRIKE = 54,
-    EQ_CLASSAURA_SPELL_ROGUE_LUCKY_STRIKE_HELPER = 55,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_COLD = 56,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_NATURE = 57,
-    EQ_CLASSAURA_SPELL_DRUID_ENTANGLE_STRIKE = 58,
-    EQ_CLASSAURA_SPELL_SHAMAN_WARSPIRIT_VIGOR = 59,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT = 60,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_CHARGE = 61,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_HEAL = 62,
-    EQ_CLASSAURA_SPELL_NECROMANCER_SHADOW_EXCHANGE = 63,
-    EQ_CLASSAURA_SPELL_RANGER_COMPOUND_INJURY_MOVING = 64,
-    EQ_CLASSAURA_SPELL_MAGICIAN_DETONATE_SUMMONED = 65,
-    EQ_CLASSAURA_SPELL_MAGICIAN_DETONATE_SUMMONED_BLAST = 66,
-    EQ_CLASSAURA_SPELL_CLERIC_RADIANCE = 67,
-    EQ_CLASSAURA_SPELL_CLERIC_RADIANCE_FREE_MANA = 68,
-    EQ_CLASSAURA_SPELL_WIZARD_INTENSIFIED_SKYFALL = 69,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_BLOOD_DEBT_VITALITY = 70,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_SHADOW = 71,
-    EQ_CLASSAURA_SPELL_DRUID_NATURES_BALANCE_ARCANE = 72,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS = 73,
-    EQ_CLASSAURA_SPELL_SHADOWKNIGHT_FOCUS_MANA = 74,
-    EQ_CLASSAURA_SPELL_BEASTLORD_PASSIVE = 75,
-    EQ_CLASSAURA_SPELL_BEASTLORD_AURA = 76,
-    EQ_CLASSAURA_SPELL_BEASTLORD_PET_PASSIVE = 77,
-    EQ_CLASSAURA_SPELL_VAH_SHIR_INSTINCTS = 78,
-    EQ_CLASSAURA_SPELL_TYPE_COUNT = 79
-};
-
 class EverQuestPlayerClientMoveState : public DataMap::Base
 {
 public:
@@ -1477,18 +1393,11 @@ public:
     uint8 EyeColor = 0; // The skin byte
 };
 
-// Research 36-X2: moved out of EverQuestPlayerClassAuraState, so the class aura removal does not take the Adventurer's form flag with it
+// Research 36-X2: the Adventurer's form flag (once a field of the retired class aura state)
 class EverQuestPlayerGameFormState : public DataMap::Base
 {
 public:
     bool WasInGameIdentityForm = false;         // In a game identity form (MergedWorlds' Ragnarok Online form) at the last update
-};
-
-class EverQuestPlayerClassAuraState : public DataMap::Base
-{
-public:
-    uint64 NextUnrelentingAssaultStackAtMS = 0;
-    ObjectGuid PendingRiposteTargetGUID;
 };
 
 class EverQuestPlayerTrackingState : public DataMap::Base
@@ -1814,6 +1723,16 @@ public:
     uint32 ReuseInSeconds = 0;
     bool IsTimed = true;                                    // One at a time: a running timed discipline holds the next one back, a waiting one is replaced
     unordered_map<uint8, uint8> UseLevelsByEQClassID;
+};
+
+// What a discipline does to one EverQuest skill (research 38 D3830-D3834): its Dummy effects with the skill in their misc value (the converter's Disciplines.csv)
+class EverQuestDisciplineSkill
+{
+public:
+    uint32 SpellID = 0;
+    uint16 EQSkill = 0;
+    int32 Percent = 0;                                      // Damage for a Monk attack.  100 for Riposte and Double Attack, which are on or off
+    int32 HitPercent = 0;                                   // Monk attacks: comes off the miss chance.  EQ_DISCIPLINE_NEVER_AVOIDED_HIT_PERCENT also stops a dodge, parry and block
 };
 
 class EverQuestAutoLearnSpell
@@ -2210,13 +2129,6 @@ public:
     uint32 ConfigSystemClassChangeSpellID = 0;
     uint32 ConfigSystemCastSpeedHelperSpellID = 0;      // Research 36-X2 (D1741): the cast speed helper aura (EverQuest_CastAdjustments.cpp)
     uint32 ConfigSystemVahShirInstinctsSpellID = 0;     // Research 36-X2 (D1741): the Vah Shir racial passive
-    bool ConfigSystemClassAuraEnabled = false;
-    uint32 ConfigSystemClassAuraSpellIDs[EQ_CLASSAURA_SPELL_TYPE_COUNT] = { 0 };
-    uint32 ConfigSystemClassAuraSpellIDMin = 0;
-    uint32 ConfigSystemClassAuraSpellIDMax = 0;
-    uint32 ConfigSystemClassAuraMonkDoubleToTripleAttackChancePercent = 50;
-    uint32 ConfigSystemClassAuraWarriorRiposteChancePercent = 5;
-    uint32 ConfigSystemClassAuraWarriorUnrelentingAssaultStackIntervalInMS = 4000;
     float ConfigSystemSlowBossEffectivenessMod = 0.5f;
     uint32 ConfigSystemRaidBossRespawnVarianceInSec;
     uint32 ConfigSystemRaidMiniBossRespawnVarianceInSec = 0;
@@ -2429,6 +2341,7 @@ public:
     unordered_map<uint32, EverQuestItemFocus> ItemFocusByItemTemplateID;
     unordered_map<uint32, unordered_map<uint8, uint32>> ScrollLearnLevelByEQClassIDBySpellID; // Filled at startup with the item focus data, and only read after
     unordered_map<uint32, EverQuestDiscipline> DisciplinesBySpellID;    // Filled at startup, and only read after
+    vector<EverQuestDisciplineSkill> DisciplineSkills;                  // Filled as the spells load, and only read after
     unordered_map<uint32, vector<EverQuestTrap>> TrapsByMapID;          // Filled at startup, and only read after
     std::mutex TrapRearmTimesMutex;
     unordered_map<uint64, time_t> TrapRearmTimesByMapInstanceAndTrapKey;    // Under TrapRearmTimesMutex, as is the prune time
@@ -2690,6 +2603,7 @@ public:
     void LoadSpellMovementCastSnareData();
     bool IsMovementCastSpell(uint32 spellID);
     bool IsMovementCastSnareSpell(uint32 spellID);
+    bool IsMovementCastInProgress(Spell const* spell); // The cast's own spell or, for an Ability Link's joint cast, its partner is a movement-cast one
     Spell* GetActiveMovementCastSpellForPlayer(Player* player);
     bool IsMovementCastStartBlockedForPlayer(Player* player, Spell* spell);
     void CancelMovementCastForJumpingPlayer(Player* player);
@@ -2806,7 +2720,7 @@ public:
     int32 GetWipeHateListChanceOnLanding(Unit* target, int32 baseChance);
     void RollWipeHateListOnUnit(Unit* caster, Unit* target, int32 chance);
     void TurnPlayerToFaceNorth(Player* player);
-    SpellCastResult GetCallPetCastResult(Unit* caster, bool quiet = false);
+    SpellCastResult GetCallPetCastResult(Unit* caster, SpellInfo const* spellInfo, bool quiet = false);
     // CoH-Q3 (29-L C6): a cast check of a dry Spell (Spell::IsMWDryCheck) gives the same answer as a real one but sends, counts and removes nothing.  The reason a
     // real cast would put in chat goes to the log here instead.  Word it without errgate's problem words
     void LogQuietSpellCheck(Player* player, uint32 spellID, char const* reason);
@@ -2847,15 +2761,6 @@ public:
     void ClearEQCastTimeForPlayer(Player* player);
     void HandleEQCastTimeOnCast(Player* player, Spell* spell);
 
-    // What is left of the retired EQ class aura code until 36-X2 B (EverQuest_ClassAuras.cpp)
-    void SetClassAuraSpellIDFromConfigKey(const string& spellTypeName, uint32 spellID);
-    bool IsClassAuraSystemEnabled();
-    uint32 GetClassAuraSpellID(EverQuestClassAuraSpellType spellType);
-    bool PlayerHasClassAura(Player* player, EverQuestClassAuraSpellType auraSpellType);
-    EverQuestPlayerClassAuraState* GetClassAuraStateForPlayer(Player* player);
-    void UpdateClassAurasForPlayer(Player* player, uint32 diffInMS);
-    void UpdateWarriorClassAuraForPlayer(Player* player);
-    void HandleClassAuraWarriorMeleeAttackedOnRoll(Player* warrior, Unit const* attacker, int32& missChance, int32& dodgeChance, int32& parryChance, int32& blockChance, int32& critChance);
     uint32 GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType);
     uint32 GetItemBaneDamage(uint32 itemTemplateID, Unit const* victim) const;
     uint32 GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
@@ -2929,6 +2834,7 @@ public:
     bool HasPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     const EverQuestPet& GetPetDataForCreatureTemplateID(uint32 creatureTemplateID);
     void TryResummonTemporaryUnsummonedEQPet(Player* player);
+    void TryResummonTemporaryUnsummonedEQClassPets(Player* player);   // 24-P2b: its MW.ClassPets.Enable 1 branch, by Player::ResummonTempUnsummonedPet
     void FixInvalidCharacterPetModelIDs();
     void RemoveStaleSavedPetSpells();
     bool CanPetCreatureTemplateTeachSpell(uint32 creatureTemplateID, uint32 spellID);
@@ -3145,7 +3051,7 @@ public:
     bool IsDestroySpellBlockedByTarget(SpellInfo const* spellInfo, Unit* target);
     bool HandleDestroySpellHit(Spell* spell, Unit* target);
     void ShadowStepPlayer(Player* player);
-    void ReclaimPetForPlayer(Player* player);
+    void ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo);
     void UpdateEQMountRulesForPlayer(Player* player);
     void LoadTrapData();
     void UpdateTrapsForPlayer(Player* player, uint32 diffInMS);
@@ -3153,6 +3059,10 @@ public:
     void UpdateForbiddenAreasForPlayer(Player* player, uint32 diffInMS);
     bool IsDisciplineSpell(uint32 spellID);
     bool HandleDisciplineOnCheckCast(Player* player, Spell* spell, SpellCastResult& res);
+    void RegisterDisciplineSkillOnLoad(SpellInfo const* spellInfo);
+    EverQuestDisciplineSkill const* GetActiveDisciplineSkill(Player* player, uint16 eqSkill);
+    bool HandleDisciplineOnSpellHitResult(Spell* spell, Unit* target, SpellMissInfo& missCondition);
+    bool IsDisciplineAttackNeverAvoided(Unit* attacker, SpellInfo const* spellInfo);
     // EverQuest combat skills (research 38-B, EverQuest_CombatSkills.cpp): the skill value from the TAKP cap table, the button rules, Disarm
     void LoadSkillCapData();
     void ValidateRiposteEffectSpell();
@@ -3452,7 +3362,7 @@ public:
     void SetMoveWhileCastingForPlayer(Player* player, bool moveWhileCasting);
     void SaveMoveWhileCastingForPlayer(Player* player);
     void RefreshMoveWhileCastingStateForPlayer(Player* player);
-    bool IsMoveWhileCastingEnabledForPlayer(Player* player);
+    bool IsMoveWhileCastingEnabledForPlayer(Player const* player);
     bool GetMountInertiaForPlayer(Player* player);
     void SetMountInertiaForPlayer(Player* player, bool mountInertia);
     void SaveMountInertiaForPlayer(Player* player);

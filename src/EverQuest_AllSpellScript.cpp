@@ -551,9 +551,15 @@ public:
         if (EverQuest->IsSpellRipostedByCreatureEnrage(spell, target, targetInfo.missCondition) == true)
             targetInfo.missCondition = SPELL_MISS_PARRY;
 
-        // Research 38-P (D3821): a landed melee spell, any caster's, at a Block Body or Riposte holder (a player, so never the creature above).  The
-        // result is a bit field, so it goes in and comes back by value
-        targetInfo.missCondition = EverQuest->HandleCombatSkillsOnSpellHitResult(spell, target, SpellMissInfo(targetInfo.missCondition));
+        // Research 38-D: Thunderkick and Silentfist help their Monk attack hit.  Before Block Body and Riposte below, which a Silentfist punch never reaches: a
+        // Riposte would queue its counter swing for an attack that lands
+        SpellMissInfo missCondition = SpellMissInfo(targetInfo.missCondition); // A bit field, so it goes in and comes back by value
+        bool isNeverAvoided = EverQuest->HandleDisciplineOnSpellHitResult(spell, target, missCondition);
+
+        // Research 38-P (D3821): a landed melee spell, any caster's, at a Block Body or Riposte holder (a player, so never the creature above)
+        if (isNeverAvoided == false)
+            missCondition = EverQuest->HandleCombatSkillsOnSpellHitResult(spell, target, missCondition);
+        targetInfo.missCondition = missCondition;
     }
 
     // Auras with a full duration over 20 seconds (or none at all) come off first, so short refreshing ones like Replenishment and bard song ticks don't soak up the dispels.
@@ -663,7 +669,7 @@ public:
             }
             if ((spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY || (spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_APPLY_AURA && spellInfo->Effects[EFFECT_0].ApplyAuraName == SPELL_AURA_DUMMY))
                 && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_RECLAIMPET)
-                EverQuest->ReclaimPetForPlayer(player);
+                EverQuest->ReclaimPetForPlayer(player, spellInfo);
         }
 
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)

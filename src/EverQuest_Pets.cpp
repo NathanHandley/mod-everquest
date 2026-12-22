@@ -453,39 +453,43 @@ bool EverQuestMod::CanPetCreatureTemplateTeachSpell(uint32 creatureTemplateID, u
 
 void EverQuestMod::TeachPetOverflowTemplateSpells(Player* player)
 {
-    if (player->GetPetGUID().IsEmpty() == true)
-        return;
-    Pet* pet = player->GetPet();
-    if (pet == nullptr || pet->IsInWorld() == false || pet->isBeingLoaded() == true)
-        return;
-    CreatureTemplate const* creatureTemplate = pet->GetCreatureTemplate();
-    if (creatureTemplate == nullptr || HasPetDataForCreatureTemplateID(creatureTemplate->Entry) == false)
+    if (player->GetPetGUID().IsEmpty() == true && player->HasAnyLiveClassPet() == false)
         return;
 
-    // Only walk the slots for a new pet object or after its level moves, since a slot spell can carry a SpellLevel gate
-    EverQuestPetOverflowSpellState* overflowState = pet->CustomData.GetDefault<EverQuestPetOverflowSpellState>(EQ_CREATURE_CUSTOMDATA_PETOVERFLOWSPELLS);
-    uint8 petLevel = pet->GetLevel();
-    if (overflowState->LastAppliedLevel == petLevel)
-        return;
-    overflowState->LastAppliedLevel = petLevel;
-
-    for (uint8 spellIndex = MAX_CREATURE_SPELL_DATA_SLOT; spellIndex < MAX_CREATURE_SPELLS; ++spellIndex)
+    // 24-P6 EQ-b: every EQ class pet out, a held one too (one that loads held is a new object nothing has taught yet).  Key 0: GetPet() only
+    for (Pet* pet : player->GetClassPetsOrPet())
     {
-        uint32 spellID = creatureTemplate->spells[spellIndex];
-        if (spellID == 0)
+        if (pet->IsInWorld() == false || pet->isBeingLoaded() == true)
             continue;
-        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
-        if (spellInfo == nullptr)
+        CreatureTemplate const* creatureTemplate = pet->GetCreatureTemplate();
+        if (creatureTemplate == nullptr || HasPetDataForCreatureTemplateID(creatureTemplate->Entry) == false)
             continue;
 
-        // The same level gate Pet::InitLevelupSpellsForLevel applies to the first four slots
-        if (spellInfo->SpellLevel > petLevel)
+        // Only walk the slots for a new pet object or after its level moves, since a slot spell can carry a SpellLevel gate
+        EverQuestPetOverflowSpellState* overflowState = pet->CustomData.GetDefault<EverQuestPetOverflowSpellState>(EQ_CREATURE_CUSTOMDATA_PETOVERFLOWSPELLS);
+        uint8 petLevel = pet->GetLevel();
+        if (overflowState->LastAppliedLevel == petLevel)
+            continue;
+        overflowState->LastAppliedLevel = petLevel;
+
+        for (uint8 spellIndex = MAX_CREATURE_SPELL_DATA_SLOT; spellIndex < MAX_CREATURE_SPELLS; ++spellIndex)
         {
-            if (pet->HasSpell(spellID) == true)
-                pet->unlearnSpell(spellID, false);
+            uint32 spellID = creatureTemplate->spells[spellIndex];
+            if (spellID == 0)
+                continue;
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+            if (spellInfo == nullptr)
+                continue;
+
+            // The same level gate Pet::InitLevelupSpellsForLevel applies to the first four slots
+            if (spellInfo->SpellLevel > petLevel)
+            {
+                if (pet->HasSpell(spellID) == true)
+                    pet->unlearnSpell(spellID, false);
+            }
+            else
+                pet->learnSpell(spellID);
         }
-        else
-            pet->learnSpell(spellID);
     }
 }
 
@@ -514,6 +518,13 @@ void EverQuestMod::TryResummonTemporaryUnsummonedEQPet(Player* player)
 {
     // The core only brings a pet back after a zone change, mount or vehicle when the owner knows the summoning spell (Player::CanResummonPet), so a pet summoned by an
     // item click like the Orb of Mastery gets left behind with its pet number still held.  Logging in loads the pet without that check, so zoning does the same for EQ pets
+    // 24-P2b (row 19, Q-N, R6): with class pets on, every class's put-away entry, focused or held, by the core's own per-bucket rule
+    if (Player::IsClassPetsEnabled() == true)
+    {
+        TryResummonTemporaryUnsummonedEQClassPets(player);
+        return;
+    }
+
     uint32 petNumber = player->GetTemporaryUnsummonedPetNumber();
     if (petNumber == 0)
         return;
@@ -535,4 +546,53 @@ void EverQuestMod::TryResummonTemporaryUnsummonedEQPet(Player* player)
     if (pet->LoadPetFromDB(player, 0, petNumber, true) == false)
         delete pet;
     player->SetTemporaryUnsummonedPetNumber(0);
+}
+
+void EverQuestMod::TryResummonTemporaryUnsummonedEQClassPets(Player* player)
+{
+    // Wait out the same states the core does; a charm holds the bar.  A pet in the pet slot is no reason to wait: a held class's pet comes back held
+    if (player->IsPetNeedBeTemporaryUnsummoned() == true || player->IsSpectator() == true || player->InArena() == true)
+        return;
+    if (player->GetCharmGUID().IsEmpty() == false)
+        return;
+
+    PetStable const* petStable = player->GetPetStable();
+    if (petStable == nullptr)
+        return;
+
+    // The focused class first (its pet takes the focus when the slot is free), then the others, as the core's resummon orders them
+    uint8 const focusedBucket = player->GetFocusedPetBucket();
+    uint8 order[MAX_MW_PET_BUCKETS + 1];
+    uint8 count = 0;
+    order[count++] = focusedBucket;
+    for (uint8 bucket = 0; bucket < MAX_MW_PET_BUCKETS; ++bucket)
+        if (bucket != focusedBucket)
+            order[count++] = bucket;
+
+    for (uint8 index = 0; index < count; ++index)
+    {
+        uint8 const bucket = order[index];
+        uint32 const petNumber = player->GetTempUnsummonedPet(bucket).petNumber;
+        if (petNumber == 0 || player->GetClassPet(bucket) != nullptr)
+            continue;
+
+        // A held pet left behind out of range waits for the core's next trigger (a dismount, a teleport), as a held Warcraft pet does
+        if (player->GetTempUnsummonedPet(bucket).waitsForTrigger == true)
+            continue;
+
+        // Its row: the current pet (the focused class's), else a held class's (a hold can move the focused row into ClassPets)
+        uint32 creatureTemplateID = 0;
+        if (petStable->CurrentPet.has_value() == true && petStable->CurrentPet->PetNumber == petNumber)
+            creatureTemplateID = petStable->CurrentPet->CreatureId;
+        if (creatureTemplateID == 0)
+            for (PetStable::PetInfo const& classPet : petStable->ClassPets)
+                if (classPet.PetNumber == petNumber)
+                    creatureTemplateID = classPet.CreatureId;
+        if (creatureTemplateID == 0 || HasPetDataForCreatureTemplateID(creatureTemplateID) == false)
+            continue;
+
+        // The core's rule for the one class (still seated, usable here, not live, the entry cleared as the load starts, focused when the slot is free
+        // and the focused class keeps no entry of its own, else held), past its spell check, as the mirror above
+        player->ResummonTempUnsummonedPet(bucket, false);
+    }
 }

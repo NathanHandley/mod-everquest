@@ -205,7 +205,6 @@ void AddEverQuestFixedPercentHealSpellScripts();
 void AddEverQuestHarmTouchSpellScripts();
 void AddEverQuestDamageShieldMarkScripts();
 void AddEverQuestIntenseHealingExhaustionScripts();
-void AddEverQuestClassAuraScripts();
 void AddEverQuestDisciplineScripts();
 void AddEverQuestRainTargetBudgetScripts();
 void AddEverQuestIntensifyingPeriodicAuraScripts();
@@ -249,7 +248,6 @@ void Addmod_everquestScripts()
     AddEverQuestHarmTouchSpellScripts();
     AddEverQuestDamageShieldMarkScripts();
     AddEverQuestIntenseHealingExhaustionScripts();
-    AddEverQuestClassAuraScripts();
     AddEverQuestDisciplineScripts();
     AddEverQuestMetaMechanicScripts();
     AddEverQuestRainTargetBudgetScripts();

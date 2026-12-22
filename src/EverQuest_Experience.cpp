@@ -176,8 +176,8 @@ bool EverQuestMod::CanPetGainExperienceFromOwner(Player* owner)
     if (owner == nullptr)
         return false;
 
-    // Mirrors outs in Pet::GivePetXP
-    Pet* pet = owner->GetPet();
+    // Mirrors outs in Pet::GivePetXP.  24-P6 EQ-b: the hunter pet, focused or held, as the core's KillRewarder (GetHunterClassPet; key 0: GetPet())
+    Pet* pet = owner->GetHunterClassPet();
     if (pet == nullptr || pet->getPetType() != HUNTER_PET || pet->IsAlive() == false)
         return false;
     uint8 maxPetLevel = min(static_cast<uint8>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)), owner->GetLevel());
@@ -194,7 +194,7 @@ void EverQuestMod::GiveKillExperienceToPetOfPlayer(Player* owner, uint32 ownerEx
         return;
 
     // Same split as the core: all of it alone, half of it in a group
-    owner->GetPet()->GivePetXP(owner->GetGroup() != nullptr ? ownerExperience / 2 : ownerExperience);
+    owner->GetHunterClassPet()->GivePetXP(owner->GetGroup() != nullptr ? ownerExperience / 2 : ownerExperience);
 }
 
 uint32 EverQuestMod::GetKillExperienceForLevelCappedPlayer(Player* player, Player* killer, Unit* victim, float shareRate)
@@ -542,7 +542,8 @@ void EverQuestMod::GrantZoneWideGroupRewardsForKill(Player* killer, Unit* victim
         sScriptMgr->OnPlayerGiveXP(member, experience, victim, PlayerXPSource::XPSOURCE_KILL);
         member->GiveXP(experience, victim, reward.GroupRate);
 
-        Pet* pet = member->GetPet();
+        // 24-P6 EQ-b: the hunter pet, focused or held (key 0: GetPet())
+        Pet* pet = member->GetHunterClassPet();
         if (pet != nullptr)
             pet->GivePetXP(experience / 2);
     }
@@ -784,7 +785,8 @@ void EverQuestMod::LowerPlayerLevelWithFullRefreshForPlayer(Player* player, uint
 
     player->_ApplyAllLevelScaleItemMods(true);
 
-    if (Pet* pet = player->GetPet())
+    // 24-P6 EQ-b: every class pet out, a held one too, as the core's GiveLevel (key 0: GetPet() only)
+    for (Pet* pet : player->GetClassPetsOrPet())
         pet->SynchronizeLevelWithOwner();
 
     if (Guild* guild = player->GetGuild())
@@ -1086,10 +1088,11 @@ void EverQuestMod::RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLev
         player->SetClassTalentHoldLevel(oldLevel);
 
     // Pet::SynchronizeLevelWithOwner pulls a hunter pet down to its owner's level, either right away or whenever it is next called, and Pet::InitTalentForLevel then wipes its talents the same way.
-    // The pet is normally not out at a spirit release, so the stable is where its level is found
-    Pet* pet = player->GetPet();
-    if (pet != nullptr && pet->getPetType() == HUNTER_PET && pet->GetCharmInfo() != nullptr)
-        RecordDeathPetTalentLevelForPlayer(player, pet->GetCharmInfo()->GetPetNumber(), pet->GetLevel(), newLevel);
+    // The pet is normally not out at a spirit release, so the stable is where its level is found.  24-P6 EQ (row 17): every live class pet, a held one
+    // too (with class pets off that is the one pet, as before), and the held pets' rows (ClassPets, always empty with class pets off)
+    for (Pet* pet : player->GetClassPetsOrPet())
+        if (pet->getPetType() == HUNTER_PET && pet->GetCharmInfo() != nullptr)
+            RecordDeathPetTalentLevelForPlayer(player, pet->GetCharmInfo()->GetPetNumber(), pet->GetLevel(), newLevel);
 
     PetStable* petStable = player->GetPetStable();
     if (petStable == nullptr)
@@ -1105,6 +1108,11 @@ void EverQuestMod::RecordDeathTalentLevelsForPlayer(Player* player, uint8 newLev
     {
         if (unslottedPetInfo.Type == HUNTER_PET)
             RecordDeathPetTalentLevelForPlayer(player, unslottedPetInfo.PetNumber, unslottedPetInfo.Level, newLevel);
+    }
+    for (PetStable::PetInfo const& classPetInfo : petStable->ClassPets)
+    {
+        if (classPetInfo.Type == HUNTER_PET)
+            RecordDeathPetTalentLevelForPlayer(player, classPetInfo.PetNumber, classPetInfo.Level, newLevel);
     }
 }
 
