@@ -392,6 +392,9 @@ void EverQuestMod::ApplyAutoLearnedClassSkillsAndSpells(Player* player)
             if (player->HasLearnedClassSpell(autoLearnSpell.SpellID) == false && player->HasSpell(autoLearnSpell.SpellID) == false)
             {
                 player->learnSpell(autoLearnSpell.SpellID);
+                // MW-DEV 18.27 old profiles: taught while loading (the inventory's and the action bar's hooks), it would never get its row in character_spell
+                if (player->isBeingLoaded() == true)
+                    player->SaveSpellLearnedWhileLoading(autoLearnSpell.SpellID);
                 needsUpdate = true;
             }
         }
@@ -439,6 +442,9 @@ void EverQuestMod::GrantDeathKnightStarterAbilitiesIfNeeded(Player* player)
     }
 
     player->learnSpell(EQ_DEATHKNIGHT_BLOODSTRIKE_SPELL_ID);
+    // As in ApplyAutoLearnedClassSkillsAndSpells, which calls this while the character is loading too
+    if (player->isBeingLoaded() == true)
+        player->SaveSpellLearnedWhileLoading(EQ_DEATHKNIGHT_BLOODSTRIKE_SPELL_ID);
 }
 
 void EverQuestMod::GrantDeathKnightDungeonFinderQuestIfNeeded(Player* player)
