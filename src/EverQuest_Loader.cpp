@@ -20,6 +20,7 @@
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
+#include "MWAssault.h"
 #include "MWLinkPartnerHooks.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
@@ -174,6 +175,12 @@ static void HandleEverQuestLinkSpellWent(Player* player, SpellInfo const* spellI
     EverQuestMeta->AddCloseQuartersCooldown(player, spellInfo);
 }
 
+// T1310 C: an Assault's weapon carries its bane damage, as in the player's own hands
+static uint32 GetEverQuestAssaultWeaponBonus(uint32 weaponEntry, Unit const* target)
+{
+    return EverQuest->IsEnabled == true ? EverQuest->GetItemBaneDamage(weaponEntry, target) : 0;
+}
+
 void AddEverQuestPlayerScripts();
 void AddEverQuestWorldScripts();
 void AddEverQuestUnitScripts();
@@ -270,6 +277,7 @@ void Addmod_everquestScripts()
     MWLinkPartnerHooks::InstantInMelee = IsEverQuestLinkSpellInstantInMelee;
     MWLinkPartnerHooks::InMelee = IsInEverQuestLinkSpellMelee;
     MWLinkPartnerHooks::Went = HandleEverQuestLinkSpellWent;
+    MWAssault::WeaponBonusDamage = GetEverQuestAssaultWeaponBonus;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;

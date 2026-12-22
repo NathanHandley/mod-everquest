@@ -2857,6 +2857,7 @@ public:
     void UpdateWarriorClassAuraForPlayer(Player* player);
     void HandleClassAuraWarriorMeleeAttackedOnRoll(Player* warrior, Unit const* attacker, int32& missChance, int32& dodgeChance, int32& parryChance, int32& blockChance, int32& critChance);
     uint32 GetWeaponBaneDamage(Unit* attacker, Unit* victim, WeaponAttackType attackType);
+    uint32 GetItemBaneDamage(uint32 itemTemplateID, Unit const* victim) const;
     uint32 GetSpellWeaponBaneDamage(Unit* attacker, Unit* victim, SpellInfo const* spellInfo);
     uint32 GetBanishEffectMask(SpellInfo const* spellInfo);
     bool IsCreatureBanishCast(Spell const* spell, SpellCastTargets const* targets);
