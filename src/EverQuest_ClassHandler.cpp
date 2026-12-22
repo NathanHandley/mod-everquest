@@ -154,9 +154,9 @@ public:
         EverQuest->HandleNorrathClassLevelChangedForPlayer(player, slot, cls, oldRealLevel);
     }
 
-    bool PrepareClassImport(Player* player, MWClassId primary, MWClassId cls, MWClassImport& import, std::string& refusal) const override
+    bool PrepareClassImport(Player* player, MWClassId /*primary*/, MWClassId cls, MWClassImport& import, std::string& /*refusal*/) const override
     {
-        return EverQuest->PrepareLegacyClassImportForPlayer(player, primary, cls, import, refusal);
+        return EverQuest->PrepareLegacyClassImportForPlayer(player, cls, import);
     }
 
     // MW-DEV T1290 (the Meta Points of progress achievements): the highest level of any EverQuest class held, with those that have only their
@@ -736,20 +736,6 @@ uint8 EverQuestMod::GetBonusEQClassForPlayer(Player* player)
     if (bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && bonus.cls.id != EQ_EQCLASS_NONE && bonus.cls.id <= EQ_EQCLASS_HIGHEST_ID)
         return uint8(bonus.cls.id);
     return EQ_EQCLASS_NONE;
-}
-
-// A pre-rewrite profile is brought over only under the WoW class it was made as (its bars, auras and worn gear were that pair's).  Before stage 4 the
-// Primary never changed, so this was a data fault; once it can, it is how a player meets every profile not brought over yet (stage 4, step 0i, TODO T40),
-// so the text says what to do.  Startup data only
-std::string EverQuestMod::GetLegacyProfileOtherPrimaryRefusal(uint8 eqClassID, uint8 profileWOWClassID)
-{
-    std::string wowClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_AZEROTH, profileWOWClassID));
-    if (eqClassID == EQ_EQCLASS_NONE)
-        return Acore::StringFormat("What you had stored for having no Secondary class from before was made as a {}. Change back to {}, drop your Secondary class there once, "
-            "and it will be brought over.", wowClassName, wowClassName);
-    std::string eqClassName = sMWClassMgr->GetClassName(MWClassId(MW_WORLD_NORRATH, eqClassID));
-    return Acore::StringFormat("What you had stored for {} from before was made as a {}. Change back to {}, switch to {} there once, and it will be brought over.",
-        eqClassName, wowClassName, wowClassName, eqClassName);
 }
 
 // MergedWorlds class system, stage 3b-1 (DESIGN.md 4.4 and B.5): the EverQuest side of per-class levels.  Kept beside the Norrath class handler

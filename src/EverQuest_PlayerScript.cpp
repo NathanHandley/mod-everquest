@@ -998,27 +998,40 @@ public:
     }
 
     // MW-DEV 18.27a (PLAN-1827a 2.1, 2.2): the character service's Full reset (type 1) is checked by create's rule for world 5 (ValidateCreateBlockForEQ,
-    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  Any other type has no
-    // EverQuest step here (the Race change is 1B's).  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
+    // startup data only) and writes EverQuest's look and identity rows in the service's own transaction (AppendFullResetRows).  The
+    // Race change (type 2, 18.27 piece 2) is the same step: world 5's gender and class are the stored ones there (the core's check), so only the race, the
+    // look and the start town are new.  The world thread, no blocking reads; info's name is empty (the name is kept), so the lines name the guid
     bool CanMWCharacterService(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, std::string& reason) override
     {
-        if (type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE)
             return true;
+        char const* serviceName = type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset";
         if (EverQuest->IsEnabled == false)
         {
             if (info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr)
-                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} Full reset", guid.GetCounter());
+                LOG_INFO("module.EverQuest", "EverQuest sections ignored (module off): character {} {}", guid.GetCounter(), serviceName);
             return true;
         }
-        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} Full reset", guid.GetCounter()), reason);
+        if (type == MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true; // Checked with what is stored, right after this (CanMWCharacterServiceWithState)
+        return EverQuest->ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), Acore::StringFormat("character {} {}", guid.GetCounter(), serviceName), reason);
+    }
+
+    // MW-DEV 18.27 piece 2: a Race change may keep the stored EverQuest race and town, so its check needs them
+    bool CanMWCharacterServiceWithState(uint32 /*accountId*/, ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, MWCharacterServiceStateHolder const& holder,
+        std::string& reason) override
+    {
+        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_RACE_CHANGE)
+            return true;
+        return EverQuest->ValidateRaceChangeForEQ(holder, guid, info, reason);
     }
 
     void OnMWCharacterService(ObjectGuid guid, uint8 type, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans) override
     {
-        if (EverQuest->IsEnabled == false || type != MW_CHARACTER_SERVICE_FULL_RESET)
+        if (EverQuest->IsEnabled == false || (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE))
             return;
 
-        EverQuest->AppendFullResetRows(guid, info, trans);
+        EverQuest->AppendFullResetRows(guid, info, trans, type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset", type == MW_CHARACTER_SERVICE_RACE_CHANGE);
     }
 
     // MW-DEV 18.27a2: section 16 of the state answer, its read in phase 1 of 1D's seam since CORE-MODSTMT
@@ -1036,6 +1049,15 @@ public:
             return;
 
         EverQuest->AppendCharacterServiceState(holder, guid, sections);
+    }
+
+    // MW-DEV 18.27 old profiles (PLAN-1827-OLD part B)
+    void OnMWCharacterServiceOldClasses(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWOldWorldClasses>& oldClasses) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->AppendCharacterServiceOldClasses(holder, guid, oldClasses);
     }
 
     void OnPlayerCreate(Player* player) override
@@ -1532,11 +1554,13 @@ public:
     }
 
     // Research 34 (34-A3 C4, D1624, 13.H3): both load paths (the login and the class switch reload), just before the action bar loads: the temporary
-    // AA spells of the classes seated now, so their buttons stay on the bar
+    // AA spells of the classes seated now, so their buttons stay on the bar.  MW-DEV 18.27 old profiles: the autolearn of those classes before them, for the
+    // same reason (the class switch taught it only after its reload, and Crouch and Slotshift Transform lost their buttons)
     void OnPlayerBeforeLoadActions(Player* player) override
     {
         if (EverQuest->IsEnabled == false)
             return;
+        EverQuest->ApplyAutoLearnedClassSkillsAndSpells(player);
         EverQuestAA->RebuildAASpellsAtLoad(player);
     }
 
