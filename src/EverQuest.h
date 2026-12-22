@@ -213,6 +213,7 @@ struct BuildValuesCachePosPointers;
 #define EQ_SKILL_ID_ROUND_KICK                      38
 #define EQ_SKILL_ID_SAFE_FALL                       39  // A passive (38-P)
 #define EQ_SKILL_ID_TIGER_CLAW                      52
+#define EQ_SKILL_ID_TAUNT                           73  // No roll and no rank: it only says which class has Taunt, and from which level (T1308)
 // The passives' rules (research 38 sections 2.4-2.6, row 38-P; TAKP zone/attack.cpp): Block Body (value + 100) / 25 %, Riposte (value + 100) / 55 %, both
 // integer percents; Double Attack's value against a 0-499 roll.  Each is then scaled by its systemconfigs CombatSkill*ChanceScalePercent
 #define EQ_BLOCKBODY_CHANCE_VALUE_ADD               100

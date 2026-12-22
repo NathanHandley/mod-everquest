@@ -22,6 +22,8 @@
 //   64003 Intensified Skyfall (active-toggle): while up, a rain strikes everything in it on every wave (EverQuest_RainTargetBudgetScripts.cpp).  The
 //         doubled mana cost is the spell's own
 //   64004 Shadow Exchange (active-script): trade places with a pet, and what enemies put on the player goes to it
+//   259   Area Taunt (active-script, one of TAKP's own; T1308): taunts every enemy near the player, who takes less damage for a while.  Its two spells
+//         are built with the EverQuest Taunt (SpellCombatSkills.cs)
 // A toggle whose rank leaves effect is taken off by RefreshAAEffects.  Everything here runs on the player's own thread
 
 #include "EverQuest_AltAdvancement.h"
@@ -70,6 +72,10 @@ bool EverQuestAAMod::HandleSystemConfigRow(std::string const& key, std::string c
         HandBuiltRangersFocusReactivateCooldownInMS = number;
     else if (key == "AAHandBuiltShadowExchangeMaxDistanceInYards")
         HandBuiltShadowExchangeMaxDistanceInYards = number;
+    else if (key == "CombatSkillAreaTauntSpellID")
+        AreaTauntSpellID = number;
+    else if (key == "CombatSkillAreaTauntGuardSpellID")
+        AreaTauntGuardSpellID = number;
     else
         return false;
     return true;
@@ -83,6 +89,7 @@ void EverQuestAAMod::ResolveHandBuiltSpells()
     Catalog.RangersFocusSpellID = 0;
     Catalog.IntensifiedSkyfallSpellID = 0;
     Catalog.ShadowExchangeSpellID = 0;
+    Catalog.AreaTauntButtonSpellID = 0;
     if (Active == false)
         return;
     for (auto const& rankPair : Catalog.Ranks)
@@ -114,6 +121,35 @@ void EverQuestAAMod::ResolveHandBuiltSpells()
     if (Catalog.RangersFocusSpellID != 0 && sSpellMgr->GetSpellInfo(HandBuiltRangersReflexSpellID) == nullptr)
         Catalog.SpellFindings.push_back(fmt::format("ability {}: Ranger's Reflex, spell {} (AAHandBuiltRangerReflexSpellId), is not in the spell store",
             EQ_AA_HAND_BUILT_RANGERS_FOCUS, HandBuiltRangersReflexSpellID));
+
+    // T1308: Area Taunt needs both its spells.  MarkUnhandledAbilities could only ask whether their ids are set, as the spell store is loaded after it
+    auto tauntIt = Catalog.Abilities.find(EQ_AA_AREA_TAUNT);
+    EverQuestAARank const* tauntRank = Catalog.GetRank(EQ_AA_AREA_TAUNT, 1);
+    if (tauntIt == Catalog.Abilities.end() || tauntRank == nullptr)
+        return;
+    if (IsHandBuiltScriptHandled(EQ_AA_AREA_TAUNT) == false)
+        LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Area Taunt ({}) is not yet available, this world has no spells for it (systemconfigs CombatSkillAreaTauntSpellID {}, CombatSkillAreaTauntGuardSpellID {})",
+            EQ_AA_AREA_TAUNT, AreaTauntSpellID, AreaTauntGuardSpellID);
+    else if (sSpellMgr->GetSpellInfo(AreaTauntSpellID) != nullptr && sSpellMgr->GetSpellInfo(AreaTauntGuardSpellID) != nullptr)
+        Catalog.AreaTauntButtonSpellID = tauntRank->SpellID;
+    else
+    {
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Area Taunt ({}) is not yet available, as the spell store lacks one of its spells (systemconfigs CombatSkillAreaTauntSpellID {}, CombatSkillAreaTauntGuardSpellID {})",
+            EQ_AA_AREA_TAUNT, AreaTauntSpellID, AreaTauntGuardSpellID);
+        // As MarkUnhandledAbilities leaves an ability nothing handles
+        EverQuestAAAbility& ability = tauntIt->second;
+        if (ability.NotYetAvailable == false)
+        {
+            ability.NotYetAvailable = true;
+            --Catalog.ScriptHandledCount;
+            ++Catalog.ScriptUnhandledCount;
+            if (EverQuest->ConfigAASellUnhandledScripts == false && ability.Live == true)
+            {
+                ability.Live = false;
+                ++Catalog.ScriptWithheldCount;
+            }
+        }
+    }
 }
 
 bool EverQuestAAMod::IsHandBuiltExemptSpell(uint32 spellID) const
@@ -310,10 +346,19 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
 
 void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
-    if (Active == false || player == nullptr || spellID == 0 || spellID != Catalog.ShadowExchangeSpellID)
+    if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID))
         return;
     if (IsAASpellGranted(player, spellID) == false)
         return;
+
+    // T1308, Area Taunt: the player is guarded before the enemies turn, and with no enemy near too.  Both are triggered, so neither waits for a global cooldown
+    if (spellID == Catalog.AreaTauntButtonSpellID)
+    {
+        player->CastSpell(player, AreaTauntGuardSpellID, true);
+        player->CastSpell(player, AreaTauntSpellID, true);
+        return;
+    }
+
     bool isOutOfRange = false;
     Unit* pet = GetShadowExchangePet(player, isOutOfRange);
     if (pet == nullptr)
