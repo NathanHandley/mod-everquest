@@ -3628,7 +3628,7 @@ public:
     uint32 GetStoredEQRaceID(MWCharacterServiceStateHolder const& holder, Field* fields, bool& isFromGuise);
     void DropControllerDataForServiceCharacter(ObjectGuid guid);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
-    void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName);
+    void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName, bool isRaceChange);
     // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
     static void RegisterCharacterStatements(); // CORE-MODSTMT: the module's prepared statements, from the loader (before the databases open)
     void AddCharacterServiceStateQuery(MWCharacterServiceStateHolder& holder, ObjectGuid guid);

@@ -1025,7 +1025,7 @@ public:
         if (EverQuest->IsEnabled == false || (type != MW_CHARACTER_SERVICE_FULL_RESET && type != MW_CHARACTER_SERVICE_RACE_CHANGE))
             return;
 
-        EverQuest->AppendFullResetRows(guid, info, trans, type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset");
+        EverQuest->AppendFullResetRows(guid, info, trans, type == MW_CHARACTER_SERVICE_RACE_CHANGE ? "Race change" : "Full reset", type == MW_CHARACTER_SERVICE_RACE_CHANGE);
     }
 
     // MW-DEV 18.27a2: section 16 of the state answer, its read in phase 1 of 1D's seam since CORE-MODSTMT

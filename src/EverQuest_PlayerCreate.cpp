@@ -1229,7 +1229,8 @@ bool EverQuestMod::ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vec
 
 // MW-DEV 18.27 piece 2: the hook CanMWCharacterServiceWithState for a Race change.  Its pages start from what is stored, and a stored race can be one that
 // can't be picked today; keeping it changes nothing, so it is no reason to refuse.  The world thread, memory and the state read only.  The state answer and
-// this read the same row, so neither moves the result on (one row, Fetch only)
+// this read the same row, so neither moves the result on (one row, Fetch only).  The start is compared without the World of Warcraft flag, which create's rule
+// does not check either: it is never stored, and here it only decides whether a character never bound in Norrath is bound at the start (step 4 below)
 bool EverQuestMod::ValidateRaceChangeForEQ(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, CharacterCreateInfo const& info, std::string& reason)
 {
     std::string const subject = Acore::StringFormat("character {} Race change", guid.GetCounter());
@@ -1319,7 +1320,7 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
 // section-5 class: nothing is written, and the settings row stays as the record (Q4).  The Race change (type 2, 18.27 piece 2) writes the same rows, with
 // a held Norrath class in section 5.  For both, held Norrath classes the new race has no start row for stay held and seatable: nothing in play asks
 // for the pair, and eqStartClass is always the class the race was checked with
-void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName)
+void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName, bool isRaceChange)
 {
     MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
@@ -1337,11 +1338,21 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     {
         // A Race change that keeps the stored race and town, which have no start row for this class (ValidateRaceChangeForEQ): the look is new, the town, its
         // class, the bind and the guise item stay.  A race that was only worked out from the guise is stored now: the World of Warcraft race it could be
-        // worked out from may be changing.  The gender is the stored one, so no guise aura goes stale
-        if (hasCreateData == true && EQRaceStartsByKey.empty() == false)
+        // worked out from may be changing.  The gender is the stored one, so no guise aura goes stale.  A race with no model here has nothing to check a
+        // look against, so its stored look stays too
+        if (isRaceChange == true && hasCreateData == true && EQRaceStartsByKey.empty() == false)
         {
             MWCreateIdentity const* keptIdentity = block.GetIdentity(MW_WORLD_NORRATH);
-            ValidatePlayerCreateLook(createData.EQRaceID, keptIdentity != nullptr ? keptIdentity->gender : info.GetGender(), createData);
+            uint8 const keptGender = keptIdentity != nullptr ? keptIdentity->gender : info.GetGender();
+            if (GetIllusionCharacterForRaceAndGender(createData.EQRaceID, keptGender) == nullptr)
+            {
+                trans->Append("UPDATE `mod_everquest_character_settings` SET `eqRace` = {} WHERE `guid` = {} AND `eqRace` = 0", uint32(createData.EQRaceID), lowGuid);
+                DropControllerDataForServiceCharacter(guid);
+                LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {} (no model), start {} and the look kept", lowGuid, serviceName,
+                    uint32(createData.EQRaceID), uint32(startChoice));
+                return;
+            }
+            ValidatePlayerCreateLook(createData.EQRaceID, keptGender, createData);
             trans->Append("UPDATE `mod_everquest_character_settings` SET `eqRace` = IF(`eqRace` = 0, {1}, `eqRace`), `illusionFaceId` = {2}, `eqHairStyle` = {3}, `eqHairColor` = {4}, "
                 "`eqFacialHair` = {5}, `eqEyeColor` = {6} WHERE `guid` = {0}", lowGuid, uint32(createData.EQRaceID), uint32(createData.Face), uint32(createData.HairStyle),
                 uint32(createData.HairColor), uint32(createData.FacialHair), uint32(createData.EyeColor));
