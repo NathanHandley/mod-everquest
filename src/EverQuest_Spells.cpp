@@ -76,6 +76,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_MetaMechanics.h"
 #include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
@@ -608,6 +609,9 @@ void EverQuestMod::ApplyMovementCastSnareForPlayer(Player* player, Spell* spell)
         return;
     // A character that turned casting on the move off has the cast broken instead
     if (IsMoveWhileCastingEnabledForPlayer(player) == false)
+        return;
+    // Meta keystone 69 Mindful Steps (T1314)
+    if (EverQuestMeta->HasMechanic(player, MW_META_STAT_MINDFUL_STEPS) == true)
         return;
 
     // Everything needed off the spell is read before the aura goes on, so nothing here touches a spell that is mid-prepare
