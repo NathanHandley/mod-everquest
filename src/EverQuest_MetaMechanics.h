@@ -44,6 +44,7 @@ class ProcEventInfo;
 class Spell;
 class SpellInfo;
 class Unit;
+struct Position;
 
 #define EQ_PLAYER_CUSTOMDATA_METAMECH "EQMetaMech"
 #define EQ_META_LOG_CATEGORY "module.everquest.meta"
@@ -149,7 +150,8 @@ private:
     void PriceBalance(Player* player, SpellInfo const* spellInfo);
     void SpendBalance(Player* player, SpellInfo const* spellInfo, EverQuestMetaPlayerState* state);
     bool IsCloseQuartersSpell(SpellInfo const* spellInfo) const;
-    bool IsCloseQuartersStockSpell(Spell* spell, SpellInfo const* spellInfo) const;
+    bool IsCloseQuartersStockSpell(SpellInfo const* spellInfo) const;
+    bool HasCloseQuarters(Player const* player) const;
     void ApplyCloseQuartersCooldown(Player* player, Spell* spell, SpellInfo const* spellInfo);
     void ExtendWounds(Player* player, Unit* victim);
     bool IsDesperate(Player* player, SpellInfo const* spellInfo) const;
@@ -174,6 +176,11 @@ public:
     void HandleCheckCast(Player* player, Spell* spell, bool strict);
     bool HandleCheckCastRange(Player* player, Spell* spell, bool strict, SpellCastResult& result);
     void HandleSpellCast(Player* player, Spell* spell);
+    // T1310: Battlemage for an Ability Link's partner, which the hooks above leave alone as a triggered cast.  The core asks at the press and at the finish
+    // (MWLinkPartnerHooks): is it instant and held to melee range, is the target (or the place) in that range, and the added cooldown once it went
+    bool IsCloseQuartersLinkSpell(Player* player, SpellInfo const* spellInfo) const;
+    bool IsInCloseQuartersRange(Player* player, Unit* target, Position const* place) const;
+    void AddCloseQuartersCooldown(Player* player, SpellInfo const* spellInfo);
     void HandleSpellCastCancel(Player* player, Spell* spell);
     void ModifyDirectSpellDamage(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
     void ModifyPeriodicDamage(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo);

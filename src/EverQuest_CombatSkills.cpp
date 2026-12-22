@@ -22,6 +22,7 @@
 #include "Creature.h"
 #include "ItemTemplate.h"
 #include "Log.h"
+#include "MWAbilityLink.h"
 #include "MWClasses.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -648,7 +649,8 @@ bool EverQuestMod::RollEQRiposte(Player* holder, Unit* attacker, bool isSpell, u
         return false;
     if (attacker->IsPlayer() == true && IsEQRiposteForced(attacker->ToPlayer()) == true)
         return false;
-    if (holder->HasInArc(M_PI, attacker) == false)
+    // T1310: the core's one answer for where a cast comes from (the attacker's place, or a link partner's apparition's); detail is the spell of a spell
+    if (MWAbilityLink::IsAttackerInFront(holder, attacker, isSpell == true ? detail : 0) == false)
         return false;
     uint8 level = 0;
     uint8 eqClassID = 0;

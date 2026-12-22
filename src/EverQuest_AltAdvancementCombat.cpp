@@ -26,6 +26,7 @@
 #include "Creature.h"
 #include "Item.h"
 #include "Log.h"
+#include "MWAbilityLink.h"
 #include "Player.h"
 #include "Spell.h"
 #include "SpellInfo.h"
@@ -176,7 +177,8 @@ bool EverQuestAAMod::CheckAACombatSkillCast(Player* player, Spell const* spell, 
     if (EverQuest->IsPiercingBackstabSpell(spellID) == true)
     {
         Unit* target = spell->m_targets.GetUnitTarget();
-        if (target != nullptr && target != player && target->HasInArc(static_cast<float>(M_PI), player) == true && GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_CHAOTIC_STAB) <= 0)
+        // T1310: the core's one answer for where a cast comes from (the player's place, or a link partner's apparition's)
+        if (target != nullptr && target != player && MWAbilityLink::IsAttackerInFront(target, player, spellID) == true && GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_CHAOTIC_STAB) <= 0)
         {
             res = SPELL_FAILED_NOT_BEHIND;
             return true;

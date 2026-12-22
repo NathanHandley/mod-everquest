@@ -20,6 +20,7 @@
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest_MetaMechanics.h"
 #include "EverQuest_MovementGenerator.h"
+#include "MWLinkPartnerHooks.h"
 #include "ObjectMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -157,6 +158,22 @@ static bool ShouldEverQuestPetLoadAtOwner(Pet const* pet)
     return EverQuest->ShouldPetLoadAtOwnerWhenPositionInvalid(pet);
 }
 
+// T1310: Battlemage for an Ability Link's partner
+static bool IsEverQuestLinkSpellInstantInMelee(Player* player, SpellInfo const* spellInfo)
+{
+    return EverQuest->IsEnabled == true && EverQuestMeta->IsCloseQuartersLinkSpell(player, spellInfo) == true;
+}
+
+static bool IsInEverQuestLinkSpellMelee(Player* player, Unit* target, Position const* place)
+{
+    return EverQuestMeta->IsInCloseQuartersRange(player, target, place);
+}
+
+static void HandleEverQuestLinkSpellWent(Player* player, SpellInfo const* spellInfo)
+{
+    EverQuestMeta->AddCloseQuartersCooldown(player, spellInfo);
+}
+
 void AddEverQuestPlayerScripts();
 void AddEverQuestWorldScripts();
 void AddEverQuestUnitScripts();
@@ -250,6 +267,9 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::ExclusiveAuraAmount = GetEverQuestExclusiveAuraAmount;
     EverQuestMovementHooks::SpellBaseMana = GetEverQuestSpellBaseMana;
     EverQuestMovementHooks::DamageInterruptExempt = IsEverQuestDamageInterruptExempt;
+    MWLinkPartnerHooks::InstantInMelee = IsEverQuestLinkSpellInstantInMelee;
+    MWLinkPartnerHooks::InMelee = IsInEverQuestLinkSpellMelee;
+    MWLinkPartnerHooks::Went = HandleEverQuestLinkSpellWent;
 
     // Game masters skip area trigger scripts, so the core hands their EverQuest zone lines over through this
     EverQuestAreaTriggerHooks::GameMasterZoneLineHandler = &HandleEverQuestZoneLineAreaTriggerForGameMaster;
