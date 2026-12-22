@@ -1227,6 +1227,30 @@ bool EverQuestMod::ValidateCreateBlockForEQ(MWCreateBlock const& block, std::vec
     return true;
 }
 
+// MW-DEV 18.27 piece 2: the hook CanMWCharacterServiceWithState for a Race change.  Its pages start from what is stored, and a stored race can be one that
+// can't be picked today; keeping it changes nothing, so it is no reason to refuse.  The world thread, memory and the state read only.  The state answer and
+// this read the same row, so neither moves the result on (one row, Fetch only).  The start is compared without the World of Warcraft flag, which create's rule
+// does not check either: it is never stored, and here it only decides whether a character never bound in Norrath is bound at the start (step 4 below)
+bool EverQuestMod::ValidateRaceChangeForEQ(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, CharacterCreateInfo const& info, std::string& reason)
+{
+    std::string const subject = Acore::StringFormat("character {} Race change", guid.GetCounter());
+    EverQuestPlayerCreateData createData;
+    PreparedQueryResult result = holder.GetModuleResult(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID);
+    if (result && info.GetMWCreate().GetClass(MW_WORLD_NORRATH) != nullptr && EQStartClassColumnPresent == true && ReadPlayerCreateData(info.GetModData(), createData) == true)
+    {
+        Field* fields = result->Fetch();
+        bool isFromGuise = false;
+        uint32 const storedRaceID = GetStoredEQRaceID(holder, fields, isFromGuise);
+        uint8 const storedStart = fields[1].Get<uint8>() & ~EQ_START_CHOICE_WOW_FLAG;
+        if (storedRaceID != 0 && storedRaceID == createData.EQRaceID && storedStart == (createData.StartChoice & ~EQ_START_CHOICE_WOW_FLAG))
+        {
+            LOG_INFO("module.EverQuest", "EverQuestMod {}: the stored EQ race {} and start {} are kept, so they are not checked", subject, storedRaceID, uint32(storedStart));
+            return true;
+        }
+    }
+    return ValidateCreateBlockForEQ(info.GetMWCreate(), info.GetModData(), subject, reason);
+}
+
 // The hook OnPlayerCreateSave: the world thread, right after the new character's SaveToDB, before the creation's transaction commits (which precedes
 // CHAR_CREATE_SUCCESS, so the character list the client asks for next reads these rows; no DirectExecute is needed).  newChar is not in the world: everything
 // comes from the block and the EQ bytes, never the class byte (an EverQuest Primary's stand-in) and no cached or loaded state.  The settings row holds the
@@ -1296,7 +1320,7 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
 // section-5 class: nothing is written, and the settings row stays as the record (Q4).  The Race change (type 2, 18.27 piece 2) writes the same rows, with
 // a held Norrath class in section 5.  For both, held Norrath classes the new race has no start row for stay held and seatable: nothing in play asks
 // for the pair, and eqStartClass is always the class the race was checked with
-void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName)
+void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName, bool isRaceChange)
 {
     MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
@@ -1312,6 +1336,31 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     auto eqRaceStartItr = hasCreateData == true ? EQRaceStartsByKey.find(GetEQRaceStartKey(createData.EQRaceID, eqClassID, startChoice)) : EQRaceStartsByKey.end();
     if (eqRaceStartItr == EQRaceStartsByKey.end())
     {
+        // A Race change that keeps the stored race and town, which have no start row for this class (ValidateRaceChangeForEQ): the look is new, the town, its
+        // class, the bind and the guise item stay.  A race that was only worked out from the guise is stored now: the World of Warcraft race it could be
+        // worked out from may be changing.  The gender is the stored one, so no guise aura goes stale.  A race with no model here has nothing to check a
+        // look against, so its stored look stays too
+        if (isRaceChange == true && hasCreateData == true && EQRaceStartsByKey.empty() == false)
+        {
+            MWCreateIdentity const* keptIdentity = block.GetIdentity(MW_WORLD_NORRATH);
+            uint8 const keptGender = keptIdentity != nullptr ? keptIdentity->gender : info.GetGender();
+            if (GetIllusionCharacterForRaceAndGender(createData.EQRaceID, keptGender) == nullptr)
+            {
+                trans->Append("UPDATE `mod_everquest_character_settings` SET `eqRace` = {} WHERE `guid` = {} AND `eqRace` = 0", uint32(createData.EQRaceID), lowGuid);
+                DropControllerDataForServiceCharacter(guid);
+                LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {} (no model), start {} and the look kept", lowGuid, serviceName,
+                    uint32(createData.EQRaceID), uint32(startChoice));
+                return;
+            }
+            ValidatePlayerCreateLook(createData.EQRaceID, keptGender, createData);
+            trans->Append("UPDATE `mod_everquest_character_settings` SET `eqRace` = IF(`eqRace` = 0, {1}, `eqRace`), `illusionFaceId` = {2}, `eqHairStyle` = {3}, `eqHairColor` = {4}, "
+                "`eqFacialHair` = {5}, `eqEyeColor` = {6} WHERE `guid` = {0}", lowGuid, uint32(createData.EQRaceID), uint32(createData.Face), uint32(createData.HairStyle),
+                uint32(createData.HairColor), uint32(createData.FacialHair), uint32(createData.EyeColor));
+            DropControllerDataForServiceCharacter(guid);
+            LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {} and start {} kept (no start row for class {}), face {}", lowGuid, serviceName,
+                uint32(createData.EQRaceID), uint32(startChoice), uint32(eqClassID), uint32(createData.Face));
+            return;
+        }
         // Only with no EverQuest page starts loaded (ValidateCreateBlockForEQ passed it without reading the bytes): there is no start row to take the
         // town, the guise item or the bind from, so the settings row is left as it is
         LOG_INFO("module.EverQuest", "EverQuestMod character {} {} with EQ class {} and no EverQuest page start: its EverQuest settings are kept",
@@ -1416,21 +1465,24 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     //   - T799 stays balanced: the role is noted to NONE here, and GetOrLoadActivePlayerClassControllerData notes NONE to the loaded role on its next load
     //     (EverQuest_Classes.cpp, the emplace);
     //   - so a failed commit only means the entry is absent, and the next load reads the old rows again
-    {
-        std::lock_guard<std::mutex> lock(RuntimeStateMutex);
-        unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
-        if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
-        {
-            NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
-            ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
-        }
-    }
+    DropControllerDataForServiceCharacter(guid);
 
     // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
     LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
         lowGuid, serviceName, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
         isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)" : "from the start unless bound",
         uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
+}
+
+void EverQuestMod::DropControllerDataForServiceCharacter(ObjectGuid guid)
+{
+    std::lock_guard<std::mutex> lock(RuntimeStateMutex);
+    unordered_map<ObjectGuid, EverQuestPlayerControllerData>::iterator controllerDataIt = ActivePlayerClassControllerDataByGUID.find(guid);
+    if (controllerDataIt != ActivePlayerClassControllerDataByGUID.end())
+    {
+        NoteControllerMentorshipRoleChange(controllerDataIt->second.MentorshipRole, EQ_MENTORSHIP_ROLE_NONE);   // T799
+        ActivePlayerClassControllerDataByGUID.erase(controllerDataIt);
+    }
 }
 
 bool EverQuestMod::IsClassSetMadeAtCreate(Player* player) const
@@ -1553,6 +1605,32 @@ void EverQuestMod::AppendCharacterServiceOldClasses(MWCharacterServiceStateHolde
         oldClasses.push_back(std::move(norrath));
 }
 
+uint32 EverQuestMod::GetStoredEQRaceID(MWCharacterServiceStateHolder const& holder, Field* fields, bool& isFromGuise)
+{
+    isFromGuise = false;
+    uint32 eqRaceID = fields[0].Get<uint16>();
+    if (eqRaceID != 0)
+        return eqRaceID;
+    eqRaceID = GetEQRaceIDForGuiseItem(fields[12].Get<uint32>());
+    // MW-DEV 18.27 old profiles: a character from before the page and before the issued guise was stored: the guise its WoW race and class are given, as the
+    // world derives it
+    if (eqRaceID == 0)
+        if (PreparedQueryResult infoResult = holder.GetPreparedResult(MWCharacterServiceStateHolder::QUERY_INFO))
+        {
+            Field* info = infoResult->Fetch();
+            EverQuestEnumLookRow row;
+            row.StartOption = fields[8].Get<uint8>();
+            row.Race = info[1].Get<uint8>();
+            row.Gender = info[2].Get<uint8>();
+            row.Class = info[3].Get<uint8>();
+            if (fields[13].IsNull() == false)
+                row.Gender = fields[13].Get<uint8>();
+            eqRaceID = GetEQIdentityRaceIDForCharacter(row);
+        }
+    isFromGuise = eqRaceID != 0;
+    return eqRaceID;
+}
+
 void EverQuestMod::AppendCharacterServiceState(MWCharacterServiceStateHolder const& holder, ObjectGuid guid, std::vector<MWStateSection>& sections)
 {
     if (IsMWModuleStatementReady(StateSettingsStatement) == false)
@@ -1568,28 +1646,10 @@ void EverQuestMod::AppendCharacterServiceState(MWCharacterServiceStateHolder con
         rows = 1;
         Field* fields = result->Fetch();
         uint8 flags = EQ_STATE_FLAG_ROW;
-        uint32 eqRaceID = fields[0].Get<uint16>();
-        if (eqRaceID == 0)
-        {
-            eqRaceID = GetEQRaceIDForGuiseItem(fields[12].Get<uint32>());
-            // MW-DEV 18.27 old profiles: a character from before the page and before the issued guise was stored: the guise its WoW race and class are given,
-            // as the world derives it
-            if (eqRaceID == 0)
-                if (PreparedQueryResult infoResult = holder.GetPreparedResult(MWCharacterServiceStateHolder::QUERY_INFO))
-                {
-                    Field* info = infoResult->Fetch();
-                    EverQuestEnumLookRow row;
-                    row.StartOption = fields[8].Get<uint8>();
-                    row.Race = info[1].Get<uint8>();
-                    row.Gender = info[2].Get<uint8>();
-                    row.Class = info[3].Get<uint8>();
-                    if (fields[13].IsNull() == false)
-                        row.Gender = fields[13].Get<uint8>();
-                    eqRaceID = GetEQIdentityRaceIDForCharacter(row);
-                }
-            if (eqRaceID != 0)
-                flags |= EQ_STATE_FLAG_RACE_FROM_GUISE;
-        }
+        bool isFromGuise = false;
+        uint32 const eqRaceID = GetStoredEQRaceID(holder, fields, isFromGuise);
+        if (isFromGuise == true)
+            flags |= EQ_STATE_FLAG_RACE_FROM_GUISE;
         // Lane CoH Q-A2: one byte each, as the create bytes; a stored value past a byte is sent as 0 with one ERROR, never cut
         auto asByte = [lowGuid](char const* column, int64 value) -> uint8
         {
