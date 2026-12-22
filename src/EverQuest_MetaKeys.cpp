@@ -18,13 +18,14 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaMelee.h"
 #include <array>
 
 static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; }
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; }
-bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0; }
+bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaMelee::DamageScope::IsOpen() == true; } // the core's: Reckless Swings, in every engine
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
 {
@@ -90,6 +91,14 @@ void EverQuestMetaKeys::ModifyPowerCost(Spell* spell, int32& powerCost)
         return;
     for (EverQuestMetaKeysGroup* group : GetGroups())
         group->ModifyPowerCost(spell, powerCost);
+}
+
+void EverQuestMetaKeys::HandleSpellDamageDealt(Player* player, Spell* spell, Unit* target, SpellNonMeleeDamage const& damageInfo)
+{
+    if (CanRun() == false)
+        return;
+    for (EverQuestMetaKeysGroup* group : GetGroups())
+        group->HandleSpellDamageDealt(player, spell, target, damageInfo);
 }
 
 void EverQuestMetaKeys::ModifyMeleeRoll(Unit const* attacker, Unit const* victim, WeaponAttackType attType, int32& critChance, int32& missChance,
