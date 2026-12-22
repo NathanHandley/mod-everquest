@@ -187,6 +187,7 @@ void AddEverQuestFocusBoostAuraScripts();
 void AddEverQuestFocusBoostNonAuraScripts();
 void AddEverQuestBardSongAuraScripts();
 void AddEverQuestCharmAuraScripts();
+void AddEverQuestMetaKeysPetScripts();
 void AddEverQuestMesmerizeAuraScripts();
 void AddEverQuestIllusionSpellScripts();
 void AddEverQuestResistDiffSpellScripts();
@@ -245,6 +246,7 @@ void Addmod_everquestScripts()
     AddEverQuestClassAuraScripts();
     AddEverQuestDisciplineScripts();
     AddEverQuestMetaMechanicScripts();
+    AddEverQuestMetaKeysPetScripts();
     AddEverQuestRainTargetBudgetScripts();
     AddEverQuestIntensifyingPeriodicAuraScripts();
     AddEverQuestTalentInteractionScripts();

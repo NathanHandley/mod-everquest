@@ -18,13 +18,14 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaPetKeys.h"
 #include <array>
 
 static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; }
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; }
-bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0; }
+bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaPetKeys::IsRedirecting() == true; } // 76 deals its damage in the core
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
 {
