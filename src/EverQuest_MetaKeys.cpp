@@ -18,6 +18,7 @@
 
 #include "EverQuest_MetaKeys.h"
 #include "EverQuest_MetaMechanics.h"
+#include "MWMetaMelee.h"
 #include "MWMetaPetKeys.h"
 #include <array>
 
@@ -25,7 +26,10 @@ static thread_local uint32 OpenScopes = 0;
 
 EverQuestMetaKeysScope::EverQuestMetaKeysScope() { ++OpenScopes; MWMetaPetKeys::HoldRedirect(true); } // 76 sits in the core: it leaves this damage too
 EverQuestMetaKeysScope::~EverQuestMetaKeysScope() { --OpenScopes; MWMetaPetKeys::HoldRedirect(false); }
-bool EverQuestMetaKeysScope::IsOpen() { return OpenScopes != 0 || MWMetaPetKeys::IsRedirecting() == true; } // 76 deals its damage in the core
+bool EverQuestMetaKeysScope::IsOpen() // The core deals these itself: Reckless Swings (in every engine) and what Exchange Suffering moves
+{
+    return OpenScopes != 0 || MWMetaMelee::DamageScope::IsOpen() == true || MWMetaPetKeys::IsRedirecting() == true;
+}
 
 static std::array<EverQuestMetaKeysGroup*, 4> const& GetGroups()
 {
@@ -91,6 +95,14 @@ void EverQuestMetaKeys::ModifyPowerCost(Spell* spell, int32& powerCost)
         return;
     for (EverQuestMetaKeysGroup* group : GetGroups())
         group->ModifyPowerCost(spell, powerCost);
+}
+
+void EverQuestMetaKeys::HandleSpellDamageDealt(Player* player, Spell* spell, Unit* target, SpellNonMeleeDamage const& damageInfo)
+{
+    if (CanRun() == false)
+        return;
+    for (EverQuestMetaKeysGroup* group : GetGroups())
+        group->HandleSpellDamageDealt(player, spell, target, damageInfo);
 }
 
 void EverQuestMetaKeys::ModifyMeleeRoll(Unit const* attacker, Unit const* victim, WeaponAttackType attType, int32& critChance, int32& missChance,

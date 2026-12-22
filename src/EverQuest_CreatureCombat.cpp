@@ -50,6 +50,7 @@
 #include "Timer.h"
 #include "Tokenize.h"
 #include "Transaction.h"
+#include "MWMetaMelee.h"
 #include "Map.h"
 #include "MapMgr.h"
 #include "MotionMaster.h"
@@ -723,6 +724,8 @@ bool EverQuestMod::IsSpellRipostedByCreatureEnrage(Spell* spell, Unit* target, S
     if (caster->GetCurrentSpell(CURRENT_MELEE_SPELL) != spell)
         return false;
     if (IsCreatureEnragedForRiposte(target, caster) == false)
+        return false;
+    if (MWMetaMelee::IsCarefulAbility(caster, spell->GetSpellInfo()) == true) // T1314, Meta 68 Careful Strikes: it can't be avoided
         return false;
 
     PendingEnrageRiposte.RipostedSpell = spell;

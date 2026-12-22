@@ -36,6 +36,7 @@ class Player;
 class Spell;
 class SpellInfo;
 class Unit;
+struct SpellNonMeleeDamage;
 
 class EverQuestMetaKeysGroup
 {
@@ -52,6 +53,8 @@ public:
     virtual void SpellCast(Player* /*player*/, Spell* /*spell*/) { }
     // After Desperate Casting: a cost of 0 stays free
     virtual void ModifyPowerCost(Spell* /*spell*/, int32& /*powerCost*/) { }
+    // A spell's direct damage was dealt: armor, crit, block and absorbs are in the number, and its procs ran.  The target may be dead
+    virtual void HandleSpellDamageDealt(Player* /*player*/, Spell* /*spell*/, Unit* /*target*/, SpellNonMeleeDamage const& /*damageInfo*/) { }
     // The last word on a melee or ranged swing's roll, in hundredths of a percent.  An enraged creature's riposte comes as a parry of 30000
     virtual void ModifyMeleeRoll(Unit const* /*attacker*/, Unit const* /*victim*/, WeaponAttackType /*attType*/, int32& /*critChance*/, int32& /*missChance*/,
         int32& /*dodgeChance*/, int32& /*parryChance*/, int32& /*blockChance*/) { }
@@ -93,6 +96,7 @@ namespace EverQuestMetaKeys
     void CheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& result);
     void SpellCast(Player* player, Spell* spell);
     void ModifyPowerCost(Spell* spell, int32& powerCost);
+    void HandleSpellDamageDealt(Player* player, Spell* spell, Unit* target, SpellNonMeleeDamage const& damageInfo);
     void ModifyMeleeRoll(Unit const* attacker, Unit const* victim, WeaponAttackType attType, int32& critChance, int32& missChance, int32& dodgeChance,
         int32& parryChance, int32& blockChance);
     void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& damage);

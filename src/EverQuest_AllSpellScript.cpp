@@ -94,6 +94,14 @@ public:
         EverQuestMetaKeys::ModifyPowerCost(spell, powerCost);
     }
 
+    // T1314: Reckless Swings
+    void OnSpellDirectDamageDealt(Spell* spell, Unit* target, SpellNonMeleeDamage const& damageInfo) override
+    {
+        if (EverQuest->IsEnabled == false || spell == nullptr || spell->GetCaster() == nullptr || spell->GetCaster()->IsPlayer() == false)
+            return;
+        EverQuestMetaKeys::HandleSpellDamageDealt(spell->GetCaster()->ToPlayer(), spell, target, damageInfo);
+    }
+
     void OnSpellIgnoreRuneCost(Spell* spell, bool& ignore) override
     {
         if (EverQuest->IsEnabled == false)

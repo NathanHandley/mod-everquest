@@ -24,6 +24,7 @@
 #include "Log.h"
 #include "MWAbilityLink.h"
 #include "MWClasses.h"
+#include "MWMetaMelee.h"
 #include "MWMetaMgr.h"
 #include "Pet.h"
 #include "Player.h"
@@ -199,6 +200,9 @@ bool EverQuestMetaMod::IsInGameForm(Player const* player)
 
 bool EverQuestMetaMod::HasMechanic(Player const* player, MWMetaStat stat) const
 {
+    // T1314, 68 Careful Strikes: Lucky Strike does nothing at all for its holder.  Its ready buff goes with this, which the forms' engines read too
+    if (stat == MW_META_STAT_LUCKY_STRIKE && MWMetaMelee::HoldsCarefulStrikes(player) == true)
+        return false;
     return Loaded == true && player != nullptr && player->GetMetaBonus(stat) > 0.0f;
 }
 
