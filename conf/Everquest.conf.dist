@@ -292,15 +292,15 @@ EverQuest.Spells.CrowdControlLevelRestrictionsEnabled = True
 #		The maximum combined attack speed bonus percent from EverQuest sources for players
 #		at level 60 and above (this stands in for the TAKP Character.HasteCap rule).  This is the
 #		finished value and is not scaled by EverQuest.Spells.HasteCapMod
-#	Default: 50
+#	Default: 100 (TAKP)
 #
 # 	EverQuest.Spells.HasteCapMod
 #		Multiplier applied to every haste cap that comes from the TAKP level rules rather than from
-#		config - the (level+25) and 85 player caps, the pet cap, and the 250 creature cap.  EQ haste
-#		goes too hard in WoW at full strength, so the default halves those caps to match the halved
-#		haste values the converter emits (EQWOWConverter SPELL_HASTE_MOD).  Set to 1.0 for the
-#		unmodified TAKP caps
-#	Default: 0.5
+#		config - the (level+25) and 85 player caps, the pet cap, and the creature cap (a bonus of
+#		150).  1.0 is the unmodified TAKP caps.  It should follow the strength the converter gives
+#		the haste spells (EQWOWConverter SPELL_HASTE_MOD, also 1.0): a server that halves those
+#		wants 0.5 here and half of EverQuest.Spells.HasteCapPercent
+#	Default: 1.0
 #
 # 	EverQuest.Spells.AttackPowerHighestOnlyEnabled
 #		If true, raw attack power buffs never add together and neither do raw attack power reductions -
@@ -351,8 +351,8 @@ EverQuest.Spells.CrowdControlLevelRestrictionsEnabled = True
 ###################################################################################################
 
 EverQuest.Spells.HasteCapEnabled = True
-EverQuest.Spells.HasteCapPercent = 50
-EverQuest.Spells.HasteCapMod = 0.5
+EverQuest.Spells.HasteCapPercent = 100
+EverQuest.Spells.HasteCapMod = 1.0
 EverQuest.Spells.AttackPowerHighestOnlyEnabled = True
 EverQuest.Spells.SlowsWeakerOnBossesEnabled = True
 EverQuest.Spells.BossInterruptImmunityEnabled = True

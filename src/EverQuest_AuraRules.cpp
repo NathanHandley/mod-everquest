@@ -305,7 +305,7 @@ void EverQuestMod::EnforceEQHastePercentCapOnUnit(Unit* unit, vector<EverQuestUn
         }
 
         // In TAKP worn haste is capped at 10 until level 26, and v2 haste only works at level 50+ and adds at most 10.  Both are ceilings out of the TAKP level rules, the same
-        // as the total caps in GetEQHasteCapPercentForUnit, so they take the same EverQuest.Spells.HasteCapMod scaling and stay in proportion with the halved total cap
+        // as the total caps in GetEQHasteCapPercentForUnit, so they take the same EverQuest.Spells.HasteCapMod scaling and stay in proportion with the total cap
         float categoryCapMod = ConfigSpellHasteCapMod < 0.0f ? 0.0f : ConfigSpellHasteCapMod;
         float wornBelowLevel26CapPercent = 10.0f * categoryCapMod;
         float spellV2MaxContributionPercent = 10.0f * categoryCapMod;
@@ -330,7 +330,7 @@ void EverQuestMod::EnforceEQHastePercentCapOnUnit(Unit* unit, vector<EverQuestUn
         if ((float)cappedTotalAmount > capPercent)
             cappedTotalAmount = (int32)std::floor(capPercent);
 
-        // v3 is the one category that goes on top of the cap.  Its ceiling takes the same scaling and can land on a fraction too (25 halves to 12.5), so it rounds down the same way
+        // v3 is the one category that goes on top of the cap.  Its ceiling takes the same scaling and can land on a fraction too (25 at 0.5 is 12.5), so it rounds down the same way
         if (winnerIndexByHasteType[EQ_HASTE_TYPE_SPELL_V3] >= 0)
             cappedTotalAmount += (int32)std::floor(std::min((float)trackedHasteAuraEffects[winnerIndexByHasteType[EQ_HASTE_TYPE_SPELL_V3]].NaturalAmount, spellV3MaxContributionPercent));
 
@@ -381,16 +381,17 @@ float EverQuestMod::GetEQHasteCapPercentForUnit(Unit* unit)
             return (float)(level + 25) * capMod;
     }
 
-    // Non-charmed pets cap based on their and their owner's level, and all other creatures are effectively uncapped
+    // Non-charmed pets cap based on their and their owner's level, and all other creatures are effectively uncapped.  TAKP's NPC::GetHasteCap returns totals
+    // where 100 is no haste at all (a pet's 110 + level, a creature's 250), and the cap here is the bonus alone, so the 100 is off both
     Unit* owner = unit->GetOwner();
     if (owner != nullptr && unit->GetCharmerGUID().IsEmpty() == true)
     {
-        int capPercent = 110 + (int)unit->GetLevel();
+        int capPercent = 10 + (int)unit->GetLevel();
         capPercent += std::max(0, (int)owner->GetLevel() - 39);
         capPercent += std::max(0, (int)owner->GetLevel() - 60);
         return (float)capPercent * capMod;
     }
-    return 250.0f * capMod;
+    return 150.0f * capMod;
 }
 
 bool EverQuestMod::DoesAuraHaveAttackPowerEffect(Aura* aura)

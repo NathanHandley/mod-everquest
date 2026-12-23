@@ -135,8 +135,8 @@ EverQuestMod::EverQuestMod() :
     ConfigSpellDisableStackingOfSameDOT(false),
     ConfigSpellCrowdControlLevelRestrictionsEnabled(true),
     ConfigSpellHasteCapEnabled(true),
-    ConfigSpellHasteCapPercent(50.0f),
-    ConfigSpellHasteCapMod(0.5f),
+    ConfigSpellHasteCapPercent(100.0f),
+    ConfigSpellHasteCapMod(1.0f),
     ConfigSpellAttackPowerHighestOnlyEnabled(true),
     ConfigSpellSlowsWeakerOnBossesEnabled(true),
     ConfigSpellBossInterruptImmunityEnabled(true),
@@ -476,8 +476,8 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigSpellMovementCastSnareEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.MovementCastSnareEnabled", true);
     ConfigSpellMovementCastJumpCancelEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.MovementCastJumpCancelEnabled", true);
     ConfigSpellDisciplinesEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.DisciplinesEnabled", true);
-    ConfigSpellHasteCapPercent = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapPercent", 50.0f);
-    ConfigSpellHasteCapMod = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapMod", 0.5f);
+    ConfigSpellHasteCapPercent = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapPercent", 100.0f);
+    ConfigSpellHasteCapMod = sConfigMgr->GetOption<float>("EverQuest.Spells.HasteCapMod", 1.0f);
     ConfigSpellAttackPowerHighestOnlyEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.AttackPowerHighestOnlyEnabled", true);
     ConfigSpellSlowsWeakerOnBossesEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.SlowsWeakerOnBossesEnabled", true);
     ConfigSpellBossInterruptImmunityEnabled = sConfigMgr->GetOption<bool>("EverQuest.Spells.BossInterruptImmunityEnabled", true);
