@@ -617,7 +617,7 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
 
-        // T1392: a taunt puts the taunts of the other world on its cooldown
+        // T1392: a taunt puts the player's other classes' taunts on its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);
 

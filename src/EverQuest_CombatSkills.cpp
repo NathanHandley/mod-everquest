@@ -280,12 +280,17 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     return false;
 }
 
-// T1392: the core gives a category's cooldown only to spells of the same spell family (Player::AddSpellAndCategoryCooldowns), and EverQuest's Taunt has none, so after a
-// Warrior's Taunt the server still took EverQuest's, and the other way round.  The client shares by category alone.  Runs after the core has set the cast's own cooldown,
-// which is the category's (none of these spells has a time of its own) with the talents and Meta already in it
+// T1392: the core gives a category's cooldown only to spells of the same spell family (Player::AddSpellAndCategoryCooldowns), so after a Warrior's Taunt the server still took
+// EverQuest's (no family), and the other way round; so it was between the taunts of two WoW classes.  Only real taunts share here: Fade and Feint are in the category too.
+// Runs after the core has set the cast's own cooldown, which is the category's (none of these spells has a time of its own) with the talents and Meta already in it
+static bool IsTauntSpell(SpellInfo const* spellInfo)
+{
+    return spellInfo != nullptr && spellInfo->HasEffect(SPELL_EFFECT_ATTACK_ME) == true && spellInfo->HasAura(SPELL_AURA_MOD_TAUNT) == true;
+}
+
 void EverQuestMod::ShareTauntCooldownOnSpellCast(Player* player, SpellInfo const* spellInfo)
 {
-    if (player == nullptr || spellInfo == nullptr || spellInfo->GetCategory() == 0 || spellInfo->CategoryRecoveryTime == 0 || spellInfo->RecoveryTime != 0)
+    if (player == nullptr || IsTauntSpell(spellInfo) == false || spellInfo->GetCategory() == 0 || spellInfo->CategoryRecoveryTime == 0 || spellInfo->RecoveryTime != 0)
         return;
     auto buttonIter = CombatSkillButtonSpellIDsByEQSkill.find(EQ_SKILL_ID_TAUNT);
     SpellInfo const* tauntInfo = buttonIter != CombatSkillButtonSpellIDsByEQSkill.end() ? sSpellMgr->GetSpellInfo(buttonIter->second) : nullptr;
@@ -297,22 +302,19 @@ void EverQuestMod::ShareTauntCooldownOnSpellCast(Player* player, SpellInfo const
         return;
 
     PacketCooldowns sharedCooldowns;
-    auto share = [&](uint32 spellID)
+    auto categoryIter = sSpellsByCategoryStore.find(spellInfo->GetCategory());
+    if (categoryIter != sSpellsByCategoryStore.end())
     {
-        if (player->HasSpell(spellID) == false || player->GetSpellCooldownDelay(spellID) >= cooldownInMS)
-            return;
-        player->_AddSpellCooldown(spellID, uint16(spellInfo->GetCategory()), 0, cooldownInMS);
-        sharedCooldowns[spellID] = cooldownInMS;
-    };
-    if (spellInfo->Id != tauntInfo->Id)
-        share(tauntInfo->Id);
-    else
-    {
-        auto categoryIter = sSpellsByCategoryStore.find(spellInfo->GetCategory());
-        if (categoryIter != sSpellsByCategoryStore.end())
-            for (auto const& [isItemSpell, spellID] : categoryIter->second)
-                if (isItemSpell == false && spellID != spellInfo->Id)
-                    share(spellID);
+        for (auto const& [isItemSpell, spellID] : categoryIter->second)
+        {
+            // A spell of the cast's own family is on the cooldown already
+            if (isItemSpell == true || spellID == spellInfo->Id || player->HasSpell(spellID) == false || player->GetSpellCooldownDelay(spellID) >= cooldownInMS)
+                continue;
+            if (IsTauntSpell(sSpellMgr->GetSpellInfo(spellID)) == false)
+                continue;
+            player->_AddSpellCooldown(spellID, uint16(spellInfo->GetCategory()), 0, cooldownInMS);
+            sharedCooldowns[spellID] = cooldownInMS;
+        }
     }
     if (sharedCooldowns.empty() == true)
         return;
