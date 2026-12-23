@@ -144,7 +144,12 @@ public:
     void OnClassSwitchEnded(Player* player, uint8 outcome) override
     {
         if (outcome == MW_CLASS_SWITCH_SWITCHED)
+        {
             EverQuest->GrantDeathKnightStartAfterClassSwitchForPlayer(player);
+            // T1327: the start standing with EverQuest's factions follows the class byte
+            if (EverQuest->IsEnabled == true)
+                EverQuest->ApplyEQOriginFactionStandingForPlayer(player);
+        }
         EverQuest->HandleNorrathClassSwitchEndedForPlayer(player, outcome);
     }
 
