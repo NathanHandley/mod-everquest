@@ -3568,6 +3568,7 @@ public:
     std::map<uint8, uint8> GetClassLevelsByClassForPlayer(Player* player);
     void LoadOldClassProfilesForPlayer(Player* player);
     EverQuestOldClassProfile const* GetWaitingOldClassProfile(Player* player, uint8 eqClassID) const;
+    void AddOldClassProfilesToClassBook(Player* player, MWClassBook& book) const;
 
     std::unordered_set<uint32> GetAuraSpellIDsKeptOnSecondaryClassSwitch();
     // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.

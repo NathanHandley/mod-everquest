@@ -1599,6 +1599,14 @@ public:
         EverQuestAA->AddAAProgressionSummary(player, summary);
     }
 
+    // T1374: the EverQuest classes set aside before the class records, with the level they come back with, so the class window doesn't call them never taken
+    void OnPlayerBuildClassBook(Player* player, MWClassBook& book) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->AddOldClassProfilesToClassBook(player, book);
+    }
+
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override
     {
         if (EverQuest->IsEnabled == false)

@@ -673,6 +673,27 @@ EverQuestOldClassProfile const* EverQuestMod::GetWaitingOldClassProfile(Player* 
     return &profileIt->second;
 }
 
+// T1374: every class with an old profile still to be brought over and no record yet (one with a record is in the book already, at its record's level).
+// Memory only
+void EverQuestMod::AddOldClassProfilesToClassBook(Player* player, MWClassBook& book) const
+{
+    EverQuestOldClassProfilesState* state = player->CustomData.Get<EverQuestOldClassProfilesState>(EQ_PLAYER_CUSTOMDATA_OLDCLASSPROFILES);
+    if (state == nullptr)
+        return;
+    for (auto const& profilePair : state->ProfileByEQClassID)
+    {
+        if (GetWaitingOldClassProfile(player, profilePair.first) == nullptr || player->GetClassRecord(MW_WORLD_NORRATH, profilePair.first) != nullptr)
+            continue;
+        MWClassBook::SetAside entry;
+        entry.world = MW_WORLD_NORRATH;
+        entry.classId = profilePair.first;
+        entry.key = profilePair.first;
+        entry.level = profilePair.second.Level;
+        entry.xp = profilePair.second.Experience;
+        book.setAside.push_back(entry);
+    }
+}
+
 // The auras that stay on a character through a secondary class switch (like gate tether).  The database move and the player object both go by this
 std::unordered_set<uint32> EverQuestMod::GetAuraSpellIDsKeptOnSecondaryClassSwitch()
 {
