@@ -754,8 +754,12 @@ EverQuestPlayerCreateInfo const* EverQuestMod::FindEQRaceStartForPlayer(Player* 
 // Each character is struck off the list (moved_at 1; its old place stays for the record) once it was sent on, stays for good, or left the zone or logged in
 // elsewhere, so this never happens to anyone later.  Logged out before that, it goes on at its next login.  Anything that doesn't fit leaves the character
 // in the tunnel.  The start rows are only read after the startup; the list is under RuntimeStateMutex; the rest is on the player's map thread
+// T1382 (the same words of Nathan): the file saves the characters of Azeroth in Stormwind or Orgrimmar, and they go on the same way, to the Azeroth start of
+// the race they picked (the World of Warcraft start of the EverQuest page, which every race and class byte has; a Death Knight's is its race's, never Acherus).
+// Midgard's stay where the file put them, a new character's own place there
 #define EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL       "EQFullResetArrival"
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_MAP_ID = 774;             // East Commonlands
+static constexpr float EQ_FULL_RESET_CAPITAL_RADIUS = 300.0f;           // Around the file's place in a capital: farther away, the character was moved by something else
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_DELAY_IN_MS = 3000;       // After the landing: the client gets its new spells and bars first
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_TOLD_IN_MS = 5000;        // From the chat line to the journey
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS = 300000;     // After the landing: dead or fighting for longer than this, it stays
@@ -768,15 +772,32 @@ struct EverQuestFullResetArrivalState : public DataMap::Base
     uint32 GoesAtMS = 0;                                                // Told where it goes; 0 not yet
 };
 
-// Startup only (OnStartup): the Norrath characters the go-live moved and that have not gone on yet.  A database the file never ran on has no such table
+// Where the go-live's file puts the characters of Azeroth, by faction
+struct EverQuestFullResetCapital
+{
+    uint32 MapID;
+    float PositionX;
+    float PositionY;
+    char const* Name;
+};
+static constexpr EverQuestFullResetCapital EQFullResetCapitals[] = { { 0, -8867.68f, 673.373f, "Stormwind" }, { 1, 1633.33f, -4439.11f, "Orgrimmar" } };
+
+static EverQuestFullResetCapital const* FindFullResetCapitalForMapID(uint32 mapID)
+{
+    for (EverQuestFullResetCapital const& capital : EQFullResetCapitals)
+        if (capital.MapID == mapID)
+            return &capital;
+    return nullptr;
+}
+
+// Startup only (OnStartup): the Norrath and Azeroth characters the go-live moved and that have not gone on yet.  A database the file never ran on has no such table
 void EverQuestMod::LoadFullResetArrivals()
 {
     std::lock_guard<std::mutex> lock(RuntimeStateMutex);
     FullResetArrivalGUIDs.clear();
     if (!CharacterDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mw_full_reset_old_place'"))
         return;
-    QueryResult queryResult = CharacterDatabase.Query("SELECT `guid` FROM `mw_full_reset_old_place` WHERE `moved_at` > 1 AND `map` BETWEEN {} AND {}", ConfigSystemMapDBCIDMin,
-        ConfigSystemMapDBCIDMax);
+    QueryResult queryResult = CharacterDatabase.Query("SELECT `guid` FROM `mw_full_reset_old_place` WHERE `moved_at` > 1 AND `map` <= {}", ConfigSystemMapDBCIDMax);
     if (queryResult)
     {
         do
@@ -795,6 +816,13 @@ void EverQuestMod::BuildEQRaceStartNeighbors()
     {
         eqRaceStartPair.second.NearbyFactionTemplateIDs.clear();
         startsByMapID[eqRaceStartPair.second.MapID].push_back(&eqRaceStartPair.second);
+    }
+    for (auto& startOptionPair : PlayerCreateInfoStartOptionsByKey)
+    {
+        if (startOptionPair.second.StartOption != EQ_START_OPTION_WOW)
+            continue;
+        startOptionPair.second.NearbyFactionTemplateIDs.clear();
+        startsByMapID[startOptionPair.second.MapID].push_back(&startOptionPair.second);
     }
     for (auto const& creatureDataPair : sObjectMgr->GetAllCreatureData())
     {
@@ -831,7 +859,10 @@ void EverQuestMod::NoteFullResetArrivalAtLogin(Player* player)
         if (FullResetArrivalGUIDs.count(player->GetGUID().GetCounter()) == 0)
             return;
     }
-    if (ConfigMapRacialStartAfterFullReset == false || player->GetMapId() != EQ_FULL_RESET_ARRIVAL_MAP_ID)
+    EverQuestFullResetCapital const* capital = FindFullResetCapitalForMapID(player->GetMapId());
+    bool isAtArrivalPlace = capital != nullptr ? player->GetExactDist2d(capital->PositionX, capital->PositionY) <= EQ_FULL_RESET_CAPITAL_RADIUS
+        : player->GetMapId() == EQ_FULL_RESET_ARRIVAL_MAP_ID;
+    if (ConfigMapRacialStartAfterFullReset == false || isAtArrivalPlace == false)
     {
         EndFullResetArrival(player, ConfigMapRacialStartAfterFullReset == false ? "the step is off" : "logged in elsewhere");
         return;
@@ -860,7 +891,8 @@ void EverQuestMod::EndFullResetArrivalOnMapChange(Player* player)
 
 void EverQuestMod::UpdateFullResetArrivalForPlayer(Player* player, uint32 diffInMS)
 {
-    if (player->GetMapId() != EQ_FULL_RESET_ARRIVAL_MAP_ID)
+    EverQuestFullResetCapital const* capital = FindFullResetCapitalForMapID(player->GetMapId());
+    if (capital == nullptr && player->GetMapId() != EQ_FULL_RESET_ARRIVAL_MAP_ID)
         return;
     EverQuestFullResetArrivalState* arrivalState = player->CustomData.Get<EverQuestFullResetArrivalState>(EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL);
     if (arrivalState == nullptr || player->HasPendingServicePicks() == true || player->IsClassSwitchPending() == true || player->IsBeingTeleported() == true)
@@ -875,29 +907,43 @@ void EverQuestMod::UpdateFullResetArrivalForPlayer(Player* player, uint32 diffIn
         return;
     }
 
-    // The picked EverQuest class must be in use: a character with none picked keeps the race and start of an earlier time in its settings
-    EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
-    std::string pickText = Acore::StringFormat("EQ race {}, class {}, choice {}", uint32(originState.EQRaceID), uint32(originState.EQStartClass), uint32(originState.EQStartChoice));
-    MWClassId pickedClass(MW_WORLD_NORRATH, originState.EQStartClass);
-    if (originState.EQStartClass == EQ_EQCLASS_NONE || (player->GetPrimaryClass().cls != pickedClass && player->GetSecondaryClass().cls != pickedClass))
+    EverQuestPlayerCreateInfo const* raceStart = nullptr;
+    std::string pickText;
+    if (capital != nullptr)
     {
-        EndFullResetArrival(player, "stays, the EverQuest class is not in use: " + pickText);
-        return;
+        // In Azeroth: the start of the picked Warcraft race, whatever classes are in use
+        pickText = Acore::StringFormat("race {}, class byte {}", uint32(player->getRace(true)), uint32(player->getClass()));
+        auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(player->getRace(true), player->getClass(), EQ_START_OPTION_WOW));
+        if (wowStartItr != PlayerCreateInfoStartOptionsByKey.end() && IsMapRestrictedForPlayers(wowStartItr->second.MapID) == false)
+            raceStart = &wowStartItr->second;
     }
-    EverQuestPlayerCreateInfo const* eqRaceStart = FindEQRaceStartForPlayer(player);
-    AreaTableEntry const* areaEntry = eqRaceStart != nullptr ? sAreaTableStore.LookupEntry(eqRaceStart->ZoneID) : nullptr;
-    if (areaEntry == nullptr || IsMapIDAnEverQuestMap(eqRaceStart->MapID) == false)
+    else
+    {
+        // The picked EverQuest class must be in use: a character with none picked keeps the race and start of an earlier time in its settings
+        EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
+        pickText = Acore::StringFormat("EQ race {}, class {}, choice {}", uint32(originState.EQRaceID), uint32(originState.EQStartClass), uint32(originState.EQStartChoice));
+        MWClassId pickedClass(MW_WORLD_NORRATH, originState.EQStartClass);
+        if (originState.EQStartClass == EQ_EQCLASS_NONE || (player->GetPrimaryClass().cls != pickedClass && player->GetSecondaryClass().cls != pickedClass))
+        {
+            EndFullResetArrival(player, "stays, the EverQuest class is not in use: " + pickText);
+            return;
+        }
+        raceStart = FindEQRaceStartForPlayer(player);
+    }
+    AreaTableEntry const* areaEntry = raceStart != nullptr ? sAreaTableStore.LookupEntry(raceStart->ZoneID) : nullptr;
+    if (areaEntry == nullptr || IsMapIDAnEverQuestMap(raceStart->MapID) != (capital == nullptr))
     {
         EndFullResetArrival(player, "stays, no start for " + pickText);
         return;
     }
     // Who would attack is asked of the spawn data, not of the town's map, which may not be loaded, and with the character's own standing
-    for (uint32 factionTemplateID : eqRaceStart->NearbyFactionTemplateIDs)
+    for (uint32 factionTemplateID : raceStart->NearbyFactionTemplateIDs)
     {
         if (player->GetFactionReactionTo(sFactionTemplateStore.LookupEntry(factionTemplateID), player) > REP_HOSTILE)
             continue;
-        ChatHandler(player->GetSession()).PSendSysMessage("{} isn't safe for you, so you start in the East Commonlands.", areaEntry->area_name[LOCALE_enUS]);
-        EndFullResetArrival(player, Acore::StringFormat("stays, faction template {} would attack it at the start on map {} of {}", factionTemplateID, eqRaceStart->MapID, pickText));
+        ChatHandler(player->GetSession()).PSendSysMessage("{} isn't safe for you, so you start in {}.", areaEntry->area_name[LOCALE_enUS],
+            capital != nullptr ? capital->Name : "the East Commonlands");
+        EndFullResetArrival(player, Acore::StringFormat("stays, faction template {} would attack it at the start on map {} of {}", factionTemplateID, raceStart->MapID, pickText));
         return;
     }
     if (arrivalState->GoesAtMS == 0)
@@ -906,9 +952,9 @@ void EverQuestMod::UpdateFullResetArrivalForPlayer(Player* player, uint32 diffIn
         ChatHandler(player->GetSession()).PSendSysMessage("You will be taken to {} in a few seconds.", areaEntry->area_name[LOCALE_enUS]);
         return;
     }
-    EndFullResetArrival(player, Acore::StringFormat("goes on to the start on map {} of {}", eqRaceStart->MapID, pickText));
-    if (player->TeleportTo(eqRaceStart->MapID, eqRaceStart->PositionX, eqRaceStart->PositionY, eqRaceStart->PositionZ, eqRaceStart->Orientation) == false)
-        LOG_WARN("module.EverQuest", "EverQuestMod Full reset arrival of character {}: the teleport to map {} was refused, it stays", player->GetGUID().GetCounter(), eqRaceStart->MapID);
+    EndFullResetArrival(player, Acore::StringFormat("goes on to the start on map {} of {}", raceStart->MapID, pickText));
+    if (player->TeleportTo(raceStart->MapID, raceStart->PositionX, raceStart->PositionY, raceStart->PositionZ, raceStart->Orientation) == false)
+        LOG_WARN("module.EverQuest", "EverQuestMod Full reset arrival of character {}: the teleport to map {} was refused, it stays", player->GetGUID().GetCounter(), raceStart->MapID);
 }
 
 const EverQuestPlayerCreateInfo& EverQuestMod::GetPlayerCreateInfo(uint8 raceID, uint8 classID)
