@@ -1483,8 +1483,9 @@ bool EverQuestMod::ValidateRaceChangeForEQ(MWCharacterServiceStateHolder const& 
 // CHAR_CREATE_SUCCESS, so the character list the client asks for next reads these rows; no DirectExecute is needed).  newChar is not in the world: everything
 // comes from the block and the EQ bytes, never the class byte (an EverQuest Primary's stand-in) and no cached or loaded state.  The settings row holds the
 // Secondary as GetCurrentSecondEQClassForPlayer will read it from the record (world 5's class when it is the Secondary), so the first login's sync logs no
-// difference.  Position (B.5, Q-C3): an EverQuest Primary starts at its EQ start row (characters and the Hearthstone's bind); an Azeroth Primary keeps
-// the stock start Player::Create gave (the EQ bytes' World of Warcraft start flag is ignored beside the block: the Primary decides)
+// difference.  Position (T1385, the owner 2026-12-23; before, only an EverQuest Primary got it): the Starting Zone picked on the EverQuest page, whichever
+// class is the Primary, for characters and the Hearthstone's bind: the EQ start row, or with the World of Warcraft flag the Azeroth start of the Warcraft
+// race and class byte, as SetEQRaceStartForNewPlayer does for a creation without the block.  The EverQuest bind is set at the first login, the EQ town
 void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans)
 {
     MWCreateBlock const& block = player->GetMWCreateBlock();
@@ -1523,20 +1524,25 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
         guid, secondEQClassID, startInfo.StartOption, createData.Face, createData.EQRaceID, startChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
         createData.EyeColor, eqClassID);
 
-    MWCreateClass const* primary = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
-    bool isEQPrimary = primary != nullptr && primary->world == MW_WORLD_NORRATH;
-    if (isEQPrimary == true)
+    EverQuestPlayerCreateInfo const* positionInfo = &startInfo;
+    bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
+    if (isWoWStart == true)
     {
-        // After SaveToDB's INSERT in the same transaction
-        trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
-            startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ, startInfo.Orientation, guid);
-        trans->Append("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) VALUES ({}, {}, {}, {}, {}, {})",
-            guid, startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ);
+        auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(player->getRace(true), player->getClass(), EQ_START_OPTION_WOW));
+        if (wowStartItr == PlayerCreateInfoStartOptionsByKey.end() || IsMapRestrictedForPlayers(wowStartItr->second.MapID) == true)
+            LOG_WARN("module.EverQuest", "EverQuestMod character {} ({}): race {} and class byte {} have no World of Warcraft start it can use, so it starts in its EverQuest town",
+                player->GetName(), guid, uint32(player->getRace(true)), uint32(player->getClass()));
+        else
+            positionInfo = &wowStartItr->second;
     }
-    LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} (slot {}), EQ race {}, start {}: {}", player->GetName(), guid,
-        uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice),
-        isEQPrimary == true ? Acore::StringFormat("starts at map {} ({}, {}, {})", startInfo.MapID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ)
-                            : std::string("the stock start (an Azeroth Primary)"));
+    // After SaveToDB's INSERT in the same transaction
+    trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
+        positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ, positionInfo->Orientation, guid);
+    trans->Append("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) VALUES ({}, {}, {}, {}, {}, {})",
+        guid, positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} (slot {}), EQ race {}, start {}{}: starts at map {} ({}, {}, {})", player->GetName(), guid,
+        uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice), isWoWStart == true ? " (World of Warcraft)" : "",
+        positionInfo->MapID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
 }
 
 // MW-DEV 18.27a (PLAN-1827a 2.2): the hook OnMWCharacterService for a Full reset (type 1), inside the service's transaction, after the core's rows
