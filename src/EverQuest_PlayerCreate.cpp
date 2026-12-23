@@ -1554,7 +1554,8 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
 
 // The start of a new character with these picks, for its position and the Hearthstone's bind: the town, with the World of Warcraft flag the Azeroth start of the Warcraft race
 // and class byte, and for a town where somebody attacks it (T1383) the East Commonlands tunnel, as T1352 has it for a Full reset.  Startup data only
-EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart)
+EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart,
+    uint8 oldClassByte)
 {
     if (isWoWStart == true)
     {
@@ -1565,6 +1566,11 @@ EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& 
             uint32(classByte));
     }
     uint32 hostileFactionTemplateID = FindHostileNeighborForNewPlayer(raceID, classByte, town);
+    if (hostileFactionTemplateID == 0 && oldClassByte != classByte)
+    {
+        classByte = oldClassByte;
+        hostileFactionTemplateID = FindHostileNeighborForNewPlayer(raceID, classByte, town); // 0 for CLASS_NONE
+    }
     if (hostileFactionTemplateID == 0)
         return town;
     bool isTunnelOpen = IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false;
@@ -1743,7 +1749,10 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
     bool isEmptyStart = startInfo.MapID == 0 && startInfo.PositionX == 0 && startInfo.PositionY == 0;
     // As a creation (T1383): not in a town where somebody attacks it, by the class byte the picked Primary gives and the standing a new character has.  Then the tunnel
-    EverQuestPlayerCreateInfo newStart = GetNewCharacterStart(startSubject, info.GetRace(), classByte, startInfo, isWoWStart);
+    // Nor by the class it still has: a character comes in with it, and combat or death holds the picks back (Player::_UpdateServicePickLanding), so in a town that attacks the
+    // old class it would never get the new one.  From the cache, as nothing is read here
+    CharacterCacheEntry const* cachedCharacter = isRaceChange == false ? sCharacterCache->GetCharacterCacheByGuid(guid) : nullptr;
+    EverQuestPlayerCreateInfo newStart = GetNewCharacterStart(startSubject, info.GetRace(), classByte, startInfo, isWoWStart, cachedCharacter != nullptr ? cachedCharacter->Class : uint8(CLASS_NONE));
     bool isTunnel = newStart.MapID == EQ_FULL_RESET_ARRIVAL_MAP_ID;
     if (isWoWStart == false && isEmptyStart == false)
         trans->Append("UPDATE `mod_everquest_character_settings` AS `s` JOIN `characters` AS `c` ON `c`.`guid` = `s`.`guid` SET `s`.`homebindMapId` = {}, `s`.`homebindZoneId` = {}, "

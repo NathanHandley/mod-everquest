@@ -3532,7 +3532,8 @@ public:
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
     // T1386: where a new character with these picks starts (with isWoWStart in Azeroth, away from a town that attacks it), and the rows that put a character there that has
     // never been in the world: a creation's, and a Full reset's before the first login
-    EverQuestPlayerCreateInfo GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart);
+    EverQuestPlayerCreateInfo GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart,
+        uint8 oldClassByte = CLASS_NONE); // oldClassByte: the class a character comes in with until its picks land
     void AppendNewCharacterPlace(uint32 lowGuid, EverQuestPlayerCreateInfo const& start, CharacterDatabaseTransaction trans) const;
     uint32 FindHostileNeighborForNewPlayer(uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town) const; // T1383: the faction template, 0 when nobody there attacks it
     void SetFirstBindHomeForPlayer(Player* player, EverQuestPlayerCreateInfo const& town);
