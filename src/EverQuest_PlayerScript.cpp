@@ -1169,6 +1169,7 @@ public:
         else
             EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
         EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
+        EverQuest->LoadOldClassProfilesForPlayer(player);
 
         // Research 34 (34-A3): the EverQuest AA state of every class record, after the class set (only while AA is on)
         EverQuestAA->LoadPlayerState(player);
@@ -1595,6 +1596,14 @@ public:
         if (EverQuest->IsEnabled == false)
             return;
         EverQuestAA->AddAAProgressionSummary(player, summary);
+    }
+
+    // T1374: the EverQuest classes set aside before the class records, with the level they come back with, so the class window doesn't call them never taken
+    void OnPlayerBuildClassBook(Player* player, MWClassBook& book) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuest->AddOldClassProfilesToClassBook(player, book);
     }
 
     void OnPlayerResurrect(Player* player, float restore_percent, bool& applySickness) override

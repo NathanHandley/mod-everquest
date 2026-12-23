@@ -632,6 +632,68 @@ map<uint8, uint8> EverQuestMod::GetClassLevelsByClassForPlayer(Player* player)
     return levelsByClass;
 }
 
+// T1380: the pre-rewrite class profiles into memory.  Called from OnPlayerLoadFromDB (the world thread; one read by guid), before the first class set and
+// class book are sent
+void EverQuestMod::LoadOldClassProfilesForPlayer(Player* player)
+{
+    std::map<uint8, EverQuestOldClassProfile>& profiles = player->CustomData.GetDefault<EverQuestOldClassProfilesState>(EQ_PLAYER_CUSTOMDATA_OLDCLASSPROFILES)->ProfileByEQClassID;
+    profiles.clear();
+    QueryResult result = CharacterDatabase.Query("SELECT `eqclass`, `level`, `xp` FROM `mod_everquest_characters` WHERE `guid` = {}", player->GetGUID().GetCounter());
+    if (!result)
+        return;
+    do
+    {
+        Field* fields = result->Fetch();
+        uint8 eqClassID = fields[0].Get<uint8>();
+        if (eqClassID == EQ_EQCLASS_NONE || eqClassID > EQ_EQCLASS_HIGHEST_ID)
+            continue;
+        EverQuestOldClassProfile profile;
+        profile.Level = std::max<uint8>(fields[1].Get<uint8>(), 1);     // As the import takes it (Player::_PerformClassSwitch)
+        profile.Experience = fields[2].Get<uint32>();
+        profiles[eqClassID] = profile;
+    } while (result->NextRow());
+}
+
+// T1380: the pre-rewrite profile that the class would still be brought over from when it is next taken up, or nullptr.  A class record with an import mark
+// (MW_CHARACTER_CLASS_FLAGS_MARKED: brought over, or begun under the class system) never reads its old profile again (MWClassRecordState::CanStillImport).
+// Memory only
+EverQuestOldClassProfile const* EverQuestMod::GetWaitingOldClassProfile(Player* player, uint8 eqClassID) const
+{
+    if (player->GetClassSet().loaded == false)
+        return nullptr;
+    EverQuestOldClassProfilesState* state = player->CustomData.Get<EverQuestOldClassProfilesState>(EQ_PLAYER_CUSTOMDATA_OLDCLASSPROFILES);
+    if (state == nullptr)
+        return nullptr;
+    auto profileIt = state->ProfileByEQClassID.find(eqClassID);
+    if (profileIt == state->ProfileByEQClassID.end())
+        return nullptr;
+    MWClassRecordRow const* record = player->GetClassRecord(MW_WORLD_NORRATH, eqClassID);
+    if (record != nullptr && (record->flags & MW_CHARACTER_CLASS_FLAGS_MARKED) != 0)
+        return nullptr;
+    return &profileIt->second;
+}
+
+// T1374: every class with an old profile still to be brought over and no record yet (one with a record is in the book already, at its record's level).
+// Memory only
+void EverQuestMod::AddOldClassProfilesToClassBook(Player* player, MWClassBook& book) const
+{
+    EverQuestOldClassProfilesState* state = player->CustomData.Get<EverQuestOldClassProfilesState>(EQ_PLAYER_CUSTOMDATA_OLDCLASSPROFILES);
+    if (state == nullptr)
+        return;
+    for (auto const& profilePair : state->ProfileByEQClassID)
+    {
+        if (GetWaitingOldClassProfile(player, profilePair.first) == nullptr || player->GetClassRecord(MW_WORLD_NORRATH, profilePair.first) != nullptr)
+            continue;
+        MWClassBook::SetAside entry;
+        entry.world = MW_WORLD_NORRATH;
+        entry.classId = profilePair.first;
+        entry.key = profilePair.first;
+        entry.level = profilePair.second.Level;
+        entry.xp = profilePair.second.Experience;
+        book.setAside.push_back(entry);
+    }
+}
+
 // The auras that stay on a character through a secondary class switch (like gate tether).  The database move and the player object both go by this
 std::unordered_set<uint32> EverQuestMod::GetAuraSpellIDsKeptOnSecondaryClassSwitch()
 {

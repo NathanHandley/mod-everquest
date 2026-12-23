@@ -643,6 +643,7 @@ enum EverQuestLossOfControlCategory
 #define EQ_PLAYER_CUSTOMDATA_COMBATSKILL            "EQCombatSkill"     // Research 38-P (EverQuestPlayerCombatSkillState)
 #define EQ_PLAYER_CUSTOMDATA_STARTOPTION            "EQStartOption"
 #define EQ_PLAYER_CUSTOMDATA_FIRSTLOGINSTARTITEMS   "EQFirstLoginStartItems"   // Research 18 chunk 18.5 (EverQuestFirstLoginStartItemsState)
+#define EQ_PLAYER_CUSTOMDATA_OLDCLASSPROFILES       "EQOldClassProfiles"    // T1380 (EverQuestOldClassProfilesState)
 #define EQ_PLAYER_CUSTOMDATA_QUESTFACTION           "EQQuestFaction"
 #define EQ_PLAYER_CUSTOMDATA_MOVEWHILECASTING       "EQMoveWhileCasting"
 #define EQ_PLAYER_CUSTOMDATA_MOUNTINERTIA           "EQMountInertia"
@@ -1339,6 +1340,23 @@ class EverQuestFirstLoginStartItemsState : public DataMap::Base
 {
 public:
     std::set<uint8> GivenEQClassIDs;
+};
+
+// T1380: the level and experience of one pre-rewrite class profile (a mod_everquest_characters row)
+struct EverQuestOldClassProfile
+{
+    uint8 Level = 1;
+    uint32 Experience = 0;
+};
+
+// T1380: a character's pre-rewrite class profiles by EQ class, read once at login (EverQuestMod::LoadOldClassProfilesForPlayer), for the places that may
+// not query.  Nothing writes those rows while the character is in the world.  A row stays after its class is brought over, and a class begun anew may have
+// an old one too, so ask EverQuestMod::GetWaitingOldClassProfile, which looks at the class's record as well.  The player's own thread, or the world
+// thread at the login
+class EverQuestOldClassProfilesState : public DataMap::Base
+{
+public:
+    std::map<uint8, EverQuestOldClassProfile> ProfileByEQClassID;
 };
 
 // Research 18 chunk 18.5: one row of the converter's mod_everquest_eqrace_alignment (PlayerEQRaceAlignments.csv): the alignments the EQ race may be
@@ -3556,6 +3574,9 @@ public:
     EverQuestPlayerControllerData* GetOrLoadActivePlayerClassControllerData(Player* player);
     std::map<std::string, EverQuestPlayerClassInfoItem> GetPlayerClassInfoByClassNameForPlayer(Player* player);
     std::map<uint8, uint8> GetClassLevelsByClassForPlayer(Player* player);
+    void LoadOldClassProfilesForPlayer(Player* player);
+    EverQuestOldClassProfile const* GetWaitingOldClassProfile(Player* player, uint8 eqClassID) const;
+    void AddOldClassProfilesToClassBook(Player* player, MWClassBook& book) const;
 
     std::unordered_set<uint32> GetAuraSpellIDsKeptOnSecondaryClassSwitch();
     // MergedWorlds class ownership (EverQuest_ClassHandler.cpp): registers the Norrath class handler and the character-wide skills and spells with the core.
