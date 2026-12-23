@@ -1552,6 +1552,12 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
         newStart.MapID, newStart.PositionX, newStart.PositionY, newStart.PositionZ);
 }
 
+// The empty start is map 0 at 0, 0.  A single 0 says nothing: ten of the page's towns have an X of exactly 0
+static bool IsStartSet(EverQuestPlayerCreateInfo const& start)
+{
+    return start.MapID != 0 || start.PositionX != 0 || start.PositionY != 0;
+}
+
 // The start of a new character with these picks, for its position and the Hearthstone's bind: the town, with the World of Warcraft flag the Azeroth start of the Warcraft race
 // and class byte, and for a town where somebody attacks it (T1383) the East Commonlands tunnel, as T1352 has it for a Full reset.  Startup data only
 EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart,
@@ -1562,8 +1568,8 @@ EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& 
         auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(raceID, classByte, EQ_START_OPTION_WOW));
         if (wowStartItr != PlayerCreateInfoStartOptionsByKey.end() && IsMapRestrictedForPlayers(wowStartItr->second.MapID) == false)
             return wowStartItr->second;
-        LOG_WARN("module.EverQuest", "EverQuestMod {}: race {} and class byte {} have no World of Warcraft start it can use, so it starts in its EverQuest town", subject, uint32(raceID),
-            uint32(classByte));
+        LOG_WARN("module.EverQuest", "EverQuestMod {}: race {} and class byte {} have no World of Warcraft start it can use, so {}", subject, uint32(raceID),
+            uint32(classByte), IsStartSet(town) == true ? "it starts in its EverQuest town" : "it has no start here");
     }
     uint32 hostileFactionTemplateID = FindHostileNeighborForNewPlayer(raceID, classByte, town);
     if (hostileFactionTemplateID == 0 && oldClassByte != classByte)
@@ -1667,14 +1673,15 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
     uint32 lowGuid = guid.GetCounter();
-    // T1386: the class byte the picked Primary gives, as a creation has it.  With no class of Norrath picked a new character starts in Azeroth
+    // T1386: the class byte the picked Primary gives, as a creation has it.  With no class of Norrath picked there is no town either, so the start is the Azeroth one of the
+    // Warcraft race.  Not reached while EverQuest's classes are offered: the block needs a class for each world that is set up (MWCreateBlock::CheckShape)
     MWCreateClass const* primaryClass = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
     uint8 classByte = primaryClass != nullptr ? sMWClassMgr->GetClassByte(MWClassId(primaryClass->world, primaryClass->classId)) : info.GetClass();
     std::string startSubject = Acore::StringFormat("character {} {}, as a new character", lowGuid, serviceName);
     if (eqClass == nullptr)
     {
         EverQuestPlayerCreateInfo azerothStart = isRaceChange == false ? GetNewCharacterStart(startSubject, info.GetRace(), classByte, EverQuestPlayerCreateInfo(), true) : EverQuestPlayerCreateInfo();
-        if (azerothStart.PositionX != 0)
+        if (IsStartSet(azerothStart) == true)
             AppendNewCharacterPlace(lowGuid, azerothStart, trans);
         return;
     }
@@ -1747,7 +1754,7 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     // the empty start row (map 0 at 0, 0: EverQuest_PlayerScript.cpp's first-login bind), and not for a World of Warcraft start (the 0x80 flag), whose
     // character starts and binds in Azeroth (Lane CoH's review)
     bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
-    bool isEmptyStart = startInfo.MapID == 0 && startInfo.PositionX == 0 && startInfo.PositionY == 0;
+    bool isEmptyStart = IsStartSet(startInfo) == false;
     // As a creation (T1383): not in a town where somebody attacks it, by the class byte the picked Primary gives and the standing a new character has.  Then the tunnel
     // Nor by the class it still has: a character comes in with it, and combat or death holds the picks back (Player::_UpdateServicePickLanding), so in a town that attacks the
     // old class it would never get the new one.  From the cache, as nothing is read here
@@ -1759,7 +1766,7 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
             "`s`.`homebindPosX` = {}, `s`.`homebindPosY` = {}, `s`.`homebindPosZ` = {} WHERE `s`.`guid` = {} AND (`s`.`homebindMapId` IS NULL OR ({} AND (`c`.`at_login` & {}) <> 0))",
             newStart.MapID, newStart.ZoneID, newStart.PositionX, newStart.PositionY, newStart.PositionZ, lowGuid, isRaceChange == false ? 1 : 0, uint32(AT_LOGIN_FIRST));
     // T1386: before the first login the character itself starts there too
-    bool isPlaceWritten = isRaceChange == false && (isEmptyStart == false || isWoWStart == true) && newStart.PositionX != 0;
+    bool isPlaceWritten = isRaceChange == false && IsStartSet(newStart) == true;
     if (isPlaceWritten == true)
         AppendNewCharacterPlace(lowGuid, newStart, trans);
 
@@ -1828,11 +1835,13 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     //   - so a failed commit only means the entry is absent, and the next load reads the old rows again
     DropControllerDataForServiceCharacter(guid);
 
-    // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
-    LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}{}, {} guise auras listed ({} stale forms)",
+    // 7. The SQL decides whether the bind was written, so the line says for whom it isn't: whoever is bound, at a Full reset only if it has been in the world; the counts are the
+    // DELETE's list
+    char const* boundText = isWoWStart == true || isEmptyStart == true ? "" : isRaceChange == true ? " unless bound" : " unless bound and played";
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}{}{}, {} guise auras listed ({} stale forms)",
         lowGuid, serviceName, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
         isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)"
-            : isTunnel == true ? "the East Commonlands tunnel unless bound" : "from the start unless bound",
+            : isTunnel == true ? "the East Commonlands tunnel" : "from the start", boundText,
         isPlaceWritten == true ? Acore::StringFormat(", before its first login it starts on map {} ({}, {})", newStart.MapID, newStart.PositionX, newStart.PositionY) : std::string(),
         uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
 }
