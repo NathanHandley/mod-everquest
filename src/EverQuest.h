@@ -2622,6 +2622,7 @@ public:
     void ApplyIllusionCharacterDisplayIfChanged(Player* player, EverQuestPlayerIllusionState* illusionState);
     float GetObjectScaleWithSizeAuras(Player* player, float baseScale);
     bool IsSpellASizeChangeSpell(SpellInfo const* spellInfo);
+    bool YieldIllusionDisplayToOtherTransform(Player* player, EverQuestPlayerIllusionState* illusionState, bool isShapeshiftModelActive);
     void ApplyIllusionGearDisplayIfChanged(Player* player, EverQuestPlayerIllusionState* illusionState);
     void ApplyIllusionGearDisplayOnFormAuraApply(Player* player, uint32 formSpellID);
     void HandleIllusionFormAuraRemove(Player* player, uint32 spellID);
