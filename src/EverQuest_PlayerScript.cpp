@@ -1297,7 +1297,7 @@ public:
         // Handle odd edge cases where a player logs in but the server doesn't know where to put them
         EverQuest->EnforceWorldDomainAtLogin(player);
 
-        // T1352: at the go-live's safe place with the Full reset's classes still to land
+        // T1352: whoever the go-live moved to its safe place in Norrath goes on to the start it picked
         EverQuest->NoteFullResetArrivalAtLogin(player);
 
         // Inventory is now loaded, so clean up other auras
@@ -1714,7 +1714,7 @@ public:
             return;
 
         // T1352: whoever leaves the zone by themselves is not sent on
-        EverQuest->ClearFullResetArrival(player);
+        EverQuest->EndFullResetArrivalOnMapChange(player);
 
         // No mount follows into an indoor EQ zone, and an EQ horse fades on a map that doesn't take one
         EverQuest->RemoveEQMountWhereNotAllowed(player);

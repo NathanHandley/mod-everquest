@@ -174,6 +174,7 @@ public:
 
         // T1352: the creatures and their templates load after the module config too
         EverQuest->BuildEQRaceStartNeighbors();
+        EverQuest->LoadFullResetArrivals();
 
         // The core loads game_graveyard well after the module config does
         EverQuest->ValidateGraveyardDomainConfiguration();

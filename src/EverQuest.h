@@ -2279,6 +2279,7 @@ public:
     // the lock stay valid after release (unordered containers do not move nodes), and are only mutated by the
     // owning entity's thread.
     std::mutex RuntimeStateMutex;
+    std::unordered_set<uint32> FullResetArrivalGUIDs; // T1352, under RuntimeStateMutex
 
     unordered_map<uint32, EverQuestCreature> CreaturesByTemplateID;
     unordered_map<uint32, list<EverQuestCreatureOnkillReputation>> CreatureOnkillReputationsByCreatureTemplateID;
@@ -2835,8 +2836,10 @@ public:
     EverQuestPlayerCreateInfo const* FindEQRaceStartForPlayer(Player* player);
     // MW-DEV T1352: from the go-live's safe place in Norrath to the picked race's start, once the Full reset's classes have landed
     void BuildEQRaceStartNeighbors();
+    void LoadFullResetArrivals();
     void NoteFullResetArrivalAtLogin(Player* player);
-    void ClearFullResetArrival(Player* player);
+    void EndFullResetArrival(Player* player, std::string const& outcome);
+    void EndFullResetArrivalOnMapChange(Player* player);
     void UpdateFullResetArrivalForPlayer(Player* player, uint32 diffInMS);
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
