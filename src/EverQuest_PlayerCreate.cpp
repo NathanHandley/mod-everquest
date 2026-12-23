@@ -1556,7 +1556,7 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
     }
     // T1383: not in an EverQuest town where somebody attacks it: the East Commonlands tunnel then, as T1352 has it for a Full reset
     EverQuestPlayerCreateInfo tunnel;
-    if (uint32 hostileFactionTemplateID = positionInfo == &startInfo ? FindHostileNeighborForNewPlayer(player, startInfo) : 0)
+    if (uint32 hostileFactionTemplateID = positionInfo == &startInfo ? FindHostileNeighborForNewPlayer(player->getRace(true), player->getClass(), startInfo) : 0)
     {
         if (IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false)
         {
@@ -1585,8 +1585,13 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
 // T1383: the reaction is worked out from the start values, as the character has them at its first login, since the new Player has none yet:
 // ReputationMgr::Initialize only runs in LoadFromDB, so GetReputation is 0 and everyone would look neutral.  The login moves the standing with Norrath's
 // factions to the picked town's alignment (ApplyEQOriginFactionStandingForPlayer), so those go by the town's, not by the World of Warcraft race
-uint32 EverQuestMod::FindHostileNeighborForNewPlayer(Player* player, EverQuestPlayerCreateInfo const& town) const
+uint32 EverQuestMod::FindHostileNeighborForNewPlayer(uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town) const
 {
+    ChrRacesEntry const* raceEntry = sChrRacesStore.LookupEntry(raceID);
+    if (raceEntry == nullptr || classByte == CLASS_NONE)
+        return 0;
+    uint32 raceMask = 1 << (raceID - 1);
+    uint32 classMask = 1 << (classByte - 1);
     for (uint32 factionTemplateID : town.ReachingFactionTemplateIDs)
     {
         FactionTemplateEntry const* factionTemplateEntry = sFactionTemplateStore.LookupEntry(factionTemplateID);
@@ -1595,11 +1600,11 @@ uint32 EverQuestMod::FindHostileNeighborForNewPlayer(Player* player, EverQuestPl
         ReputationRank reaction;
         FactionEntry const* factionEntry = sFactionStore.LookupEntry(factionTemplateEntry->faction);
         if (factionEntry == nullptr || factionEntry->CanHaveReputation() == false)
-            reaction = Unit::GetFactionReactionTo(factionTemplateEntry, player->GetFactionTemplateEntry());
+            reaction = Unit::GetFactionReactionTo(factionTemplateEntry, sFactionTemplateStore.LookupEntry(raceEntry->FactionID));
         else if (town.Alignment != EQ_FACTION_ALIGNMENT_NONE && EQReputationFactionInfoByFactionID.find(factionEntry->ID) != EQReputationFactionInfoByFactionID.end())
-            reaction = ReputationMgr::ReputationToRank(GetBaseReputationForMasks(factionEntry, GetRaceMaskForAlignment(town.Alignment), player->getClassMask()));
+            reaction = ReputationMgr::ReputationToRank(GetBaseReputationForMasks(factionEntry, GetRaceMaskForAlignment(town.Alignment), classMask));
         else
-            reaction = player->GetReputationMgr().GetBaseRank(factionEntry);
+            reaction = ReputationMgr::ReputationToRank(GetBaseReputationForMasks(factionEntry, raceMask, classMask));
         if (reaction <= REP_HOSTILE)
             return factionTemplateID;
     }
@@ -1608,13 +1613,20 @@ uint32 EverQuestMod::FindHostileNeighborForNewPlayer(Player* player, EverQuestPl
 
 // T1383: the EverQuest bind of the first login: the picked town.  But whoever AppendCreateBlockRows sent to the East Commonlands tunnel is bound there too, or Gate,
 // Translocate and the first Teleport: Norrath would take it to the residents that attack it.  The home written with that start says who it was: worked out anew, a
-// character that picked the World of Warcraft start, or one made before T1383, would be moved as well
+// character that picked the World of Warcraft start, or one made before T1383, would be moved as well.  A character that had its Full reset before it was ever in
+// the world is bound already (AppendFullResetRows, step 4), and keeps that bind when it is the tunnel
 void EverQuestMod::SetFirstBindHomeForPlayer(Player* player, EverQuestPlayerCreateInfo const& town)
 {
     uint32 guid = player->GetGUID().GetCounter();
     if (player->m_homebindMapId != EQ_FULL_RESET_ARRIVAL_MAP_ID || std::fabs(player->m_homebindX - EQ_CREATE_START_TUNNEL_X) > 1.0f
         || std::fabs(player->m_homebindY - EQ_CREATE_START_TUNNEL_Y) > 1.0f)
     {
+        uint32 bindMapID = 0;
+        float bindX = 0.0f;
+        float bindY = 0.0f;
+        float bindZ = 0.0f;
+        if (TryGetEQBindHomePosition(player, bindMapID, bindX, bindY, bindZ) == true && bindMapID == EQ_FULL_RESET_ARRIVAL_MAP_ID)
+            return;
         SetNewBindHome(player, guid, town.MapID, town.ZoneID, town.PositionX, town.PositionY, town.PositionZ);
         return;
     }
@@ -1709,7 +1721,16 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     // character starts and binds in Azeroth (Lane CoH's review)
     bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
     bool isEmptyStart = startInfo.MapID == 0 && startInfo.PositionX == 0 && startInfo.PositionY == 0;
-    if (isWoWStart == false && isEmptyStart == false)
+    // As a creation (T1383): not in a town where somebody attacks it, by the class byte the picked Primary gives and the standing a new character has.  Then the tunnel
+    MWCreateClass const* primaryClass = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
+    uint8 classByte = primaryClass != nullptr ? sMWClassMgr->GetClassByte(MWClassId(primaryClass->world, primaryClass->classId)) : info.GetClass();
+    uint32 hostileFactionTemplateID = isWoWStart == false && isEmptyStart == false && IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false
+        ? FindHostileNeighborForNewPlayer(info.GetRace(), classByte, startInfo) : 0;
+    if (hostileFactionTemplateID != 0)
+        trans->Append("UPDATE `mod_everquest_character_settings` SET `homebindMapId` = {}, `homebindZoneId` = {}, `homebindPosX` = {}, `homebindPosY` = {}, `homebindPosZ` = {} "
+            "WHERE `guid` = {} AND `homebindMapId` IS NULL",
+            EQ_FULL_RESET_ARRIVAL_MAP_ID, EQ_CREATE_START_TUNNEL_ZONE_ID, EQ_CREATE_START_TUNNEL_X, EQ_CREATE_START_TUNNEL_Y, EQ_CREATE_START_TUNNEL_Z, lowGuid);
+    else if (isWoWStart == false && isEmptyStart == false)
         trans->Append("UPDATE `mod_everquest_character_settings` SET `homebindMapId` = {}, `homebindZoneId` = {}, `homebindPosX` = {}, `homebindPosY` = {}, `homebindPosZ` = {} "
             "WHERE `guid` = {} AND `homebindMapId` IS NULL",
             startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ, lowGuid);
@@ -1782,7 +1803,8 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
     LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
         lowGuid, serviceName, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
-        isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)" : "from the start unless bound",
+        isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)"
+            : hostileFactionTemplateID != 0 ? "the East Commonlands tunnel unless bound" : "from the start unless bound",
         uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
 }
 
