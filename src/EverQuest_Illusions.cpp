@@ -741,10 +741,35 @@ void EverQuestMod::SendMirrorImageDataToNearbyPlayers(Player* player, EverQuestP
     player->SendMessageToSet(&data, true);
 }
 
+// T1328 point 11: a transform that isn't dressed here (an illusion of a race without a character model such as the imp, a polymorph) shows over the dressed body
+// when the core picks it, which is the newest one, or any harmful one.  The dressed body stays tracked under it and leaves its display alone until it ends
+bool EverQuestMod::YieldIllusionDisplayToOtherTransform(Player* player, EverQuestPlayerIllusionState* illusionState, bool isShapeshiftModelActive)
+{
+    if (illusionState->CharacterEntry == nullptr)
+        return false;
+    bool isForced = false;
+    AuraEffect* shownTransform = player->GetShownTransformEffect(&isForced);
+    if (shownTransform == nullptr || shownTransform->GetId() == illusionState->FormSpellID)
+        return false;
+    if (isShapeshiftModelActive == true && isForced == false)
+        return false; // The core shows the shapeshift form's model over a harmless transform
+
+    // The client would compose the other model as a dressed character
+    if (player->HasUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE) == true)
+        player->RemoveUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE);
+
+    // Should the dressed body have been put over it, the core sets the transform's own display again
+    if (player->GetDisplayId() == illusionState->CharacterEntry->DisplayID || player->GetDisplayId() == illusionState->CharacterEntry->AltDisplayID)
+        shownTransform->HandleEffect(player, AURA_EFFECT_HANDLE_SEND_FOR_CLIENT, true);
+    return true;
+}
+
 void EverQuestMod::ApplyIllusionGearDisplayIfChanged(Player* player, EverQuestPlayerIllusionState* illusionState)
 {
     // Shapeshift forms with their own model (druid forms, ghost wolf) show over the illusion
     uint32 shapeshiftModelID = GetActiveShapeshiftModelIDForPlayer(player);
+    if (YieldIllusionDisplayToOtherTransform(player, illusionState, shapeshiftModelID != 0) == true)
+        return;
     if (shapeshiftModelID != 0)
     {
         // A druid who picked a different look for this form wears that instead
@@ -832,7 +857,15 @@ void EverQuestMod::HandleIllusionFormAuraRemove(Player* player, uint32 spellID)
     if (wasCharacterEntryActive == true && player->HasUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE) == true)
         player->RemoveUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE);
 
-    // If there's another form, swap in
+    // If there's another form, swap in.  The one the core shows goes first, as several can be on
+    if (AuraEffect const* shownTransform = player->GetShownTransformEffect())
+    {
+        if (IsIllusionFormSpell(shownTransform->GetId()) == true)
+        {
+            ApplyIllusionGearDisplayOnFormAuraApply(player, shownTransform->GetId());
+            return;
+        }
+    }
     for (auto const& appliedAuraItr : player->GetAppliedAuras())
     {
         AuraApplication const* appliedAurApp = appliedAuraItr.second;

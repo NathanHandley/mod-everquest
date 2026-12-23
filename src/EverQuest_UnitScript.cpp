@@ -366,6 +366,8 @@ public:
         // The core transform has already set the illusion model by now, so swap in the gear-matched version
         if (EverQuest->IsIllusionFormSpell(spellID) == true)
             EverQuest->ApplyIllusionGearDisplayOnFormAuraApply(player, spellID);
+        else if (aura->GetSpellInfo()->HasAura(SPELL_AURA_TRANSFORM) == true)
+            EverQuest->RefreshIllusionGearDisplayForPlayer(player); // Another transform over the dressed body: the body makes way at once
 
         // Object based illusion forms (Minor Illusion, Illusion: Tree) copy a real object out of the zone instead of wearing the form's own fallback model
         EverQuest->ApplyIllusionObjectDisplayOnFormAuraApply(player, spellID);
@@ -444,6 +446,10 @@ public:
                 return;
 
             EverQuest->HandleIllusionFormAuraRemove(unit->ToPlayer(), aurApp->GetBase()->GetId());
+
+            // A transform that covered the dressed body is gone, so the body comes back in the same update as the core's display change
+            if (aurApp->GetBase()->GetSpellInfo() != nullptr && aurApp->GetBase()->GetSpellInfo()->HasAura(SPELL_AURA_TRANSFORM) == true)
+                EverQuest->RefreshIllusionGearDisplayForPlayer(unit->ToPlayer());
 
             // A parry discipline's stand-in dodge goes with it, and one ending early frees the others' icons
             EverQuest->RemoveDisciplineStandInsOnAuraRemove(unit->ToPlayer(), aurApp->GetBase(), mode);
