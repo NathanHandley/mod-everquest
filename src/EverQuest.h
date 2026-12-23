@@ -1424,6 +1424,7 @@ public:
     uint32 ExtraStartItemID = 0;
     uint8 Alignment = EQ_FACTION_ALIGNMENT_NONE; // Only for a start from the EverQuest character creation page, which goes by EQ race
     std::vector<uint32> NearbyFactionTemplateIDs; // T1352: whose creatures stand near this start (BuildEQRaceStartNeighbors), only for a start from that page
+    std::vector<uint32> ReachingFactionTemplateIDs; // T1383: of those creatures, the ones whose attack reaches a new character standing at the start (BuildEQRaceStartNeighbors)
 };
 
 class EverQuestQuestCompletionReputation
@@ -3529,6 +3530,7 @@ public:
     uint32 GetStoredEQRaceID(MWCharacterServiceStateHolder const& holder, Field* fields, bool& isFromGuise);
     void DropControllerDataForServiceCharacter(ObjectGuid guid);
     void AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans);
+    uint32 FindHostileNeighborForNewPlayer(Player* player, EverQuestPlayerCreateInfo const& town) const; // T1383: the faction template, 0 when nobody there attacks it
     void AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo const& info, CharacterDatabaseTransaction trans, char const* serviceName, bool isRaceChange);
     // MW-DEV 18.27a2 (BUILD-PLAN-27a2): EverQuest's section of the character service's state answer (op 0), id EQ_STATE_SECTION_ID
     static void RegisterCharacterStatements(); // CORE-MODSTMT: the module's prepared statements, from the loader (before the databases open)

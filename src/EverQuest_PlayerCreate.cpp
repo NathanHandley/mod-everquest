@@ -765,6 +765,13 @@ static constexpr uint32 EQ_FULL_RESET_ARRIVAL_TOLD_IN_MS = 5000;        // From 
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS = 300000;     // After the landing: dead or fighting for longer than this, it stays
 static constexpr float EQ_RACE_START_NEIGHBOR_RADIUS = 60.0f;
 static constexpr uint8 EQ_RACE_START_NEIGHBOR_LEVEL_MIN = 6;
+static constexpr float EQ_CREATE_START_REACH_HEIGHT = 3.8f;             // T1383: the core's CREATURE_Z_ATTACK_RANGE (3) and the two bodies
+static constexpr uint32 EQ_CREATE_START_IGNORED_FACTION_ID = 1223;      // T1383: in reach of a start only a level 10 beggar behind the walls of North Qeynos has it
+static constexpr uint32 EQ_CREATE_START_TUNNEL_ZONE_ID = 5124;          // T1383: one of the eight places of T1352_start_places.characters.sql, on EQ_FULL_RESET_ARRIVAL_MAP_ID
+static constexpr float EQ_CREATE_START_TUNNEL_X = -350.0f;
+static constexpr float EQ_CREATE_START_TUNNEL_Y = 247.0f;
+static constexpr float EQ_CREATE_START_TUNNEL_Z = 0.6f;
+static constexpr float EQ_CREATE_START_TUNNEL_ORIENTATION = 3.46f;
 
 struct EverQuestFullResetArrivalState : public DataMap::Base
 {
@@ -820,6 +827,7 @@ void EverQuestMod::BuildEQRaceStartNeighbors()
     for (auto& eqRaceStartPair : EQRaceStartsByKey)
     {
         eqRaceStartPair.second.NearbyFactionTemplateIDs.clear();
+        eqRaceStartPair.second.ReachingFactionTemplateIDs.clear();
         startsByMapID[eqRaceStartPair.second.MapID].push_back(&eqRaceStartPair.second);
     }
     for (auto& startOptionPair : PlayerCreateInfoStartOptionsByKey)
@@ -842,6 +850,12 @@ void EverQuestMod::BuildEQRaceStartNeighbors()
                 continue;
             if ((creatureTemplate->flags_extra & (CREATURE_FLAG_EXTRA_CIVILIAN | CREATURE_FLAG_EXTRA_TRIGGER)) != 0)
                 continue;
+            // T1383: how far it attacks a level 1 character, as Creature::GetAggroRange has it (Lane CoH's rule); 0 when it can't or is left out
+            float reach = 0.0f;
+            FactionTemplateEntry const* factionTemplateEntry = sFactionTemplateStore.LookupEntry(creatureTemplate->faction);
+            if ((creatureTemplate->unit_flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC)) == 0 && creatureTemplate->detection_range >= 1.0f
+                && factionTemplateEntry != nullptr && factionTemplateEntry->faction != EQ_CREATE_START_IGNORED_FACTION_ID)
+                reach = std::clamp(creatureTemplate->detection_range + float(std::min<int32>(int32(creatureTemplate->minlevel) - 1, 25)), 5.0f, 45.0f);
             for (EverQuestPlayerCreateInfo* eqRaceStart : startsItr->second)
             {
                 float offsetX = creatureData.posX - eqRaceStart->PositionX;
@@ -852,6 +866,11 @@ void EverQuestMod::BuildEQRaceStartNeighbors()
                 std::vector<uint32>& factionTemplateIDs = eqRaceStart->NearbyFactionTemplateIDs;
                 if (std::find(factionTemplateIDs.begin(), factionTemplateIDs.end(), creatureTemplate->faction) == factionTemplateIDs.end())
                     factionTemplateIDs.push_back(creatureTemplate->faction);
+                if (std::fabs(offsetZ) > EQ_CREATE_START_REACH_HEIGHT || offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ > reach * reach)
+                    continue;
+                std::vector<uint32>& reachingFactionTemplateIDs = eqRaceStart->ReachingFactionTemplateIDs;
+                if (std::find(reachingFactionTemplateIDs.begin(), reachingFactionTemplateIDs.end(), creatureTemplate->faction) == reachingFactionTemplateIDs.end())
+                    reachingFactionTemplateIDs.push_back(creatureTemplate->faction);
             }
         }
     }
@@ -1535,6 +1554,24 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
         else
             positionInfo = &wowStartItr->second;
     }
+    // T1383: not in an EverQuest town where somebody attacks it: the East Commonlands tunnel then, as T1352 has it for a Full reset
+    EverQuestPlayerCreateInfo tunnel;
+    if (uint32 hostileFactionTemplateID = positionInfo == &startInfo ? FindHostileNeighborForNewPlayer(player, startInfo) : 0)
+    {
+        if (IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false)
+        {
+            tunnel.MapID = EQ_FULL_RESET_ARRIVAL_MAP_ID;
+            tunnel.ZoneID = EQ_CREATE_START_TUNNEL_ZONE_ID;
+            tunnel.PositionX = EQ_CREATE_START_TUNNEL_X;
+            tunnel.PositionY = EQ_CREATE_START_TUNNEL_Y;
+            tunnel.PositionZ = EQ_CREATE_START_TUNNEL_Z;
+            tunnel.Orientation = EQ_CREATE_START_TUNNEL_ORIENTATION;
+            positionInfo = &tunnel;
+        }
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}), race {}, class byte {}: faction template {} would attack it at the picked start on map {}, so it starts {}", player->GetName(),
+            guid, uint32(player->getRace(true)), uint32(player->getClass()), hostileFactionTemplateID, startInfo.MapID,
+            positionInfo == &tunnel ? "in the East Commonlands tunnel" : "there all the same: the East Commonlands are closed");
+    }
     // After SaveToDB's INSERT in the same transaction
     trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
         positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ, positionInfo->Orientation, guid);
@@ -1543,6 +1580,30 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
     LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} (slot {}), EQ race {}, start {}{}: starts at map {} ({}, {}, {})", player->GetName(), guid,
         uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice), isWoWStart == true ? " (World of Warcraft)" : "",
         positionInfo->MapID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
+}
+
+// T1383: the reaction is worked out from the start values, as the character has them at its first login, since the new Player has none yet:
+// ReputationMgr::Initialize only runs in LoadFromDB, so GetReputation is 0 and everyone would look neutral.  The login moves the standing with Norrath's
+// factions to the picked town's alignment (ApplyEQOriginFactionStandingForPlayer), so those go by the town's, not by the World of Warcraft race
+uint32 EverQuestMod::FindHostileNeighborForNewPlayer(Player* player, EverQuestPlayerCreateInfo const& town) const
+{
+    for (uint32 factionTemplateID : town.ReachingFactionTemplateIDs)
+    {
+        FactionTemplateEntry const* factionTemplateEntry = sFactionTemplateStore.LookupEntry(factionTemplateID);
+        if (factionTemplateEntry == nullptr)
+            continue;
+        ReputationRank reaction;
+        FactionEntry const* factionEntry = sFactionStore.LookupEntry(factionTemplateEntry->faction);
+        if (factionEntry == nullptr || factionEntry->CanHaveReputation() == false)
+            reaction = Unit::GetFactionReactionTo(factionTemplateEntry, player->GetFactionTemplateEntry());
+        else if (town.Alignment != EQ_FACTION_ALIGNMENT_NONE && EQReputationFactionInfoByFactionID.find(factionEntry->ID) != EQReputationFactionInfoByFactionID.end())
+            reaction = ReputationMgr::ReputationToRank(GetBaseReputationForMasks(factionEntry, GetRaceMaskForAlignment(town.Alignment), player->getClassMask()));
+        else
+            reaction = player->GetReputationMgr().GetBaseRank(factionEntry);
+        if (reaction <= REP_HOSTILE)
+            return factionTemplateID;
+    }
+    return 0;
 }
 
 // MW-DEV 18.27a (PLAN-1827a 2.2): the hook OnMWCharacterService for a Full reset (type 1), inside the service's transaction, after the core's rows
