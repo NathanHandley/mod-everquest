@@ -778,18 +778,19 @@ public:
 
         // A max character counts as MaxPlayerLevel for the core (the 255 they report is clamped to it).  They keep none of a kill themselves, and where the creature is gray at
         // that level the core pays nothing at all, neither to them nor to their hunter pet.  The pet is still owed its share of what they would have earned,
-        // and (research 34, 34-A3 C2, D1856 2) the Primary's EverQuest AA takes the same amount.  Worked out once; with AA off this is today's test exactly
+        // and (research 34, 34-A3 C2, D1856 2) the Primary's EverQuest AA takes the same amount.  Worked out once.  T1368: the Secondary's and the Bonus's
+        // shares come from this amount too; OnPlayerCanEarnClassShare refuses them the core's own award for the same kill
         if (EverQuest->IsPlayerReportingLevelCap(player) == true)
         {
             bool petCanGain = EverQuest->CanPetGainExperienceFromOwner(player);
             bool creditAA = EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_PRIMARY, zoneWideVictim, nullptr, true) == true;
-            if (petCanGain == true || creditAA == true)
+            bool payShares = EverQuest->HasClassShareOfKillAtLevelCap(player, creditAA);
+            if (petCanGain == true || creditAA == true || payShares == true)
             {
                 uint32 parkedExperience = EverQuest->GetKillExperienceForLevelCappedPlayer(player, zoneWideKiller, zoneWideVictim, shareRate);
-                // M2 (Integrator T799): the AA credit passes through the other modules' experience hooks, as at the core max; the pet keeps today's share
-                if (creditAA == true)
-                    EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_PRIMARY, EverQuestAA->ApplyOtherModuleXPHooks(player, parkedExperience, zoneWideVictim),
-                        "a kill at the level cap");
+                // M2 (Integrator T799): these pass through the other modules' experience hooks, as at the core max; the pet keeps today's share
+                if (creditAA == true || payShares == true)
+                    EverQuest->PayKillExperienceAtLevelCap(player, parkedExperience, zoneWideVictim, creditAA, payShares, "a kill at the level cap");
                 if (petCanGain == true)
                     EverQuest->GiveKillExperienceToPetOfPlayer(player, parkedExperience);
             }
@@ -1259,11 +1260,16 @@ public:
 
     // feed50 (design item 8, D1956): a mentor or an apprentice (level adjusted by the mentorship) shares nothing with its Secondary or Bonus, as the
     // pool's mentorship skip did
-    bool OnPlayerCanEarnClassShare(Player* player, uint8 slot, MWXPAward const& /*award*/) override
+    // T1368: a kill at the LevelCap park gives them the core's share no more.  The core values it at MaxPlayerLevel (less than at the real level, and
+    // nothing where the creature is gray there), and PayKillExperienceAtLevelCap has paid the share by the real level already.  Quests, exploration,
+    // a battleground's experience for its goals and a module's own kills (another source, or no victim) are left alone
+    bool OnPlayerCanEarnClassShare(Player* player, uint8 slot, MWXPAward const& award) override
     {
         if (EverQuest->IsEnabled == false)
             return true;
         if ((slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_BONUS) && EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
+            return false;
+        if (award.source == PlayerXPSource::XPSOURCE_KILL && award.victim != nullptr && EverQuest->IsClassShareOfKillPaidAtLevelCap(player) == true)
             return false;
         return true;
     }

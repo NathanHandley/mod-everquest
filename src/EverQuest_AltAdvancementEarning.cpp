@@ -367,10 +367,11 @@ void EverQuestAAMod::AppendSlotClassStateWrite(Player* player, uint8 slot, Chara
 }
 
 // M2 (Integrator T799): a park credit is the amount Player::GiveXP never sees, so the other modules' experience hooks (expratetuner, altexpboost,
-// dungeon-scale, ...) are run on it here, as they run on every other AA source.  Only for the AA credit; mod-everquest's own hook stays out
+// dungeon-scale, ...) are run on it here, as they run on every other AA source.  mod-everquest's own hook stays out.  T1368: also for the
+// Secondary's and the Bonus's shares of a kill at the park, so this one does not ask whether AA is on
 uint32 EverQuestAAMod::ApplyOtherModuleXPHooks(Player* player, uint32 amount, Unit* victim)
 {
-    if (Active == false || player == nullptr || amount == 0 || RefiringOtherModuleXPHooks == true)
+    if (player == nullptr || amount == 0 || RefiringOtherModuleXPHooks == true)
         return amount;
     RefiringOtherModuleXPHooks = true;
     sScriptMgr->OnPlayerGiveXP(player, amount, victim, PlayerXPSource::XPSOURCE_KILL);

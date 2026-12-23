@@ -37,6 +37,7 @@
 #include "LootMgr.h"
 #include "Mail.h"
 #include "MWClasses.h"
+#include "MWExperience.h"
 #include "Pet.h"
 #include "ScriptMgr.h"
 #include "ObjectMgr.h"
@@ -252,6 +253,50 @@ uint32 EverQuestMod::GetKillExperienceForLevelCappedPlayer(Player* player, Playe
     }
 
     return static_cast<uint32>(experience * player->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT));
+}
+
+// T1368: set while PayKillExperienceAtLevelCap hands its own award to the core, so that OnPlayerCanEarnClassShare lets exactly that one through
+static thread_local bool IsPayingClassShareOfKillAtLevelCap = false;
+
+class EverQuestClassShareOfKillPayGuard
+{
+public:
+    EverQuestClassShareOfKillPayGuard() : PreviousValue(IsPayingClassShareOfKillAtLevelCap) { IsPayingClassShareOfKillAtLevelCap = true; }
+    ~EverQuestClassShareOfKillPayGuard() { IsPayingClassShareOfKillAtLevelCap = PreviousValue; }
+private:
+    bool PreviousValue;
+};
+
+// Whether a kill at the LevelCap park has a Secondary or a Bonus to pay.  The Bonus earns only from a kill the Primary takes itself (ruling T954),
+// which at the park is one that pays the Primary's EverQuest AA.  Today's bonus rules all have a World of Warcraft Primary, so there it earns nothing
+bool EverQuestMod::HasClassShareOfKillAtLevelCap(Player* player, bool primaryTakesKill)
+{
+    if (player == nullptr || player->GetClassSet().loaded == false || sMWExperience->AreSharesOn() == false)
+        return false;
+    return player->GetSecondaryClass().IsSet() == true || (primaryTakesKill == true && player->GetBonusClass().IsSet() == true);
+}
+
+bool EverQuestMod::IsClassShareOfKillPaidAtLevelCap(Player const* player)
+{
+    return IsPayingClassShareOfKillAtLevelCap == false && IsPlayerReportingLevelCap(player) == true;
+}
+
+// What a kill gives a character at the LevelCap park, by the real level (GetKillExperienceForLevelCappedPlayer, or the zone-wide share): the Primary's
+// EverQuest AA, and (T1368) the award the Secondary and the Bonus take their shares of.  The core's rules for the shares (dead, no experience, the
+// set's fit, the same game, the vetoes) run inside AwardBodyExperience.  Its return value is not used: nothing is added to the Primary's bar
+void EverQuestMod::PayKillExperienceAtLevelCap(Player* player, uint32 experience, Unit* victim, bool creditAA, bool payShares, char const* why)
+{
+    if (player == nullptr || experience == 0)
+        return;
+
+    uint32 tunedExperience = EverQuestAA->ApplyOtherModuleXPHooks(player, experience, victim);
+    if (creditAA == true)
+        EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_PRIMARY, tunedExperience, why);
+    if (payShares == true && tunedExperience > 0)
+    {
+        EverQuestClassShareOfKillPayGuard payGuard;
+        player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(tunedExperience), uint8(PlayerXPSource::XPSOURCE_KILL), victim, creditAA });
+    }
 }
 
 // Rebuilds the totals KillRewarder::_InitGroupData produces, over every group member in the zone rather than only those within the core's group reward distance
@@ -532,13 +577,14 @@ void EverQuestMod::GrantZoneWideGroupRewardsForKill(Player* killer, Unit* victim
 
         experience = static_cast<uint32>(experience * member->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT));
 
-        // A max member earns none of it themselves, which also keeps it out of the secondary pool, but their hunter pet takes its share.  Research 34
-        // (34-A3 C2, D1856 2): the member's EverQuest AA takes the same amount (the core never reaches its seam for a parked member)
+        // A max member's level bar takes none of it, but their hunter pet takes its share.  Research 34 (34-A3 C2, D1856 2): the member's EverQuest AA
+        // takes the same amount (the core never reaches its seam for a parked member), and so do the Secondary's and the Bonus's shares (T1368)
         if (IsPlayerReportingLevelCap(member) == true)
         {
-            if (EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(member, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true)
-                EverQuestAA->CreditAAExperience(member, MW_CLASS_SLOT_PRIMARY, EverQuestAA->ApplyOtherModuleXPHooks(member, experience, victim),
-                    "a zone-wide kill at the level cap");   // M2: through the other modules' hooks; the pet keeps today's share
+            bool creditAA = EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(member, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true;
+            bool payShares = HasClassShareOfKillAtLevelCap(member, creditAA);
+            if (creditAA == true || payShares == true)
+                PayKillExperienceAtLevelCap(member, experience, victim, creditAA, payShares, "a zone-wide kill at the level cap");   // M2: through the other modules' hooks; the pet keeps today's share
             GiveKillExperienceToPetOfPlayer(member, experience);
             continue;
         }

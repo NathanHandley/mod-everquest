@@ -2903,6 +2903,9 @@ public:
     float GetGroupExperienceRateForMember(Player* member, const EverQuestZoneWideKillReward& reward);
     uint32 GetExperienceGainAtRealLevel(Player* player, Unit* victim, bool isBattleGround);
     uint32 GetKillExperienceForLevelCappedPlayer(Player* player, Player* killer, Unit* victim, float shareRate);
+    bool HasClassShareOfKillAtLevelCap(Player* player, bool primaryTakesKill);
+    bool IsClassShareOfKillPaidAtLevelCap(Player const* player);
+    void PayKillExperienceAtLevelCap(Player* player, uint32 experience, Unit* victim, bool creditAA, bool payShares, char const* why);
     bool CanPetGainExperienceFromOwner(Player* owner);
     void GiveKillExperienceToPetOfPlayer(Player* owner, uint32 ownerExperience);
     void ApplyEQOnkillReputationsForPlayer(Player* player, Unit* victim);
