@@ -472,6 +472,15 @@ int32 EverQuestMod::GetBaseReputationForMasks(FactionEntry const* factionEntry, 
     return 0;
 }
 
+// T1327: the start standing that is on this player, as mod_everquest_character_settings has it (eqFactionAlignment, eqFactionWoWRace); on the player's CustomData
+#define EQ_PLAYER_CUSTOMDATA_STARTING_STANDING      "EQStartingStanding"
+struct EverQuestAppliedStartingStanding : public DataMap::Base
+{
+    uint8 Alignment = EQ_FACTION_ALIGNMENT_NONE;
+    uint8 Origin = 0;                                   // the class byte << 4 | the WoW race
+    bool Loaded = false;
+};
+
 // Faction.dbc can only start a character out by its WoW race, so a neutral class character's standing is moved to where its EQ race would have put it.
 // What was already applied is stored with the WoW race it was against, so a later race or faction change only moves the difference and keeps what was earned.
 // MW-DEV T1327: and with the class byte (the high four bits of eqFactionWoWRace; 0 in a row from before): a faction's start value can be class-masked, so a new Primary moves
@@ -484,11 +493,19 @@ void EverQuestMod::ApplyEQOriginFactionStandingForPlayer(Player* player)
     uint8 targetAlignment = GetPlayerCreateInfoForPlayer(player).Alignment;
     if (targetAlignment == EQ_FACTION_ALIGNMENT_NONE)
         return;
-    QueryResult queryResult = CharacterDatabase.Query("SELECT eqFactionAlignment, eqFactionWoWRace FROM mod_everquest_character_settings WHERE guid = {}", player->GetGUID().GetCounter());
-    if (!queryResult)
-        return;
-    uint8 appliedAlignment = queryResult->Fetch()[0].Get<uint8>();
-    uint8 appliedOrigin = queryResult->Fetch()[1].Get<uint8>();
+    // Read once a login, then kept with the player: a row read right after a write could still be the old one, and the difference would go on twice
+    EverQuestAppliedStartingStanding* applied = player->CustomData.GetDefault<EverQuestAppliedStartingStanding>(EQ_PLAYER_CUSTOMDATA_STARTING_STANDING);
+    if (applied->Loaded == false)
+    {
+        QueryResult queryResult = CharacterDatabase.Query("SELECT eqFactionAlignment, eqFactionWoWRace FROM mod_everquest_character_settings WHERE guid = {}", player->GetGUID().GetCounter());
+        if (!queryResult)
+            return;
+        applied->Alignment = queryResult->Fetch()[0].Get<uint8>();
+        applied->Origin = queryResult->Fetch()[1].Get<uint8>();
+        applied->Loaded = true;
+    }
+    uint8 appliedAlignment = applied->Alignment;
+    uint8 appliedOrigin = applied->Origin;
     uint8 wowRace = player->getRace(true);
     uint8 classID = player->getClass();
     // Races and classes that a character can have are at most 11, four bits each
@@ -515,6 +532,8 @@ void EverQuestMod::ApplyEQOriginFactionStandingForPlayer(Player* player)
         if (wantedOffset != appliedOffset)
             reputationMgr.OffsetStartingStanding(factionEntry, wantedOffset - appliedOffset);
     }
+    applied->Alignment = targetAlignment;
+    applied->Origin = origin;
 
     // The whole list again, which the client takes as it is: one standing packet per faction would show each one and print its rank change in chat
     reputationMgr.SendInitialReputations();
