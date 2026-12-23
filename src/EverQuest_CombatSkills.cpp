@@ -21,6 +21,7 @@
 
 #include "Chat.h"
 #include "Creature.h"
+#include "DBCStores.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "MWAbilityLink.h"
@@ -277,6 +278,51 @@ bool EverQuestMod::HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bo
     if (mainHandItem == nullptr || mainHandItem->Class != ITEM_CLASS_WEAPON)
         return refuse(SPELL_FAILED_TARGET_NO_WEAPONS, "Your target has no weapon.", "the target has no weapon in the main hand");
     return false;
+}
+
+// T1392: the core gives a category's cooldown only to spells of the same spell family (Player::AddSpellAndCategoryCooldowns), so after a Warrior's Taunt the server still took
+// EverQuest's (no family), and the other way round; so it was between the taunts of two WoW classes.  Only real taunts share here: Fade and Feint are in the category too.
+// Runs after the core has set the cast's own cooldown, which is the category's (none of these spells has a time of its own) with the talents and Meta already in it
+static bool IsTauntSpell(SpellInfo const* spellInfo)
+{
+    return spellInfo != nullptr && spellInfo->HasEffect(SPELL_EFFECT_ATTACK_ME) == true && spellInfo->HasAura(SPELL_AURA_MOD_TAUNT) == true;
+}
+
+void EverQuestMod::ShareTauntCooldownOnSpellCast(Player* player, SpellInfo const* spellInfo)
+{
+    if (player == nullptr || IsTauntSpell(spellInfo) == false || spellInfo->GetCategory() == 0 || spellInfo->CategoryRecoveryTime == 0 || spellInfo->RecoveryTime != 0)
+        return;
+    auto buttonIter = CombatSkillButtonSpellIDsByEQSkill.find(EQ_SKILL_ID_TAUNT);
+    SpellInfo const* tauntInfo = buttonIter != CombatSkillButtonSpellIDsByEQSkill.end() ? sSpellMgr->GetSpellInfo(buttonIter->second) : nullptr;
+    if (tauntInfo == nullptr || tauntInfo->GetCategory() != spellInfo->GetCategory())
+        return;
+    // 0: the GM cooldown cheat is on, or the cast started no cooldown
+    uint32 const cooldownInMS = player->GetSpellCooldownDelay(spellInfo->Id);
+    if (cooldownInMS == 0)
+        return;
+
+    PacketCooldowns sharedCooldowns;
+    auto categoryIter = sSpellsByCategoryStore.find(spellInfo->GetCategory());
+    if (categoryIter != sSpellsByCategoryStore.end())
+    {
+        for (auto const& [isItemSpell, spellID] : categoryIter->second)
+        {
+            // A spell of the cast's own family is on the cooldown already
+            if (isItemSpell == true || spellID == spellInfo->Id || player->HasSpell(spellID) == false || player->GetSpellCooldownDelay(spellID) >= cooldownInMS)
+                continue;
+            if (IsTauntSpell(sSpellMgr->GetSpellInfo(spellID)) == false)
+                continue;
+            player->_AddSpellCooldown(spellID, uint16(spellInfo->GetCategory()), 0, cooldownInMS);
+            sharedCooldowns[spellID] = cooldownInMS;
+        }
+    }
+    if (sharedCooldowns.empty() == true)
+        return;
+
+    // The client locks the category by itself only when it starts the full cooldown from its own data.  A stated time (Meta, an Ability Link's partner) locks none
+    WorldPacket cooldownPacket;
+    player->BuildCooldownPacket(cooldownPacket, SPELL_COOLDOWN_FLAG_NONE, sharedCooldowns);
+    player->SendDirectMessage(&cooldownPacket);
 }
 
 // Which combat skill stuns may land.  Dragon Punch stuns only under Silentfist, as in TAKP (special_attacks.cpp TryBashKickStun): the punch that spends the
