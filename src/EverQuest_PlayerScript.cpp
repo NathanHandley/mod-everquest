@@ -1272,6 +1272,9 @@ public:
             return false;
         if (award.source == PlayerXPSource::XPSOURCE_KILL && award.victim != nullptr && EverQuest->IsClassShareOfKillPaidAtLevelCap(player) == true)
             return false;
+        // The next one pays, so what mod-rowow and mod-cityofheroes refuse in their form (a stock source) is refused before it, whichever script is asked first
+        if (EverQuest->IsInGameIdentityForm(player) == true && IsModuleXPSource(award.source) == false)
+            return false;
         if (slot == MW_CLASS_SLOT_SECONDARY && EverQuest->TakeSecondaryShareAtLevelCap(player, award) == true)
             return false;
         return true;
