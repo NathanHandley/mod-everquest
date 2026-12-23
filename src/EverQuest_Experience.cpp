@@ -268,7 +268,7 @@ private:
 };
 
 // Whether a kill at the LevelCap park has a Secondary or a Bonus to pay.  The Bonus earns only from a kill the Primary takes itself (ruling T954),
-// which at the park is one that pays the Primary's EverQuest AA.  Today's bonus rules all have a World of Warcraft Primary, so there it earns nothing
+// which at the park is any kill (T1371: the park is the Primary's top, whether or not the Primary has an EverQuest AA of its own to fill)
 bool EverQuestMod::HasClassShareOfKillAtLevelCap(Player* player, bool primaryTakesKill)
 {
     if (player == nullptr || player->GetClassSet().loaded == false || sMWExperience->AreSharesOn() == false)
@@ -295,7 +295,7 @@ void EverQuestMod::PayKillExperienceAtLevelCap(Player* player, uint32 experience
     if (payShares == true && tunedExperience > 0)
     {
         EverQuestClassShareOfKillPayGuard payGuard;
-        player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(tunedExperience), uint8(PlayerXPSource::XPSOURCE_KILL), victim, creditAA });
+        player->AwardBodyExperience({ uint8(MW_WORLD_AZEROTH), player->GetLevel(), uint64(tunedExperience), uint8(PlayerXPSource::XPSOURCE_KILL), victim, IsPrimaryAtTopForPlayer(player) });
     }
 }
 
@@ -582,7 +582,7 @@ void EverQuestMod::GrantZoneWideGroupRewardsForKill(Player* killer, Unit* victim
         if (IsPlayerReportingLevelCap(member) == true)
         {
             bool creditAA = EverQuestAA->IsActive() == true && EverQuestAA->WillCreditAA(member, MW_CLASS_SLOT_PRIMARY, victim, nullptr, true) == true;
-            bool payShares = HasClassShareOfKillAtLevelCap(member, creditAA);
+            bool payShares = HasClassShareOfKillAtLevelCap(member, IsPrimaryAtTopForPlayer(member));
             if (creditAA == true || payShares == true)
                 PayKillExperienceAtLevelCap(member, experience, victim, creditAA, payShares, "a zone-wide kill at the level cap");   // M2: through the other modules' hooks; the pet keeps today's share
             GiveKillExperienceToPetOfPlayer(member, experience);

@@ -922,12 +922,15 @@ bool EverQuestMod::CanUseExperienceAtMaxForPlayer(Player const* constPlayer)
     return false;
 }
 
-bool EverQuestMod::IsPrimaryAtRealTopForPlayer(Player* player)
+bool EverQuestMod::IsPrimaryAtTopForPlayer(Player* player)
 {
     if (player == nullptr || player->GetClassSet().loaded == false || player->GetPrimaryClass().IsSet() == false)
         return false;
-    if (player->IsWorldLevelClamped() == true || IsPlayerReportingLevelCap(player) == true)
+    if (player->IsWorldLevelClamped() == true)
         return false;
+    // T1371: the highest level a player reaches is the one below the LevelCap, so the park is the top (O-210: "until the primary class is max level")
+    if (IsPlayerReportingLevelCap(player) == true)
+        return true;
     uint32 top = std::min<uint32>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL), Player::GetClassMaxLevel(player->GetPrimaryClass().cls));
     if (uint32 trialLevelCap = sWorld->getIntConfig(CONFIG_TRIAL_LEVEL_CAP))
         if (player->GetSession() != nullptr && player->GetSession()->IsTrialAccount() == true && trialLevelCap < top)

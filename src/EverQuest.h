@@ -3327,9 +3327,9 @@ public:
     uint32 SpendBonusPoolOnPrimaryForPlayer(Player* player, std::string& messageOut);
     // POOL-KEEP (the Integrator's readout): `.class pool`, the balance and where it can go, with nothing spent
     std::string GetBonusPoolReadoutForPlayer(Player* player);
-    // The Integrator's ruling (a) (EQ Bonus AA, 2026-12-15): the Primary's real level at its top (the server's max and its class's), not the LevelCap
-    // park's reported cap, the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
-    bool IsPrimaryAtRealTopForPlayer(Player* player);
+    // The Integrator's ruling (EQ Bonus AA, 2026-12-15, corrected by T1371): the Primary at its top, which is the server's max and its class's, or the
+    // LevelCap park (its bar full), as for its own AA; not the world clamp or a trial account held below it.  The capped-bar branch of OnPlayerGiveXP reports primaryTakes from it
+    bool IsPrimaryAtTopForPlayer(Player* player);
     uint32 GetIllusionFaceIDForPlayer(Player* player);
     uint32 GetCachedIllusionFaceIDForPlayer(Player* player);
     void SetIllusionFaceIDForPlayer(Player* player, uint32 faceID);
