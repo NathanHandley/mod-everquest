@@ -1169,6 +1169,7 @@ public:
         else
             EverQuest->SyncControllerFromClassRecordForPlayer(player, true);
         EverQuest->CarryLegacyDeathTalentLevelForPlayer(player);
+        EverQuest->LoadOldClassProfilesForPlayer(player);
 
         // Research 34 (34-A3): the EverQuest AA state of every class record, after the class set (only while AA is on)
         EverQuestAA->LoadPlayerState(player);
