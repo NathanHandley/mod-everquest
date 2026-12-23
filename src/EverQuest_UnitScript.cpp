@@ -493,7 +493,7 @@ public:
                 EverQuest->SendPlayerToTether(unit->ToPlayer(), EQ_TETHER_TYPE_GATE);
                 return;
             }
-            if (mode == AURA_REMOVE_BY_CANCEL && aurApp->GetBase()->GetEffect(0)->GetMiscValue() == EQ_SPELLDUMMYTYPE_HEARTHSTONETETHER)
+            if (mode == AURA_REMOVE_BY_CANCEL && EverQuest->GetTetherTypeForSpell(aurApp->GetBase()->GetSpellInfo()) == EQ_TETHER_TYPE_HEARTHSTONE)
             {
                 EverQuest->SendPlayerToTether(unit->ToPlayer(), EQ_TETHER_TYPE_HEARTHSTONE);
                 return;
