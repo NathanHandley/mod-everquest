@@ -758,7 +758,7 @@ public:
                         rate = EverQuest->GetAlternateGroupExperienceRate(EverQuest->GetGroupExperienceLevelForPlayer(player), eligibleMemberCount, eligibleSumLevel);
                     else if (excludedMemberCount > 0 || parkedMemberCount > 0)
                     {
-                        // The core built its rate over the whole group, counting tethered members and counting a max one as level 255, so it has to be rebuilt here without either distortion
+                        // The core built its rate over the whole group, counting tethered members and counting a max one as MaxPlayerLevel, so it has to be rebuilt here without either distortion
                         // Left alone when neither was present, since the core's own eligibility rules are the better ones
                         bool isRaidKill = false;
                         if (group->isRaidGroup() == true && rewardVictim != nullptr && rewardVictim->IsPlayer() == false && rewardVictim->GetCharmerOrOwnerGUID().IsPlayer() == false)
@@ -776,7 +776,8 @@ public:
         float shareRate = rate;
         rate *= EverQuest->GetGroupExperienceCorrectionForKill(zoneWideKiller, zoneWideVictim);
 
-        // A max character reports level 255, so the core pays them nothing and their hunter pet nothing along with them.  The pet is still owed its share of what they would have earned,
+        // A max character counts as MaxPlayerLevel for the core (the 255 they report is clamped to it).  They keep none of a kill themselves, and where the creature is gray at
+        // that level the core pays nothing at all, neither to them nor to their hunter pet.  The pet is still owed its share of what they would have earned,
         // and (research 34, 34-A3 C2, D1856 2) the Primary's EverQuest AA takes the same amount.  Worked out once; with AA off this is today's test exactly
         if (EverQuest->IsPlayerReportingLevelCap(player) == true)
         {

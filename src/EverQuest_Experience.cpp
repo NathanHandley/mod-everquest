@@ -355,6 +355,10 @@ void EverQuestMod::BuildGroupKillLevels(Player* killer, Unit* victim, EverQuestG
     if (group == nullptr)
         return;
 
+    // A max member reports 255 (HandleLevelCapOnBeforeExperienceGain), and ScriptMgr::OnPlayerBeforeGetLevelForXPGain clamps that to MaxPlayerLevel
+    // before the core uses it.  T1357: with 255 here a creature above gray at MaxPlayerLevel was rated as if a lower member had been the core's reference
+    uint8 levelCoreSeesForMaxMember = static_cast<uint8>(std::min<uint32>(255, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)));
+
     for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
         Player* member = itr->GetSource();
@@ -368,7 +372,7 @@ void EverQuestMod::BuildGroupKillLevels(Player* killer, Unit* victim, EverQuestG
         uint8 realLevel = GetGroupExperienceLevelForPlayer(member);
         bool isCapped = IsPlayerReportingLevelCap(member);
         bool isTethered = IsPlayerExcludedFromGroupExperienceShare(member);
-        uint8 reportedLevel = isCapped == true ? static_cast<uint8>(255) : realLevel;
+        uint8 reportedLevel = isCapped == true ? levelCoreSeesForMaxMember : realLevel;
         if (isCapped == true || isTethered == true)
             outLevels.AnythingDiffers = true;
         if (outLevels.MaxLevelIncludingTethered < realLevel)
@@ -1203,7 +1207,7 @@ void EverQuestMod::HandleLevelCapOnBeforeExperienceGain(Player const* player, ui
         PlayersGainingExperience.insert(player->GetGUID());
     }
 
-    // Once the bar is parked one point short of a capped level up, report max level so GiveXP discards the gain
+    // Once the bar is parked one point short of a capped level up, report max level so GiveXP discards the gain.  The core clamps the 255 to MaxPlayerLevel
     if (IsPlayerReportingLevelCap(player) == true)
         levelForExpGain = 255;
 }

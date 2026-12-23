@@ -185,7 +185,7 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
 }
 
 // L6: the Primary's top is Player::GiveXP's own (the server's max, the class's, the trial cap), so a true answer means GiveXP reaches the seam;
-// at the LevelCap park it is the parked bar that IsPlayerReportingLevelCap reports (GiveXP then sees level 255).  A trial account held below its
+// at the LevelCap park it is the parked bar that IsPlayerReportingLevelCap reports (GiveXP then sees MaxPlayerLevel).  A trial account held below its
 // class's top is never at the top (D1855).  The Secondary: its record at GetClassMaxLevel.  The Bonus: its played level at its class's top
 bool EverQuestAAMod::IsClassAtAATop(Player* player, uint8 slot, uint8* topLevel)
 {
