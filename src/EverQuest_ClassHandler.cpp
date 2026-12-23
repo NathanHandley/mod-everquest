@@ -898,7 +898,8 @@ uint32 EverQuestMod::SpendBonusPoolOnPrimaryForPlayer(Player* player, std::strin
 }
 
 // O-315 (T957/T958; Lane Core's note section 2): a seated EverQuest Secondary below its level top, or a seated EverQuest Secondary or Bonus at its level top
-// and below its AA top (AA on), can still use experience.  A mentorship's level adjustment shares nothing (the veto), so it answers no.  A query only
+// that AA credits (EverQuestAAMod::WillCreditAA: AA on, its class at its top, room under the unspent cap), can still use experience.  A mentorship's level
+// adjustment shares nothing (the veto), so it answers no.  A query only
 bool EverQuestMod::CanUseExperienceAtMaxForPlayer(Player const* constPlayer)
 {
     if (IsEnabled == false || constPlayer == nullptr || constPlayer->GetClassSet().loaded == false)
@@ -911,15 +912,12 @@ bool EverQuestMod::CanUseExperienceAtMaxForPlayer(Player const* constPlayer)
     {
         if (player->GetClassRealLevel(MW_CLASS_SLOT_SECONDARY) < Player::GetClassMaxLevel(secondary.cls))
             return true;
-        if (EverQuestAA->IsActive() == true && EverQuestAA->IsClassAtAATop(player, MW_CLASS_SLOT_SECONDARY) == false)
+        if (EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, nullptr) == true)
             return true;
     }
     // The Bonus has no level of its own: it earns AA only (O-210), while the Primary is at its top, which is the case asked about
     MWActiveClass const& bonus = player->GetBonusClass();
-    if (bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && EverQuestAA->IsActive() == true &&
-        EverQuestAA->IsClassAtAATop(player, MW_CLASS_SLOT_BONUS) == false)
-        return true;
-    return false;
+    return bonus.IsSet() == true && bonus.cls.world == MW_WORLD_NORRATH && EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_BONUS, nullptr) == true;
 }
 
 bool EverQuestMod::IsPrimaryAtTopForPlayer(Player* player)
@@ -928,13 +926,14 @@ bool EverQuestMod::IsPrimaryAtTopForPlayer(Player* player)
         return false;
     if (player->IsWorldLevelClamped() == true)
         return false;
-    // T1371: the highest level a player reaches is the one below the LevelCap, so the park is the top (O-210: "until the primary class is max level")
-    if (IsPlayerReportingLevelCap(player) == true)
-        return true;
+    // A trial account held below the top is never at it, a parked bar or not (as EverQuestAAMod::IsClassAtAATop)
     uint32 top = std::min<uint32>(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL), Player::GetClassMaxLevel(player->GetPrimaryClass().cls));
     if (uint32 trialLevelCap = sWorld->getIntConfig(CONFIG_TRIAL_LEVEL_CAP))
         if (player->GetSession() != nullptr && player->GetSession()->IsTrialAccount() == true && trialLevelCap < top)
             return false;
+    // T1371: the highest level a player reaches is the one below the LevelCap, so the park is the top (O-210: "until the primary class is max level")
+    if (IsPlayerReportingLevelCap(player) == true)
+        return true;
     return player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY) >= top;
 }
 
