@@ -27,6 +27,7 @@
 #include "MWClasses.h"
 #include "MWLevelGap.h"
 #include "MWMetaMelee.h"
+#include "MWStunAvoidance.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "ObjectAccessor.h"
@@ -610,12 +611,15 @@ bool EverQuestMod::IsEQDoubleAttackForced(Player* player)
 }
 
 // Block Body and Riposte are refused as the core refuses a dodge, parry or block (Unit::RollMeleeOutcomeAgainst, "cant dodge/parry/block while casting
-// or stunned"; PLAN-38P Q5): a dead holder, a controlled one, or one casting a non-melee spell unless the core keeps it in combat (8g: a singing Bard)
+// or stunned"; PLAN-38P Q5): a dead holder, a controlled one, or one casting a non-melee spell unless the core keeps it in combat (8g: a singing Bard).
+// T1332: one stunned only by EverQuest stuns still avoids, as in TAKP (Mob::AvoidDamage asks nothing about a stun); the counter swing stays refused
 bool EverQuestMod::IsEQCombatSkillAvoidanceAllowed(Player* holder)
 {
     if (holder == nullptr || holder->IsAlive() == false)
         return false;
-    if ((holder->IsNonMeleeSpellCast(false, false, true) == true && holder->IsKeepingCombatWhileCasting() == false) || holder->HasUnitState(UNIT_STATE_CONTROLLED) == true)
+    if (holder->IsNonMeleeSpellCast(false, false, true) == true && holder->IsKeepingCombatWhileCasting() == false)
+        return false;
+    if (holder->HasUnitState(UNIT_STATE_CONTROLLED) == true && MWStunAvoidance::KeepsAvoidance(holder) == false)
         return false;
     return true;
 }
@@ -692,6 +696,12 @@ void EverQuestMod::QueueEQRiposteCounterSwing(Player* holder, Unit* attacker)
 {
     if (holder == nullptr || attacker == nullptr)
         return;
+    // T1332: a stunned holder ripostes without the counter swing (TAKP DoRiposte), also when the stun is over by his next update
+    if (holder->HasUnitState(UNIT_STATE_STUNNED) == true)
+    {
+        LOG_DEBUG("module.EverQuest", "EQCombatSkill Riposte counter holder {} other {}: refused stunned", holder->GetGUID().GetCounter(), attacker->GetGUID().GetCounter());
+        return;
+    }
     EverQuestPlayerCombatSkillState* state = GetCombatSkillStateForPlayer(holder);
     if (state->PendingRiposteTargets.size() >= EQ_RIPOSTE_PENDING_TARGETS_MAX)
     {
