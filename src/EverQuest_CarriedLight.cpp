@@ -125,7 +125,7 @@ bool EverQuestMod::IsCarriedLightItemInEffectForPlayer(Player* player, uint32 it
     for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot <= EQUIPMENT_SLOT_END; ++equipSlot)
     {
         Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot == EQUIPMENT_SLOT_END ? uint8(LIGHT_SOURCE_SLOT) : equipSlot);
-        if (item != nullptr && item->GetEntry() == itemTemplateID)
+        if (item != nullptr && item->IsAsleep() == false && item->GetEntry() == itemTemplateID)     // T1330
             return true;
     }
     // MW-DEV stage 8 chunk 8.5b: an item in effect in a class place (Face, Arms, Instrument) is worn
@@ -243,7 +243,7 @@ uint8 EverQuestMod::CalculateCarriedLightTypeForPlayer(Player* player)
         Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot)
             : equipSlot == EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, uint8(LIGHT_SOURCE_SLOT))
             : player->GetClassContainerItemInEffect(uint8(equipSlot - 1));
-        if (item == nullptr)
+        if (item == nullptr || item->IsAsleep() == true)        // T1330
             continue;
         uint8 lightType = GetCarriedLightTypeForItemTemplateID(item->GetEntry());
         uint8 lightLevel = GetCarriedLightLevelForLightType(lightType);

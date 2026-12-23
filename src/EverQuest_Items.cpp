@@ -319,7 +319,7 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
         for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
         {
             Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
-            if (item == nullptr)
+            if (item == nullptr || item->IsAsleep() == true)    // T1330: below its level outside Norrath
                 continue;
             auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
             if (focusIter == ItemFocusByItemTemplateID.end() || focusIter->second.FocusType != focusType || focusIter->second.Percent <= out.ItemPercent)
@@ -379,7 +379,7 @@ void EverQuestMod::RefreshItemFocusRangeAuraForPlayer(Player* player)
     for (uint8 equipSlot = EQUIPMENT_SLOT_START; equipSlot < MW_EQUIP_GROUP_COUNT; ++equipSlot)
     {
         Item* item = equipSlot < EQUIPMENT_SLOT_END ? player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlot) : player->GetClassContainerItemInEffect(equipSlot);
-        if (item == nullptr)
+        if (item == nullptr || item->IsAsleep() == true)        // T1330
             continue;
         auto focusIter = ItemFocusByItemTemplateID.find(item->GetEntry());
         if (focusIter != ItemFocusByItemTemplateID.end() && focusIter->second.FocusType == EQ_ITEM_FOCUS_TYPE_RANGE && focusIter->second.Percent > bestPercent)
@@ -515,7 +515,7 @@ void EverQuestMod::RemoveOrphanedItemEquipAurasForPlayer(Player* player)
     for (uint8 equipSlotIndex = EQUIPMENT_SLOT_START; equipSlotIndex < INVENTORY_SLOT_BAG_END; ++equipSlotIndex)
     {
         Item* equippedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, equipSlotIndex);
-        if (equippedItem != nullptr)
+        if (equippedItem != nullptr && equippedItem->IsAsleep() == false)   // T1330: a sleeping item gives no aura
             equippedItemGUIDs.push_back(equippedItem->GetGUID());
     }
     // MW-DEV stage 8 chunk 8.5b: a Face or Arms item (T1174: or an instrument) in effect in its class's container is worn, and its equip auras are not orphans

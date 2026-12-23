@@ -545,6 +545,18 @@ public:
         EverQuest->QueueCarriedLightRefreshForPlayer(player);
     }
 
+    // T1330: worn items fell asleep outside Norrath, or woke: no equip or unequip hook ran for one that stayed where it is
+    void OnPlayerMWWornItemMarksChanged(Player* player) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+
+        EverQuest->RefreshBearFormArmorShiftForPlayer(player);
+        EverQuest->RefreshItemFocusRangeAuraForPlayer(player);
+        EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
+        EverQuest->QueueCarriedLightRefreshForPlayer(player);
+    }
+
     void OnPlayerStoreNewItem(Player* player, Item* /*item*/, uint32 /*count*/) override
     {
         if (EverQuest->IsEnabled == false)

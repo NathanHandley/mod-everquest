@@ -953,8 +953,8 @@ uint32 EverQuestMod::GetEquippedItemBaseArmorExcludedFromBearFormMultiplier(Item
     if (item == nullptr)
         return 0;
 
-    // The core skips item bonuses entirely for a broken item, so a broken item has put no armor into the base value
-    if (item->IsBroken() == true)
+    // The core skips item bonuses entirely for a broken item (T1330: or a sleeping one), so it has put no armor into the base value
+    if (item->GivesNothing() == true)
         return 0;
     ItemTemplate const* itemTemplate = item->GetTemplate();
     if (IsItemArmorExcludedFromBearFormMultiplier(itemTemplate) == false)
