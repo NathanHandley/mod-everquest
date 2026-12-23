@@ -490,9 +490,6 @@ void EverQuestMod::ApplyEQOriginFactionStandingForPlayer(Player* player)
     EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
     if (originState.EQRaceID == 0)
         return;
-    uint8 targetAlignment = GetPlayerCreateInfoForPlayer(player).Alignment;
-    if (targetAlignment == EQ_FACTION_ALIGNMENT_NONE)
-        return;
     // Read once a login, then kept with the player: a row read right after a write could still be the old one, and the difference would go on twice
     EverQuestAppliedStartingStanding* applied = player->CustomData.GetDefault<EverQuestAppliedStartingStanding>(EQ_PLAYER_CUSTOMDATA_STARTING_STANDING);
     if (applied->Loaded == false)
@@ -506,6 +503,12 @@ void EverQuestMod::ApplyEQOriginFactionStandingForPlayer(Player* player)
     }
     uint8 appliedAlignment = applied->Alignment;
     uint8 appliedOrigin = applied->Origin;
+    uint8 targetAlignment = GetPlayerCreateInfoForPlayer(player).Alignment;
+    // An EQ race with no start for the class it has now, and none noted at its creation: it keeps the side it has, and only the class part moves
+    if (targetAlignment == EQ_FACTION_ALIGNMENT_NONE)
+        targetAlignment = appliedAlignment;
+    if (targetAlignment == EQ_FACTION_ALIGNMENT_NONE)
+        return;
     uint8 wowRace = player->getRace(true);
     uint8 classID = player->getClass();
     // Races and classes that a character can have are at most 11, four bits each
