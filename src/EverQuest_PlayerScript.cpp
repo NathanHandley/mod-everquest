@@ -1385,8 +1385,7 @@ public:
                 // A set made at creation never binds to the empty row GetPlayerCreateInfoForPlayer falls back to (map 0 at 0, 0, 0)
                 if (madeAtCreate == false || createInfo.MapID != 0 || createInfo.PositionX != 0)
                 {
-                    EverQuest->SetNewBindHome(player, player->GetGUID().GetCounter(), createInfo.MapID, createInfo.ZoneID, createInfo.PositionX,
-                        createInfo.PositionY, createInfo.PositionZ);
+                    EverQuest->SetFirstBindHomeForPlayer(player, createInfo);
                     if (createInfo.ExtraStartItemID != 0)
                         player->AddItem(createInfo.ExtraStartItemID, 1);
                 }

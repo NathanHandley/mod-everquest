@@ -1504,7 +1504,7 @@ bool EverQuestMod::ValidateRaceChangeForEQ(MWCharacterServiceStateHolder const& 
 // Secondary as GetCurrentSecondEQClassForPlayer will read it from the record (world 5's class when it is the Secondary), so the first login's sync logs no
 // difference.  Position (T1385, the owner 2026-12-23; before, only an EverQuest Primary got it): the Starting Zone picked on the EverQuest page, whichever
 // class is the Primary, for characters and the Hearthstone's bind: the EQ start row, or with the World of Warcraft flag the Azeroth start of the Warcraft
-// race and class byte, as SetEQRaceStartForNewPlayer does for a creation without the block.  The EverQuest bind is set at the first login, the EQ town
+// race and class byte, as SetEQRaceStartForNewPlayer does for a creation without the block.  The EverQuest bind is set at the first login, the EQ town (SetFirstBindHomeForPlayer)
 void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransaction trans)
 {
     MWCreateBlock const& block = player->GetMWCreateBlock();
@@ -1604,6 +1604,23 @@ uint32 EverQuestMod::FindHostileNeighborForNewPlayer(Player* player, EverQuestPl
             return factionTemplateID;
     }
     return 0;
+}
+
+// T1383: the EverQuest bind of the first login: the picked town.  But whoever AppendCreateBlockRows sent to the East Commonlands tunnel is bound there too, or Gate,
+// Translocate and the first Teleport: Norrath would take it to the residents that attack it.  The home written with that start says who it was: worked out anew, a
+// character that picked the World of Warcraft start, or one made before T1383, would be moved as well
+void EverQuestMod::SetFirstBindHomeForPlayer(Player* player, EverQuestPlayerCreateInfo const& town)
+{
+    uint32 guid = player->GetGUID().GetCounter();
+    if (player->m_homebindMapId != EQ_FULL_RESET_ARRIVAL_MAP_ID || std::fabs(player->m_homebindX - EQ_CREATE_START_TUNNEL_X) > 1.0f
+        || std::fabs(player->m_homebindY - EQ_CREATE_START_TUNNEL_Y) > 1.0f)
+    {
+        SetNewBindHome(player, guid, town.MapID, town.ZoneID, town.PositionX, town.PositionY, town.PositionZ);
+        return;
+    }
+    SetNewBindHome(player, guid, EQ_FULL_RESET_ARRIVAL_MAP_ID, EQ_CREATE_START_TUNNEL_ZONE_ID, EQ_CREATE_START_TUNNEL_X, EQ_CREATE_START_TUNNEL_Y, EQ_CREATE_START_TUNNEL_Z);
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}): started in the East Commonlands tunnel, so its EverQuest bind is there and not in the picked town on map {}",
+        player->GetName(), guid, town.MapID);
 }
 
 // MW-DEV 18.27a (PLAN-1827a 2.2): the hook OnMWCharacterService for a Full reset (type 1), inside the service's transaction, after the core's rows
