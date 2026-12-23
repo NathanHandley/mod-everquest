@@ -91,8 +91,9 @@ uint8 EverQuestAAMod::GetSlotEQClass(Player* player, uint8 slot)
 // D1853 / D1858 / D1999, with the C2 review's H2.  Each EverQuest class record the character holds (seated or dormant, D1625) and the seated
 // EverQuest classes, each with trees in the catalog.  Only real levels count, never a record's peak: an apprentice tether raises the Primary's
 // peak (Player::UpdateClassSetLevels), and a character saved while tethered holds the borrowed level in its record.  So a seated Primary or
-// Secondary counts its slot's real level only (current between saves, P-D6), a dormant record its saved level, and the Bonus the Primary's real
-// level capped at its class's top.  level_seen is the levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a
+// Secondary counts its slot's real level only (current between saves, P-D6), and a dormant record its saved level.  The Bonus has no level of its own:
+// it counts its class's record like a dormant class, level 1 without one, never the Primary's level it plays at (Nathan's O-210: "Gets points only
+// when it reaches the levels itself"; D1999 as first written counted the Primary's).  level_seen is the levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a
 // point back and a level gained again never pays twice.  Nothing runs while the player holds any mentorship role (13.H2) or inside the class
 // switch's reload (L4: the slot would hold the incoming class at the outgoing level)
 uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
@@ -108,16 +109,13 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
     std::map<uint8, uint8> levelByClass;
     std::set<uint8> seatedClasses;
     std::set<uint8> slotLevelClasses;   // Seated as the Primary or the Secondary: the slot's real level stands in for the record
-    uint8 primaryRealLevel = player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY);
     for (uint8 slot = MW_CLASS_SLOT_PRIMARY; slot < MAX_MW_CLASS_SLOTS; ++slot)
     {
         uint8 eqClass = GetSlotEQClass(player, slot);
         if (eqClass == 0 || Catalog.HasTrees(eqClass) == false || player->IsClassLent(slot) == true)
             continue;
-        uint8 slotLevel = 0;
-        if (slot == MW_CLASS_SLOT_BONUS)
-            slotLevel = std::min(primaryRealLevel, Player::GetClassMaxLevel(player->GetClassSet().slots[slot].cls));
-        else
+        uint8 slotLevel = 1;    // The Bonus: its record below raises it to the levels the class has reached itself
+        if (slot != MW_CLASS_SLOT_BONUS)
         {
             slotLevel = player->GetClassRealLevel(slot);
             slotLevelClasses.insert(eqClass);
