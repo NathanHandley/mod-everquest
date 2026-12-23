@@ -25,6 +25,7 @@
 #include "Log.h"
 #include "MWAbilityLink.h"
 #include "MWClasses.h"
+#include "MWLevelGap.h"
 #include "MWMetaMelee.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -713,7 +714,9 @@ void EverQuestMod::HandleCombatSkillsOnMeleeOutcome(Unit* attacker, Unit* victim
     if (attacker->IsPlayer() == false && victim->IsPlayer() == false)
         return;
 
-    if (victim->IsPlayer() == true && MWMetaMelee::IsCarefulHit(attacker, nullptr, attType) == false) // T1314, Meta 68 Careful Strikes: no avoiding it
+    // No avoiding a careful strike (T1314, Meta 68), nor a creature many levels above the holder (T1328)
+    if (victim->IsPlayer() == true && MWMetaMelee::IsCarefulHit(attacker, nullptr, attType) == false
+        && MWLevelGap::GetRule(attacker, victim) != MWLevelGap::Rule::AlwaysLands)
     {
         Player* holder = victim->ToPlayer();
         // Either replaces any rolled outcome (D3822a); the core never offers an evade
@@ -746,6 +749,8 @@ SpellMissInfo EverQuestMod::HandleCombatSkillsOnSpellHitResult(Spell* spell, Uni
         return missCondition;
     Unit* caster = spell->GetCaster() != nullptr ? spell->GetCaster()->ToUnit() : nullptr;
     if (caster == nullptr || caster == target || MWMetaMelee::IsCarefulAbility(caster, spellInfo) == true) // T1314, Meta 68 Careful Strikes: no avoiding it
+        return missCondition;
+    if (MWLevelGap::GetRule(caster, target, spellInfo) == MWLevelGap::Rule::AlwaysLands) // T1328: nor a creature many levels above the holder
         return missCondition;
     Player* holder = target->ToPlayer();
     if (RollEQBlockBody(holder, caster, true, spellInfo->Id, uint32(missCondition)) == true)
