@@ -617,6 +617,10 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
 
+        // T1392: a taunt puts the taunts of the other world on its cooldown
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);
+
         // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->HandleHandBuiltCast(caster->ToPlayer(), spellInfo->Id);

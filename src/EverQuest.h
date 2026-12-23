@@ -3085,6 +3085,8 @@ public:
     void UpdateEQSafeFallAmountForPlayer(Player* player);
     void BuildCombatSkillPassiveLines(Player* player, std::vector<std::string>& lines);
     bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);
+    // T1392: EverQuest's Taunt and the WoW taunts of its category keep one cooldown on the server too, as they do in the client
+    void ShareTauntCooldownOnSpellCast(Player* player, SpellInfo const* spellInfo);
     bool IsEQCombatSkillStunAllowed(Unit* caster, uint16 eqSkill);
     bool IsEQCombatSkillStunStripped(SpellInfo const* spellInfo, Unit* caster);
     bool IsEQCombatSkillStunBlockedOnTarget(SpellInfo const* spellInfo, Unit* target);
