@@ -108,7 +108,8 @@ uint8 EverQuestMod::GetTetherTypeForSpell(SpellInfo const* spellInfo)
         return EQ_TETHER_TYPE_NONE;
     if (spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_GATE)
         return EQ_TETHER_TYPE_GATE;
-    if (spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_HEARTHSTONETETHER)
+    // By its ID: a discipline's dummy aura holds an EQ skill ID in the same field, and Ashenhand's (Eagle Strike) is 23 too
+    if (ConfigSystemHearthstoneTetherSpellID != 0 && spellInfo->Id == ConfigSystemHearthstoneTetherSpellID)
         return EQ_TETHER_TYPE_HEARTHSTONE;
     return EQ_TETHER_TYPE_NONE;
 }

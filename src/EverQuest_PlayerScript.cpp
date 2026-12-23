@@ -951,7 +951,8 @@ public:
             {
                 EverQuest->ProcessSummonPlayerToCaster(player, spell->m_targets.GetUnitTarget());
             }
-            else if (spell->m_spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_TRUENORTH) // Face north
+            // Face north.  Only the plain dummy effect: a discipline's dummy aura holds an EQ skill ID in the same field, and Thunderkick's (Flying Kick) is 26 too
+            else if (spell->m_spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY && spell->m_spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_TRUENORTH)
             {
                 EverQuest->TurnPlayerToFaceNorth(player);
             }
