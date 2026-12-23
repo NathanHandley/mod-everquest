@@ -745,6 +745,134 @@ EverQuestPlayerCreateInfo const* EverQuestMod::FindEQRaceStartForPlayer(Player* 
     return &eqRaceStartItr->second;
 }
 
+// MW-DEV T1352 (Nathan, 2026-12-23: after the go-live's Full reset a character starts at the start of its creation picks).  Two steps, because a character
+// keeps its old class and alignment for the first seconds after the login and combat holds the new ones back (Player::_UpdateServicePickLanding): in a town
+// that hates the old class its guards would fight it there without end.
+//   1. The go-live's SQL file (T1352_start_places) saves every Norrath character in the East Commonlands tunnel, where nothing attacks any class
+//   2. Here: whoever logs in at that place with picks waiting goes on to its picked start once they have landed, unless something near it would attack
+// Anything that doesn't fit leaves the character where it is, with one log line; the wait is forgotten first, so nothing is tried twice.  A later Full
+// reset moves nobody into the tunnel, so it ends here.  All on the player's map thread; the start rows are only read after the startup
+#define EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL       "EQFullResetArrival"
+static constexpr uint32 EQ_FULL_RESET_ARRIVAL_MAP_ID = 774;             // East Commonlands
+static constexpr float EQ_FULL_RESET_ARRIVAL_X = -350.0f;               // The middle of the file's eight points, all within 11 yards of it
+static constexpr float EQ_FULL_RESET_ARRIVAL_Y = 247.0f;
+static constexpr float EQ_FULL_RESET_ARRIVAL_Z = 0.6f;
+static constexpr float EQ_FULL_RESET_ARRIVAL_RADIUS = 20.0f;
+static constexpr uint32 EQ_FULL_RESET_ARRIVAL_DELAY_IN_MS = 3000;       // After the landing: the client gets its new spells and bars first
+static constexpr uint32 EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS = 300000;     // After the landing: dead or fighting for longer than this, it stays
+static constexpr float EQ_RACE_START_NEIGHBOR_RADIUS = 60.0f;
+static constexpr uint8 EQ_RACE_START_NEIGHBOR_LEVEL_MIN = 6;
+
+struct EverQuestFullResetArrivalState : public DataMap::Base
+{
+    uint32 MSSinceLanded = 0;
+};
+
+// Startup only (OnStartup), once the creatures are loaded: the faction templates of every creature that is always above level 5 and spawns within 60 yards of a start and
+// can attack by itself.  Who of them attacks is asked of the character itself, since earned standing outlives a Full reset
+void EverQuestMod::BuildEQRaceStartNeighbors()
+{
+    std::unordered_map<uint32, std::vector<EverQuestPlayerCreateInfo*>> startsByMapID;
+    for (auto& eqRaceStartPair : EQRaceStartsByKey)
+    {
+        eqRaceStartPair.second.NearbyFactionTemplateIDs.clear();
+        startsByMapID[eqRaceStartPair.second.MapID].push_back(&eqRaceStartPair.second);
+    }
+    for (auto const& creatureDataPair : sObjectMgr->GetAllCreatureData())
+    {
+        CreatureData const& creatureData = creatureDataPair.second;
+        auto startsItr = startsByMapID.find(creatureData.mapid);
+        if (startsItr == startsByMapID.end())
+            continue;
+        for (uint32 creatureTemplateID : { creatureData.id, creatureData.id2, creatureData.id3 })
+        {
+            CreatureTemplate const* creatureTemplate = creatureTemplateID != 0 ? sObjectMgr->GetCreatureTemplate(creatureTemplateID) : nullptr;
+            if (creatureTemplate == nullptr || creatureTemplate->minlevel < EQ_RACE_START_NEIGHBOR_LEVEL_MIN)
+                continue;
+            if ((creatureTemplate->flags_extra & (CREATURE_FLAG_EXTRA_CIVILIAN | CREATURE_FLAG_EXTRA_TRIGGER)) != 0)
+                continue;
+            for (EverQuestPlayerCreateInfo* eqRaceStart : startsItr->second)
+            {
+                float offsetX = creatureData.posX - eqRaceStart->PositionX;
+                float offsetY = creatureData.posY - eqRaceStart->PositionY;
+                float offsetZ = creatureData.posZ - eqRaceStart->PositionZ;
+                if (offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ > EQ_RACE_START_NEIGHBOR_RADIUS * EQ_RACE_START_NEIGHBOR_RADIUS)
+                    continue;
+                std::vector<uint32>& factionTemplateIDs = eqRaceStart->NearbyFactionTemplateIDs;
+                if (std::find(factionTemplateIDs.begin(), factionTemplateIDs.end(), creatureTemplate->faction) == factionTemplateIDs.end())
+                    factionTemplateIDs.push_back(creatureTemplate->faction);
+            }
+        }
+    }
+}
+
+void EverQuestMod::NoteFullResetArrivalAtLogin(Player* player)
+{
+    if (ConfigMapRacialStartAfterFullReset == false || player->GetMapId() != EQ_FULL_RESET_ARRIVAL_MAP_ID || player->HasPendingServicePicks() == false)
+        return;
+    if (player->IsWithinDist3d(EQ_FULL_RESET_ARRIVAL_X, EQ_FULL_RESET_ARRIVAL_Y, EQ_FULL_RESET_ARRIVAL_Z, EQ_FULL_RESET_ARRIVAL_RADIUS) == false)
+        return;
+    player->CustomData.GetDefault<EverQuestFullResetArrivalState>(EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL)->MSSinceLanded = 0;
+}
+
+void EverQuestMod::ClearFullResetArrival(Player* player)
+{
+    player->CustomData.Erase(EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL);
+}
+
+void EverQuestMod::UpdateFullResetArrivalForPlayer(Player* player, uint32 diffInMS)
+{
+    if (player->GetMapId() != EQ_FULL_RESET_ARRIVAL_MAP_ID)
+        return;
+    EverQuestFullResetArrivalState* arrivalState = player->CustomData.Get<EverQuestFullResetArrivalState>(EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL);
+    if (arrivalState == nullptr || player->HasPendingServicePicks() == true || player->IsClassSwitchPending() == true || player->IsBeingTeleported() == true)
+        return;
+    arrivalState->MSSinceLanded += diffInMS;
+    if (arrivalState->MSSinceLanded < EQ_FULL_RESET_ARRIVAL_DELAY_IN_MS)
+        return;
+    uint32 lowGuid = player->GetGUID().GetCounter();
+    if (player->IsAlive() == false || player->IsInCombat() == true || player->IsInFlight() == true)
+    {
+        if (arrivalState->MSSinceLanded < EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS)
+            return;
+        ClearFullResetArrival(player);
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} stays at the Full reset's arrival: dead or in combat for too long", lowGuid);
+        return;
+    }
+    ClearFullResetArrival(player);
+    if (ConfigMapRacialStartAfterFullReset == false)
+        return;
+
+    // The picked EverQuest class must be in use: a character with none picked keeps the race and start of an earlier time in its settings
+    EverQuestPlayerStartOptionState originState = GetPlayerOriginState(player);
+    MWClassId pickedClass(MW_WORLD_NORRATH, originState.EQStartClass);
+    if (originState.EQStartClass == EQ_EQCLASS_NONE || (player->GetPrimaryClass().cls != pickedClass && player->GetSecondaryClass().cls != pickedClass))
+    {
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} stays at the Full reset's arrival: its EverQuest class {} is not in use", lowGuid,
+            uint32(originState.EQStartClass));
+        return;
+    }
+    EverQuestPlayerCreateInfo const* eqRaceStart = FindEQRaceStartForPlayer(player);
+    if (eqRaceStart == nullptr || IsMapIDAnEverQuestMap(eqRaceStart->MapID) == false)
+    {
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} stays at the Full reset's arrival: EQ race {}, class {}, choice {} has no start", lowGuid,
+            uint32(originState.EQRaceID), uint32(originState.EQStartClass), uint32(originState.EQStartChoice));
+        return;
+    }
+    for (uint32 factionTemplateID : eqRaceStart->NearbyFactionTemplateIDs)
+    {
+        if (player->GetFactionReactionTo(sFactionTemplateStore.LookupEntry(factionTemplateID), player) > REP_HOSTILE)
+            continue;
+        LOG_INFO("module.EverQuest", "EverQuestMod character {} stays at the Full reset's arrival: faction template {} would attack it at its start on map {}",
+            lowGuid, factionTemplateID, eqRaceStart->MapID);
+        return;
+    }
+    bool isSent = player->TeleportTo(eqRaceStart->MapID, eqRaceStart->PositionX, eqRaceStart->PositionY, eqRaceStart->PositionZ, eqRaceStart->Orientation);
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} {} the start of EQ race {}, class {}, choice {} on map {}", lowGuid,
+        isSent == true ? "goes on from the Full reset's arrival to" : "stays at the Full reset's arrival, the teleport was refused to",
+        uint32(originState.EQRaceID), uint32(originState.EQStartClass), uint32(originState.EQStartChoice), eqRaceStart->MapID);
+}
+
 const EverQuestPlayerCreateInfo& EverQuestMod::GetPlayerCreateInfo(uint8 raceID, uint8 classID)
 {
     if (PlayerCreateInfoByRaceIDThenClassID.find(raceID) != PlayerCreateInfoByRaceIDThenClassID.end())

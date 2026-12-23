@@ -607,6 +607,7 @@ public:
         EverQuestAA->UpdateAAScriptsForPlayer(player, p_time);
         EverQuest->UpdateTrapsForPlayer(player, p_time);
         EverQuest->UpdateForbiddenAreasForPlayer(player, p_time);
+        EverQuest->UpdateFullResetArrivalForPlayer(player, p_time);
         EverQuest->UpdateEQMountRulesForPlayer(player);
         EverQuest->UpdateEQIdentityTraitsForPlayer(player);
         EverQuest->CancelMovementCastForMovingPlayer(player, player->isMoving());
@@ -1296,6 +1297,9 @@ public:
         // Handle odd edge cases where a player logs in but the server doesn't know where to put them
         EverQuest->EnforceWorldDomainAtLogin(player);
 
+        // T1352: at the go-live's safe place with the Full reset's classes still to land
+        EverQuest->NoteFullResetArrivalAtLogin(player);
+
         // Inventory is now loaded, so clean up other auras
         EverQuest->RemoveOrphanedItemEquipAurasForPlayer(player);
 
@@ -1708,6 +1712,9 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return;
+
+        // T1352: whoever leaves the zone by themselves is not sent on
+        EverQuest->ClearFullResetArrival(player);
 
         // No mount follows into an indoor EQ zone, and an EQ horse fades on a map that doesn't take one
         EverQuest->RemoveEQMountWhereNotAllowed(player);

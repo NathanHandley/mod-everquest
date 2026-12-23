@@ -425,6 +425,7 @@ void EverQuestMod::LoadConfigurationFile()
     // Map
     ConfigMapRestrictPlayersToNorrath = sConfigMgr->GetOption<bool>("EverQuest.Map.RestrictPlayersToNorrath", false);
     ConfigMapMaxExpansionID = sConfigMgr->GetOption<int>("EverQuest.Map.MaxExpansionID", -1);
+    ConfigMapRacialStartAfterFullReset = sConfigMgr->GetOption<bool>("EverQuest.Map.RacialStartAfterFullReset", true);
     ConfigMapRestrictedMapCheckIntervalInSeconds = sConfigMgr->GetOption<uint32>("EverQuest.Map.RestrictedMapCheckIntervalInSeconds", 300);
 
     // Alternate Advancement (research 34 section 9.3).  The catalog and AA's on/off are latched at startup (LoadConfigurationAndData)

@@ -1422,6 +1422,7 @@ public:
     uint8 DefaultSecondClass = 0;
     uint32 ExtraStartItemID = 0;
     uint8 Alignment = EQ_FACTION_ALIGNMENT_NONE; // Only for a start from the EverQuest character creation page, which goes by EQ race
+    std::vector<uint32> NearbyFactionTemplateIDs; // T1352: whose creatures stand near this start (BuildEQRaceStartNeighbors), only for a start from that page
 };
 
 class EverQuestQuestCompletionReputation
@@ -2075,6 +2076,7 @@ public:
     bool ConfigSpellBuffLevelRestrictionsEnabled;
     int32 ConfigRainTargetHitCap = 4; 
     int32 ConfigRainTargetHitCapNoDirectDamage = 5;
+    bool ConfigMapRacialStartAfterFullReset = true; // T1352
     uint32 ConfigSystemMapDBCIDMin;
     uint32 ConfigSystemMapDBCIDMax;
     uint32 ConfigSystemSpellDBCIDMin;
@@ -2831,6 +2833,11 @@ public:
     uint8 GetEQIdentityGenderForCharacter(uint32 lowGuid, uint8 nativeGender);
     // The EverQuest page's start row actually found for the character (eqStartClass, else the class byte's base class); null for none
     EverQuestPlayerCreateInfo const* FindEQRaceStartForPlayer(Player* player);
+    // MW-DEV T1352: from the go-live's safe place in Norrath to the picked race's start, once the Full reset's classes have landed
+    void BuildEQRaceStartNeighbors();
+    void NoteFullResetArrivalAtLogin(Player* player);
+    void ClearFullResetArrival(Player* player);
+    void UpdateFullResetArrivalForPlayer(Player* player, uint32 diffInMS);
     bool ReadPlayerCreateData(std::vector<uint8> const& modData, EverQuestPlayerCreateData& createDataOut) const;
     void ValidatePlayerCreateLook(uint32 eqRaceID, uint8 gender, EverQuestPlayerCreateData& createData);
     bool SetEQRaceStartForNewPlayer(Player* player, EverQuestPlayerCreateData createData);

@@ -172,6 +172,9 @@ public:
         // core freezes the registry right after OnStartup.  A .reload that turns the module off leaves it registered until the restart (C2)
         RegisterMWStateSection(MW_WORLD_NORRATH, EQ_STATE_SECTION_ID, "mod-everquest");
 
+        // T1352: the creatures and their templates load after the module config too
+        EverQuest->BuildEQRaceStartNeighbors();
+
         // The core loads game_graveyard well after the module config does
         EverQuest->ValidateGraveyardDomainConfiguration();
 

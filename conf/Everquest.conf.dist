@@ -31,6 +31,20 @@ EverQuest.Map.MaxExpansionID = -1
 
 ###################################################################################################
 #
+# 	EverQuest.Map.RacialStartAfterFullReset
+#		The go-live puts every character last saved in Norrath into the East Commonlands tunnel
+#		before its Full reset. With this on, a character that logs in there goes on to the start
+#		of the EverQuest race, class and town it picked, once its new classes are in place. One
+#		that something near that start would attack stays in the tunnel, as everyone does with
+#		this off
+#	Default: True (enabled)
+#
+###################################################################################################
+
+EverQuest.Map.RacialStartAfterFullReset = True
+
+###################################################################################################
+#
 # 	EverQuest.Map.RestrictedMapCheckIntervalInSeconds
 #		How often to sweep every online player and send any non-GM found on a map restricted by
 #       EverQuest.Map.RestrictPlayersToNorrath or EverQuest.Map.MaxExpansionID back where they
