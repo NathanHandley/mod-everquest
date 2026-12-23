@@ -93,7 +93,9 @@ uint8 EverQuestAAMod::GetSlotEQClass(Player* player, uint8 slot)
 // peak (Player::UpdateClassSetLevels), and a character saved while tethered holds the borrowed level in its record.  So a seated Primary or
 // Secondary counts its slot's real level only (current between saves, P-D6), and a dormant record its saved level.  The Bonus has no level of its own:
 // it counts its class's record like a dormant class, level 1 without one, never the Primary's level it plays at (Nathan's O-210: "Gets points only
-// when it reaches the levels itself"; D1999 as first written counted the Primary's).  level_seen is the levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a
+// when it reaches the levels itself"; D1999 as first written counted the Primary's).  T1380: a Bonus whose pre-rewrite profile is still to be brought over
+// reached that profile's level itself, so it counts that level at once, not only after it was taken up as the Primary or the Secondary (the import then
+// gives its record the same level, which pays nothing more).  level_seen is the levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a
 // point back and a level gained again never pays twice.  Nothing runs while the player holds any mentorship role (13.H2) or inside the class
 // switch's reload (L4: the slot would hold the incoming class at the outgoing level)
 uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
@@ -120,6 +122,8 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
             slotLevel = player->GetClassRealLevel(slot);
             slotLevelClasses.insert(eqClass);
         }
+        else if (EverQuestOldClassProfile const* oldProfile = EverQuest->GetWaitingOldClassProfile(player, eqClass))
+            slotLevel = oldProfile->Level;      // T1380
         uint8& level = levelByClass[eqClass];
         level = std::max(level, slotLevel);
         seatedClasses.insert(eqClass);
