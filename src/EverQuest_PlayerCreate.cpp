@@ -759,7 +759,7 @@ EverQuestPlayerCreateInfo const* EverQuestMod::FindEQRaceStartForPlayer(Player* 
 // Midgard's stay where the file put them, a new character's own place there
 #define EQ_PLAYER_CUSTOMDATA_FULLRESETARRIVAL       "EQFullResetArrival"
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_MAP_ID = 774;             // East Commonlands
-static constexpr float EQ_FULL_RESET_CAPITAL_RADIUS = 300.0f;           // Around the file's place in a capital: farther away, the character was moved by something else
+static constexpr float EQ_FULL_RESET_CAPITAL_RADIUS = 500.0f;           // Around the file's place in a capital, its graveyards included: whoever is farther away left by itself
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_DELAY_IN_MS = 3000;       // After the landing: the client gets its new spells and bars first
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_TOLD_IN_MS = 5000;        // From the chat line to the journey
 static constexpr uint32 EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS = 300000;     // After the landing: dead or fighting for longer than this, it stays
@@ -788,6 +788,11 @@ static EverQuestFullResetCapital const* FindFullResetCapitalForMapID(uint32 mapI
         if (capital.MapID == mapID)
             return &capital;
     return nullptr;
+}
+
+static bool IsInFullResetCapital(Player* player, EverQuestFullResetCapital const& capital)
+{
+    return player->GetExactDist2d(capital.PositionX, capital.PositionY) <= EQ_FULL_RESET_CAPITAL_RADIUS;
 }
 
 // Startup only (OnStartup): the Norrath and Azeroth characters the go-live moved and that have not gone on yet.  A database the file never ran on has no such table
@@ -860,8 +865,7 @@ void EverQuestMod::NoteFullResetArrivalAtLogin(Player* player)
             return;
     }
     EverQuestFullResetCapital const* capital = FindFullResetCapitalForMapID(player->GetMapId());
-    bool isAtArrivalPlace = capital != nullptr ? player->GetExactDist2d(capital->PositionX, capital->PositionY) <= EQ_FULL_RESET_CAPITAL_RADIUS
-        : player->GetMapId() == EQ_FULL_RESET_ARRIVAL_MAP_ID;
+    bool isAtArrivalPlace = capital != nullptr ? IsInFullResetCapital(player, *capital) : player->GetMapId() == EQ_FULL_RESET_ARRIVAL_MAP_ID;
     if (ConfigMapRacialStartAfterFullReset == false || isAtArrivalPlace == false)
     {
         EndFullResetArrival(player, ConfigMapRacialStartAfterFullReset == false ? "the step is off" : "logged in elsewhere");
@@ -904,6 +908,12 @@ void EverQuestMod::UpdateFullResetArrivalForPlayer(Player* player, uint32 diffIn
     {
         if (arrivalState->MSSinceLanded >= EQ_FULL_RESET_ARRIVAL_LIMIT_IN_MS)
             EndFullResetArrival(player, "stays, dead or in combat for too long");
+        return;
+    }
+    // Azeroth's maps are whole continents, so a flight or a Hearthstone within one is no map change
+    if (capital != nullptr && IsInFullResetCapital(player, *capital) == false)
+    {
+        EndFullResetArrival(player, "left the capital by itself");
         return;
     }
 
