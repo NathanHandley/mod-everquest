@@ -1543,43 +1543,54 @@ void EverQuestMod::AppendCreateBlockRows(Player* player, CharacterDatabaseTransa
         guid, secondEQClassID, startInfo.StartOption, createData.Face, createData.EQRaceID, startChoice, createData.HairStyle, createData.HairColor, createData.FacialHair,
         createData.EyeColor, eqClassID);
 
-    EverQuestPlayerCreateInfo const* positionInfo = &startInfo;
     bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
-    if (isWoWStart == true)
-    {
-        auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(player->getRace(true), player->getClass(), EQ_START_OPTION_WOW));
-        if (wowStartItr == PlayerCreateInfoStartOptionsByKey.end() || IsMapRestrictedForPlayers(wowStartItr->second.MapID) == true)
-            LOG_WARN("module.EverQuest", "EverQuestMod character {} ({}): race {} and class byte {} have no World of Warcraft start it can use, so it starts in its EverQuest town",
-                player->GetName(), guid, uint32(player->getRace(true)), uint32(player->getClass()));
-        else
-            positionInfo = &wowStartItr->second;
-    }
-    // T1383: not in an EverQuest town where somebody attacks it: the East Commonlands tunnel then, as T1352 has it for a Full reset
-    EverQuestPlayerCreateInfo tunnel;
-    if (uint32 hostileFactionTemplateID = positionInfo == &startInfo ? FindHostileNeighborForNewPlayer(player->getRace(true), player->getClass(), startInfo) : 0)
-    {
-        if (IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false)
-        {
-            tunnel.MapID = EQ_FULL_RESET_ARRIVAL_MAP_ID;
-            tunnel.ZoneID = EQ_CREATE_START_TUNNEL_ZONE_ID;
-            tunnel.PositionX = EQ_CREATE_START_TUNNEL_X;
-            tunnel.PositionY = EQ_CREATE_START_TUNNEL_Y;
-            tunnel.PositionZ = EQ_CREATE_START_TUNNEL_Z;
-            tunnel.Orientation = EQ_CREATE_START_TUNNEL_ORIENTATION;
-            positionInfo = &tunnel;
-        }
-        LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}), race {}, class byte {}: faction template {} would attack it at the picked start on map {}, so it starts {}", player->GetName(),
-            guid, uint32(player->getRace(true)), uint32(player->getClass()), hostileFactionTemplateID, startInfo.MapID,
-            positionInfo == &tunnel ? "in the East Commonlands tunnel" : "there all the same: the East Commonlands are closed");
-    }
+    EverQuestPlayerCreateInfo newStart = GetNewCharacterStart(Acore::StringFormat("character {} ({})", player->GetName(), guid), player->getRace(true), player->getClass(), startInfo, isWoWStart);
     // After SaveToDB's INSERT in the same transaction
-    trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {}",
-        positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ, positionInfo->Orientation, guid);
-    trans->Append("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) VALUES ({}, {}, {}, {}, {}, {})",
-        guid, positionInfo->MapID, positionInfo->ZoneID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
+    AppendNewCharacterPlace(guid, newStart, trans);
     LOG_INFO("module.EverQuest", "EverQuestMod character {} ({}) created with EQ class {} (slot {}), EQ race {}, start {}{}: starts at map {} ({}, {}, {})", player->GetName(), guid,
         uint32(eqClassID), uint32(eqClass->slot), uint32(createData.EQRaceID), uint32(startChoice), isWoWStart == true ? " (World of Warcraft)" : "",
-        positionInfo->MapID, positionInfo->PositionX, positionInfo->PositionY, positionInfo->PositionZ);
+        newStart.MapID, newStart.PositionX, newStart.PositionY, newStart.PositionZ);
+}
+
+// The start of a new character with these picks, for its position and the Hearthstone's bind: the town, with the World of Warcraft flag the Azeroth start of the Warcraft race
+// and class byte, and for a town where somebody attacks it (T1383) the East Commonlands tunnel, as T1352 has it for a Full reset.  Startup data only
+EverQuestPlayerCreateInfo EverQuestMod::GetNewCharacterStart(std::string const& subject, uint8 raceID, uint8 classByte, EverQuestPlayerCreateInfo const& town, bool isWoWStart)
+{
+    if (isWoWStart == true)
+    {
+        auto wowStartItr = PlayerCreateInfoStartOptionsByKey.find(GetPlayerCreateInfoStartOptionKey(raceID, classByte, EQ_START_OPTION_WOW));
+        if (wowStartItr != PlayerCreateInfoStartOptionsByKey.end() && IsMapRestrictedForPlayers(wowStartItr->second.MapID) == false)
+            return wowStartItr->second;
+        LOG_WARN("module.EverQuest", "EverQuestMod {}: race {} and class byte {} have no World of Warcraft start it can use, so it starts in its EverQuest town", subject, uint32(raceID),
+            uint32(classByte));
+    }
+    uint32 hostileFactionTemplateID = FindHostileNeighborForNewPlayer(raceID, classByte, town);
+    if (hostileFactionTemplateID == 0)
+        return town;
+    bool isTunnelOpen = IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false;
+    LOG_INFO("module.EverQuest", "EverQuestMod {}, race {}, class byte {}: faction template {} would attack it at the picked start on map {}, so it starts {}", subject, uint32(raceID),
+        uint32(classByte), hostileFactionTemplateID, town.MapID, isTunnelOpen == true ? "in the East Commonlands tunnel" : "there all the same: the East Commonlands are closed");
+    if (isTunnelOpen == false)
+        return town;
+    EverQuestPlayerCreateInfo tunnel;
+    tunnel.MapID = EQ_FULL_RESET_ARRIVAL_MAP_ID;
+    tunnel.ZoneID = EQ_CREATE_START_TUNNEL_ZONE_ID;
+    tunnel.PositionX = EQ_CREATE_START_TUNNEL_X;
+    tunnel.PositionY = EQ_CREATE_START_TUNNEL_Y;
+    tunnel.PositionZ = EQ_CREATE_START_TUNNEL_Z;
+    tunnel.Orientation = EQ_CREATE_START_TUNNEL_ORIENTATION;
+    return tunnel;
+}
+
+// Only for a character that has never been in the world, by at_login 0x20 (AT_LOGIN_FIRST), the mark T1352's file goes by as well: a creation's own INSERT sets it, nothing
+// else ever does, and the first save after the first login writes it away together with the place the character has then.  So with any other character these change nothing.
+// The home's row can be missing (the first login writes it then)
+void EverQuestMod::AppendNewCharacterPlace(uint32 lowGuid, EverQuestPlayerCreateInfo const& start, CharacterDatabaseTransaction trans) const
+{
+    trans->Append("UPDATE `characters` SET `map` = {}, `zone` = {}, `position_x` = {}, `position_y` = {}, `position_z` = {}, `orientation` = {} WHERE `guid` = {} AND (`at_login` & {}) <> 0",
+        start.MapID, start.ZoneID, start.PositionX, start.PositionY, start.PositionZ, start.Orientation, lowGuid, uint32(AT_LOGIN_FIRST));
+    trans->Append("REPLACE INTO `character_homebind` (`guid`, `mapId`, `zoneId`, `posX`, `posY`, `posZ`) SELECT `guid`, {}, {}, {}, {}, {} FROM `characters` WHERE `guid` = {} "
+        "AND (`at_login` & {}) <> 0", start.MapID, start.ZoneID, start.PositionX, start.PositionY, start.PositionZ, lowGuid, uint32(AT_LOGIN_FIRST));
 }
 
 // T1383: the reaction is worked out from the start values, as the character has them at its first login, since the new Player has none yet:
@@ -1614,7 +1625,7 @@ uint32 EverQuestMod::FindHostileNeighborForNewPlayer(uint8 raceID, uint8 classBy
 // T1383: the EverQuest bind of the first login: the picked town.  But whoever AppendCreateBlockRows sent to the East Commonlands tunnel is bound there too, or Gate,
 // Translocate and the first Teleport: Norrath would take it to the residents that attack it.  The home written with that start says who it was: worked out anew, a
 // character that picked the World of Warcraft start, or one made before T1383, would be moved as well.  A character that had its Full reset before it was ever in
-// the world is bound already (AppendFullResetRows, step 4), and keeps that bind when it is the tunnel
+// the world has its home there as well (T1386).  One that had a Race change instead is bound already (AppendFullResetRows, step 4) but not moved, and keeps that bind
 void EverQuestMod::SetFirstBindHomeForPlayer(Player* player, EverQuestPlayerCreateInfo const& town)
 {
     uint32 guid = player->GetGUID().GetCounter();
@@ -1639,8 +1650,9 @@ void EverQuestMod::SetFirstBindHomeForPlayer(Player* player, EverQuestPlayerCrea
 // (Player::Customize, the section-4 identities, the service picks) and before its at_login update.  The character is offline, so there is no Player:
 // everything comes from the block and the EQ bytes, which CanMWCharacterService already passed (ValidateCreateBlockForEQ), so only the parse is
 // repeated here.  Every statement is read-free: where the old value matters (the issued guise item, a held class's start, an existing EQ bind) the
-// condition is in the SQL.  Nobody is moved: characters' position and character_homebind are never touched (Q1, as the race change's "nobody is
-// moved"; the arrival is 1C's landing).  The secondary class columns are not written (Q3): the landing's class switch sets them.  World 5 with no
+// condition is in the SQL.  Nobody who has been in the world is moved: characters' position and character_homebind are not touched (Q1, as the race
+// change's "nobody is moved"; the arrival is 1C's landing).  T1386: a Full reset before the first login starts the character where a new one with its picks
+// would (step 4), a Race change never does.  The secondary class columns are not written (Q3): the landing's class switch sets them.  World 5 with no
 // section-5 class: nothing is written, and the settings row stays as the record (Q4).  The Race change (type 2, 18.27 piece 2) writes the same rows, with
 // a held Norrath class in section 5.  For both, held Norrath classes the new race has no start row for stay held and seatable: nothing in play asks
 // for the pair, and eqStartClass is always the class the race was checked with
@@ -1648,9 +1660,18 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
 {
     MWCreateBlock const& block = info.GetMWCreate();
     MWCreateClass const* eqClass = block.GetClass(MW_WORLD_NORRATH);
-    if (eqClass == nullptr)
-        return;
     uint32 lowGuid = guid.GetCounter();
+    // T1386: the class byte the picked Primary gives, as a creation has it.  With no class of Norrath picked a new character starts in Azeroth
+    MWCreateClass const* primaryClass = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
+    uint8 classByte = primaryClass != nullptr ? sMWClassMgr->GetClassByte(MWClassId(primaryClass->world, primaryClass->classId)) : info.GetClass();
+    std::string startSubject = Acore::StringFormat("character {} {}, as a new character", lowGuid, serviceName);
+    if (eqClass == nullptr)
+    {
+        EverQuestPlayerCreateInfo azerothStart = isRaceChange == false ? GetNewCharacterStart(startSubject, info.GetRace(), classByte, EverQuestPlayerCreateInfo(), true) : EverQuestPlayerCreateInfo();
+        if (azerothStart.PositionX != 0)
+            AppendNewCharacterPlace(lowGuid, azerothStart, trans);
+        return;
+    }
     uint8 eqClassID = uint8(eqClass->classId);
 
     // The start row as create keys it: world 5's class and the start choice without the World of Warcraft flag (beside the block the Primary decides)
@@ -1722,18 +1743,16 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     bool isWoWStart = (createData.StartChoice & EQ_START_CHOICE_WOW_FLAG) != 0;
     bool isEmptyStart = startInfo.MapID == 0 && startInfo.PositionX == 0 && startInfo.PositionY == 0;
     // As a creation (T1383): not in a town where somebody attacks it, by the class byte the picked Primary gives and the standing a new character has.  Then the tunnel
-    MWCreateClass const* primaryClass = block.GetSlotClass(MW_CREATE_SLOT_PRIMARY);
-    uint8 classByte = primaryClass != nullptr ? sMWClassMgr->GetClassByte(MWClassId(primaryClass->world, primaryClass->classId)) : info.GetClass();
-    uint32 hostileFactionTemplateID = isWoWStart == false && isEmptyStart == false && IsMapRestrictedForPlayers(EQ_FULL_RESET_ARRIVAL_MAP_ID) == false
-        ? FindHostileNeighborForNewPlayer(info.GetRace(), classByte, startInfo) : 0;
-    if (hostileFactionTemplateID != 0)
-        trans->Append("UPDATE `mod_everquest_character_settings` SET `homebindMapId` = {}, `homebindZoneId` = {}, `homebindPosX` = {}, `homebindPosY` = {}, `homebindPosZ` = {} "
-            "WHERE `guid` = {} AND `homebindMapId` IS NULL",
-            EQ_FULL_RESET_ARRIVAL_MAP_ID, EQ_CREATE_START_TUNNEL_ZONE_ID, EQ_CREATE_START_TUNNEL_X, EQ_CREATE_START_TUNNEL_Y, EQ_CREATE_START_TUNNEL_Z, lowGuid);
-    else if (isWoWStart == false && isEmptyStart == false)
-        trans->Append("UPDATE `mod_everquest_character_settings` SET `homebindMapId` = {}, `homebindZoneId` = {}, `homebindPosX` = {}, `homebindPosY` = {}, `homebindPosZ` = {} "
-            "WHERE `guid` = {} AND `homebindMapId` IS NULL",
-            startInfo.MapID, startInfo.ZoneID, startInfo.PositionX, startInfo.PositionY, startInfo.PositionZ, lowGuid);
+    EverQuestPlayerCreateInfo newStart = GetNewCharacterStart(startSubject, info.GetRace(), classByte, startInfo, isWoWStart);
+    bool isTunnel = newStart.MapID == EQ_FULL_RESET_ARRIVAL_MAP_ID;
+    if (isWoWStart == false && isEmptyStart == false)
+        trans->Append("UPDATE `mod_everquest_character_settings` AS `s` JOIN `characters` AS `c` ON `c`.`guid` = `s`.`guid` SET `s`.`homebindMapId` = {}, `s`.`homebindZoneId` = {}, "
+            "`s`.`homebindPosX` = {}, `s`.`homebindPosY` = {}, `s`.`homebindPosZ` = {} WHERE `s`.`guid` = {} AND (`s`.`homebindMapId` IS NULL OR ({} AND (`c`.`at_login` & {}) <> 0))",
+            newStart.MapID, newStart.ZoneID, newStart.PositionX, newStart.PositionY, newStart.PositionZ, lowGuid, isRaceChange == false ? 1 : 0, uint32(AT_LOGIN_FIRST));
+    // T1386: before the first login the character itself starts there too
+    bool isPlaceWritten = isRaceChange == false && (isEmptyStart == false || isWoWStart == true) && newStart.PositionX != 0;
+    if (isPlaceWritten == true)
+        AppendNewCharacterPlace(lowGuid, newStart, trans);
 
     // 5. A guise still worn shows over the EverQuest identity, so the old race's comes off.  The old race is not known without a read, so the list is a
     // set difference (Q6, Lane CoH's E2): every race's guise ids minus every id of the new race's own guise, so a form spell two races share is never
@@ -1801,10 +1820,11 @@ void EverQuestMod::AppendFullResetRows(ObjectGuid guid, CharacterCreateInfo cons
     DropControllerDataForServiceCharacter(guid);
 
     // 7. The SQL decides whether the bind was written, so the line says "unless bound"; the counts are the DELETE's list
-    LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}, {} guise auras listed ({} stale forms)",
+    LOG_INFO("module.EverQuest", "EverQuestMod character {} {}: EQ race {}, start {}, face {} (gender {}), start class {}, bind {}{}, {} guise auras listed ({} stale forms)",
         lowGuid, serviceName, uint32(createData.EQRaceID), uint32(startChoice), uint32(createData.Face), uint32(lookGender), uint32(eqClassID),
         isWoWStart == true ? "none (a World of Warcraft start)" : isEmptyStart == true ? "none (the empty start row)"
-            : hostileFactionTemplateID != 0 ? "the East Commonlands tunnel unless bound" : "from the start unless bound",
+            : isTunnel == true ? "the East Commonlands tunnel unless bound" : "from the start unless bound",
+        isPlaceWritten == true ? Acore::StringFormat(", before its first login it starts on map {} ({}, {})", newStart.MapID, newStart.PositionX, newStart.PositionY) : std::string(),
         uint32(removedSpellIDs.size()), uint32(staleFormSpellIDs.size()));
 }
 
