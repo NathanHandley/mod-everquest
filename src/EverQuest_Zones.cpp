@@ -991,7 +991,8 @@ void EverQuestMod::RegisterOutdoorOnlySpell(SpellInfo* spellInfo)
 
 // Mounts only (MW-DEV round 40): EQ decides where a horse rides by the zone (its AllowEQMount: an indoor zone, and Sanctus Seru, refuse it).  WoW can't
 // tell, as every EQ zone is built as outdoors.  Off EQ's maps the building the caster stands in decides, as for any WoW mount.  Every other spell of EQ's
-// zone type 1 is no longer refused indoors
+// zone type 1 is no longer refused indoors.  An EQ horse can be ridden in Azeroth too (T1328 point 5), where it goes by the rules of a WoW mount: it isn't
+// "riding an EQ horse" there (EQMount), so no fighting or casting from the saddle.  The worlds of the other games refuse it
 bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellCastResult& res)
 {
     SpellInfo const* spellInfo = spell->GetSpellInfo();
@@ -1005,7 +1006,7 @@ bool EverQuestMod::HandleEQMountOnCheckCast(Player* player, Spell* spell, SpellC
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter == ZoneByMapID.end())
     {
-        if (isEQHorseSpell == false && player->IsOutdoors() == true)
+        if (player->IsOutdoors() == true && (isEQHorseSpell == false || MapWorlds::IsMapOfWorld(player->GetMapId(), MAP_WORLD_AZEROTH) == true))
             return false;
         res = SPELL_FAILED_ONLY_OUTDOORS;
         return true;
@@ -1027,14 +1028,15 @@ static bool HasEQHorseMountAura(Player* player)
     return false;
 }
 
-// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades off EQ's maps.  Every other effect stays, songs too (MW-DEV round 40:
-// a song is no longer ended on arriving in an indoor zone)
+// No mount, of either world, rides into an indoor EQ zone, and an EQ horse fades on any map that is neither EQ's nor Azeroth's (T1328 point 5; what an
+// Azeroth map itself allows is the core's business).  Every other effect stays, songs too (MW-DEV round 40: a song is no longer ended on arriving in an
+// indoor zone)
 void EverQuestMod::RemoveEQMountWhereNotAllowed(Player* player)
 {
     auto zoneIter = ZoneByMapID.find(player->GetMapId());
     if (zoneIter != ZoneByMapID.end() && zoneIter->second.AllowEQMount == true)
         return;
-    if (zoneIter != ZoneByMapID.end() || HasEQHorseMountAura(player) == true)
+    if (zoneIter != ZoneByMapID.end() || (HasEQHorseMountAura(player) == true && MapWorlds::IsMapOfWorld(player->GetMapId(), MAP_WORLD_AZEROTH) == false))
         player->RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
 
