@@ -1233,6 +1233,60 @@ bool EverQuestMod::IsPlayerReportingLevelCap(Player const* player)
     return true;
 }
 
+// T1370: EverQuest.Player.LevelCap for the Secondary.  The Primary's stop is on Player::GiveLevel and its bar; the Secondary's own level is a class record,
+// which Player::GiveClassXP raises to MaxPlayerLevel.  Parked: a World of Warcraft or EverQuest Secondary on the level below the cap, its bar one
+// point short of full, as the Primary's
+bool EverQuestMod::IsSecondaryParkedAtLevelCap(Player const* player)
+{
+    if (player == nullptr || ConfigPlayerLevelCap == 0 || player->GetClassSet().loaded == false)
+        return false;
+    MWActiveClass const& secondary = player->GetSecondaryClass();
+    if (secondary.IsSet() == false || sMWClassMgr->IsClassProgressOwnedByWorld(secondary.cls) == true)
+        return false;
+    MWClassRecordRow const* record = player->GetClassRecord(secondary.cls.world, secondary.key);
+    if (record == nullptr || uint32(record->level) + 1 < ConfigPlayerLevelCap)
+        return false;
+    uint32 levelSpan = sObjectMgr->GetXPForLevel(record->level);
+    return levelSpan != 0 && record->xp + 1 >= levelSpan;
+}
+
+// T1370: the share that would fill the Secondary's bar on the level below the cap (or one at a bar that is parked already).  The bar takes what it can
+// up to one point short of full, and the rest is an EverQuest class's AA experience, as at the Primary's park; a World of Warcraft class drops it.  True:
+// taken here, so the core must not pay it.  False: the core pays it as ever (no cap, a level below it, room in the bar).  Called once per award, from
+// OnPlayerCanEarnClassShare, where the core's own guards have passed already; the amount is worked out as Player::AwardBodyExperience does it
+bool EverQuestMod::TakeSecondaryShareAtLevelCap(Player* player, MWXPAward const& award)
+{
+    if (player == nullptr || ConfigPlayerLevelCap == 0 || player->GetClassSet().loaded == false)
+        return false;
+    MWActiveClass const secondary = player->GetSecondaryClass();   // a copy: GiveClassXP runs the class level seam
+    if (secondary.IsSet() == false || sMWClassMgr->IsClassProgressOwnedByWorld(secondary.cls) == true ||
+        MWExperience::IsSameGame(award.world, secondary.cls.world) == false)
+        return false;
+    MWClassRecordRow const* record = player->GetClassRecord(secondary.cls.world, secondary.key);
+    if (record == nullptr || uint32(record->level) + 1 < ConfigPlayerLevelCap || record->level >= Player::GetClassMaxLevel(secondary.cls))
+        return false;
+    uint32 levelSpan = sObjectMgr->GetXPForLevel(record->level);
+    if (levelSpan == 0)
+        return false;
+
+    MWXPConfig const config = sMWExperience->GetConfig();
+    MWXPShareInput shareInput;
+    shareInput.amount = double(award.amount);
+    shareInput.sharePct = config.secondaryShare;
+    shareInput.levelSpan = levelSpan;
+    shareInput.maxLevelsPerAward = config.maxLevelsPerAward;
+    uint32 share = uint32(std::min<uint64>(MWExperience::ComputeShare(shareInput).base, std::numeric_limits<uint32>::max()));
+    uint32 room = record->xp + 1 < levelSpan ? levelSpan - 1 - record->xp : 0;
+    if (share <= room)
+        return false;
+
+    if (room > 0)
+        player->GiveClassXP(MW_CLASS_SLOT_SECONDARY, room, true);
+    if (EverQuestAA->WillCreditAA(player, MW_CLASS_SLOT_SECONDARY, award.victim, nullptr, true) == true)
+        EverQuestAA->CreditAAExperience(player, MW_CLASS_SLOT_SECONDARY, share - room, "the Secondary's share at the level cap");
+    return true;
+}
+
 uint8 EverQuestMod::GetGroupExperienceLevelForPlayer(Player const* player)
 {
     return player->GetLevel();

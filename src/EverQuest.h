@@ -44,6 +44,7 @@
 #include <limits>
 
 class MWCharacterServiceStateHolder; // CORE-MODSTMT (core Handlers/MWCharacterService.h)
+struct MWXPAward;           // T1370 (core Entities/Player/MWExperience.h)
 struct MWStateSection;      // MW-DEV 18.27a2 (core Handlers/MWCharacterService.h)
 struct MWOldWorldClasses;   // MW-DEV 18.27 old profiles (the same file)
 
@@ -3413,6 +3414,8 @@ public:
     void ClearRegainedDeathTalentLevelForPlayer(Player* player);
     void ClearDeathPetTalentLevelForPetNumber(uint32 petNumber);
     bool IsPlayerReportingLevelCap(Player const* player);
+    bool IsSecondaryParkedAtLevelCap(Player const* player);
+    bool TakeSecondaryShareAtLevelCap(Player* player, MWXPAward const& award);
     static uint8 GetGroupExperienceLevelForPlayer(Player const* player);
     void HandleLevelCapOnBeforeExperienceGain(Player const* player, uint8& levelForExpGain);
     bool HandleLevelCapOnCanGiveLevel(Player* player, uint8 newLevel);

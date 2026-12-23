@@ -186,7 +186,7 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
 
 // L6: the Primary's top is Player::GiveXP's own (the server's max, the class's, the trial cap), so a true answer means GiveXP reaches the seam;
 // at the LevelCap park it is the parked bar that IsPlayerReportingLevelCap reports (GiveXP then sees MaxPlayerLevel).  A trial account held below its
-// class's top is never at the top (D1855).  The Secondary: its record at GetClassMaxLevel.  The Bonus: its played level at its class's top
+// class's top is never at the top (D1855).  The Secondary: its record at GetClassMaxLevel, or parked at the LevelCap (T1370).  The Bonus: its played level at its class's top
 bool EverQuestAAMod::IsClassAtAATop(Player* player, uint8 slot, uint8* topLevel)
 {
     uint8 eqClass = GetSlotEQClass(player, slot);
@@ -214,6 +214,13 @@ bool EverQuestAAMod::IsClassAtAATop(Player* player, uint8 slot, uint8* topLevel)
             return true;
         }
         return false;
+    }
+    // T1370: the Secondary's park at the LevelCap, as the Primary's above
+    if (slot == MW_CLASS_SLOT_SECONDARY && EverQuest->IsSecondaryParkedAtLevelCap(player) == true)
+    {
+        if (topLevel != nullptr)
+            *topLevel = player->GetClassRealLevel(slot);
+        return true;
     }
     uint8 level = slot == MW_CLASS_SLOT_BONUS ? player->GetClassSpellGateLevel(slot) : player->GetClassRealLevel(slot);
     if (level < classTop)

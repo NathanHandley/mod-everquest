@@ -1263,6 +1263,7 @@ public:
     // T1368: a kill at the LevelCap park gives them the core's share no more.  The core values it at MaxPlayerLevel (less than at the real level, and
     // nothing where the creature is gray there), and PayKillExperienceAtLevelCap has paid the share by the real level already.  Quests, exploration,
     // a battleground's experience for its goals and a module's own kills (another source, or no victim) are left alone
+    // T1370: a Secondary on the level below EverQuest.Player.LevelCap doesn't pass it: the share its bar can't hold is taken here
     bool OnPlayerCanEarnClassShare(Player* player, uint8 slot, MWXPAward const& award) override
     {
         if (EverQuest->IsEnabled == false)
@@ -1270,6 +1271,8 @@ public:
         if ((slot == MW_CLASS_SLOT_SECONDARY || slot == MW_CLASS_SLOT_BONUS) && EverQuest->IsPlayerMentorshipLevelAdjusted(player) == true)
             return false;
         if (award.source == PlayerXPSource::XPSOURCE_KILL && award.victim != nullptr && EverQuest->IsClassShareOfKillPaidAtLevelCap(player) == true)
+            return false;
+        if (slot == MW_CLASS_SLOT_SECONDARY && EverQuest->TakeSecondaryShareAtLevelCap(player, award) == true)
             return false;
         return true;
     }
