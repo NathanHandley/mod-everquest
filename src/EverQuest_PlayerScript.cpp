@@ -1218,6 +1218,12 @@ public:
             if (xp == 0)
                 return;
         }
+
+        // A kill at the LevelCap park is already paid in OnPlayerRewardKillRewarder, at the real level.  The core pays that kill as well while the
+        // creature is not gray at MaxPlayerLevel: the 255 a parked character reports is clamped to it (ScriptMgr::OnPlayerBeforeGetLevelForXPGain)
+        if (slot == MW_CLASS_SLOT_PRIMARY && victim != nullptr && EverQuest->IsPlayerReportingLevelCap(player) == true)
+            return;
+
         if (EverQuestAA->WillCreditAA(player, slot, victim, nullptr, true) == true)
             EverQuestAA->CreditAAExperience(player, slot, xp, slot == MW_CLASS_SLOT_BONUS ? "the Bonus's share at the top" : "experience at the top");
     }
