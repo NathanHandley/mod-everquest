@@ -240,6 +240,39 @@ bool EverQuestMod::DoesFocusCoverSpell(EverQuestItemFocus const& itemFocus, Spel
     return true;
 }
 
+// T1447: one AA focus held by one to three seated classes, on top of the worn focus.  One class: its percent is added, as ever.  More: the other
+// classes' percents are added too, except for the cast time, where the highest is added and each other class takes its share of what is left, so
+// 50 and 50 give 75 and a cast that takes time is never made instant by a second class (Nathan "Good.").  Rounded down to a whole percent
+static uint32 AddClassFocusPercents(uint32 focusType, uint32 basePercent, std::vector<uint32> const& classPercents)
+{
+    uint32 highest = 0;
+    uint32 sum = 0;
+    for (uint32 percent : classPercents)
+    {
+        highest = std::max(highest, percent);
+        sum += percent;
+    }
+    if (focusType != EQ_ITEM_FOCUS_TYPE_CAST_TIME)
+        return basePercent + sum;
+    uint32 const withHighest = basePercent + highest;
+    if (withHighest >= 100)
+        return withHighest;
+    uint64 left = 100 - withHighest;
+    uint64 scale = 1;
+    bool highestTaken = false;
+    for (uint32 percent : classPercents)
+    {
+        if (percent == highest && highestTaken == false)
+        {
+            highestTaken = true;
+            continue;
+        }
+        left *= 100 - std::min<uint32>(percent, 100);
+        scale *= 100;
+    }
+    return 100 - uint32((left + scale - 1) / scale);
+}
+
 uint32 EverQuestMod::GetItemFocusPercentForPlayer(Player* player, uint32 focusType, SpellInfo const* spellInfo)
 {
     FocusBreakdown breakdown;
@@ -332,29 +365,42 @@ void EverQuestMod::GetFocusBreakdownForPlayer(Player* player, uint32 focusType, 
         }
     }
 
-    // 34-A4: the AA foci, the best of the type that covers the spell (a song: only the ones that skip the song gate)
+    // 34-A4: the AA foci, the best of the type that covers the spell (a song: only the ones that skip the song gate).  T1447: the same block of the
+    // same ability held by several seated classes stands side by side in the list and counts as one focus, the classes' percents added up; between
+    // different abilities the best counts
+    uint32 const itemPercentForAA = EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS != 0 ? out.ItemPercent : 0;
+    uint32 bestAATotal = itemPercentForAA;
     if (hasAAFocuses == true)
     {
-        for (EverQuestAAFocus const* aaFocus : *aaFocuses)
+        for (size_t first = 0, next = 0; first < aaFocuses->size(); first = next)
         {
-            if (aaFocus->Focus.FocusType != focusType || aaFocus->Focus.Percent <= out.AAPercent)
-                continue;
-            if (isSong == true && aaFocus->IgnoresSongGate == false)
-                continue;
-            // D28 (Nathan "Yes, stat buffs too"): an AA focus's minimum cast time is checked against the buff's cast time before the buff cap;
-            // an item's keeps the capped time
-            if (covers(aaFocus->Focus, EverQuestAA->GetUncappedCastTimeInMS(spellInfo->Id)) == true)
+            EverQuestAAFocus const* firstFocus = (*aaFocuses)[first];
+            std::vector<uint32> classPercents;
+            uint8 highestRank = 0;
+            for (next = first; next < aaFocuses->size() && (*aaFocuses)[next]->AAID == firstFocus->AAID && (*aaFocuses)[next]->Block == firstFocus->Block; ++next)
             {
-                out.AAPercent = aaFocus->Focus.Percent;
-                out.AAID = aaFocus->AAID;
-                out.AARank = aaFocus->Rank;
+                EverQuestAAFocus const* aaFocus = (*aaFocuses)[next];
+                if (aaFocus->Focus.FocusType != focusType || (isSong == true && aaFocus->IgnoresSongGate == false))
+                    continue;
+                // D28 (Nathan "Yes, stat buffs too"): an AA focus's minimum cast time is checked against the buff's cast time before the buff cap;
+                // an item's keeps the capped time
+                if (covers(aaFocus->Focus, EverQuestAA->GetUncappedCastTimeInMS(spellInfo->Id)) == false)
+                    continue;
+                classPercents.push_back(aaFocus->Focus.Percent);
+                highestRank = std::max(highestRank, aaFocus->Rank);
             }
+            if (classPercents.empty() == true)
+                continue;
+            uint32 const total = AddClassFocusPercents(focusType, itemPercentForAA, classPercents);
+            if (total <= bestAATotal)
+                continue;
+            bestAATotal = total;
+            out.AAPercent = AddClassFocusPercents(focusType, 0, classPercents);
+            out.AAID = firstFocus->AAID;
+            out.AARank = highestRank;
         }
     }
-    if (EQ_AA_FOCUS_ADDS_TO_ITEM_FOCUS != 0)
-        out.Percent = out.ItemPercent + out.AAPercent;
-    else
-        out.Percent = std::max(out.ItemPercent, out.AAPercent);
+    out.Percent = std::max(out.ItemPercent, bestAATotal);
 }
 
 bool EverQuestMod::IsReagentExemptFromConservation(uint32 itemTemplateID)

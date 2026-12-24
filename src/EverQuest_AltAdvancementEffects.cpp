@@ -16,7 +16,8 @@
 
 // MergedWorlds EverQuest AA (research 34; 34-A3 C4, Lane CoH; scratch\lane\34A3-PLAN.md 3.4 and 13.H3, 13.L5, 13.L10): the temporary spells of
 // the active abilities in effect (D1630, D1633) and the carrier auras of the passive ones (D1627), both worked out from the ranks in effect
-// (D1982, across the seated classes once at the highest rank, D1620a).  Nothing here writes to the database (D1624): the spells are learned as
+// (D1982; across the seated classes an ability with a spell counts once at the highest rank, D1620a, and a passive one once per class, each at
+// its own rank, T1447).  Nothing here writes to the database (D1624): the spells are learned as
 // temporary spells and the carriers are derived, so a relog or a class switch puts them on again from the module's tables.  Each call runs on the
 // thread that owns the player (its map thread, the world thread at the login load, a command, or the class switch reload): no lock
 
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <limits>
 #include <set>
+#include <tuple>
 
 namespace
 {
@@ -59,12 +61,36 @@ namespace
         }
     }
 
-    // D1627: per carrier, the sum over the abilities in effect of the aura effect values of the rank in effect (each rank row holds its own
+    // T1447 (Nathan "They should add up and stack"): the ranks whose passive effects count, by aa_id.  The same passive ability of two or three
+    // seated classes is here once per class, each at the class's own rank, so its effects add up.  An ability with a spell is here once, at the
+    // highest rank.  With one class seated this is the effective ranks as they are
+    void CollectRanksForEffects(EverQuestAACatalog const& catalog, std::map<uint8, std::map<uint16, uint8>> const& classRanks, std::map<uint16, uint8> const& effectiveRanks,
+        std::vector<std::pair<uint16, uint8>>& ranksForEffects)
+    {
+        ranksForEffects.clear();
+        for (auto const& effectivePair : effectiveRanks)
+        {
+            EverQuestAAAbility const* ability = catalog.GetAbility(effectivePair.first);
+            if (ability == nullptr || IsAAKindWithSpell(ability->Kind) == true)
+            {
+                ranksForEffects.push_back(effectivePair);
+                continue;
+            }
+            for (auto const& classPair : classRanks)
+            {
+                auto rankIt = classPair.second.find(effectivePair.first);
+                if (rankIt != classPair.second.end())
+                    ranksForEffects.push_back(*rankIt);
+            }
+        }
+    }
+
+    // D1627: per carrier, the sum over the ranks that count (CollectRanksForEffects) of their aura effect values (each rank row holds its own
     // total, so ranks below it are not added)
-    void CollectCarrierAmounts(EverQuestAACatalog const& catalog, std::map<uint16, uint8> const& effectiveRanks, std::map<uint32, int32>& amounts)
+    void CollectCarrierAmounts(EverQuestAACatalog const& catalog, std::vector<std::pair<uint16, uint8>> const& ranksForEffects, std::map<uint32, int32>& amounts)
     {
         amounts.clear();
-        for (auto const& effectivePair : effectiveRanks)
+        for (auto const& effectivePair : ranksForEffects)
         {
             EverQuestAAAbility const* ability = catalog.GetAbility(effectivePair.first);
             if (ability == nullptr || ability->Live == false)
@@ -157,11 +183,16 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     MarkAAStateChanged(player);
     std::map<uint16, uint8> effectiveRanks;
     ComputeEffectiveRanks(player, effectiveRanks);
+    std::map<uint8, std::map<uint16, uint8>> classRanks;
+    ComputeClassRanksInEffect(player, classRanks);
+    std::vector<std::pair<uint16, uint8>> ranksForEffects;
+    CollectRanksForEffects(Catalog, classRanks, effectiveRanks, ranksForEffects);
 
-    // 34-A4 (D1628): the focus blocks of the ranks in effect, for the focus lookup (memory only, like the carriers)
-    size_t const focusesBefore = state->Focuses.size();
+    // 34-A4 (D1628): the focus blocks of the ranks in effect, for the focus lookup (memory only, like the carriers).  T1447: the same block of
+    // several classes' ranks side by side, as GetFocusBreakdownForPlayer adds those up
+    std::vector<EverQuestAAFocus const*> const focusesBefore = std::move(state->Focuses);
     state->Focuses.clear();
-    for (auto const& effectivePair : effectiveRanks)
+    for (auto const& effectivePair : ranksForEffects)
     {
         auto focusIt = Catalog.FocusesByAAIDAndRank.find(effectivePair);
         if (focusIt == Catalog.FocusesByAAIDAndRank.end())
@@ -169,12 +200,16 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         for (EverQuestAAFocus const& focus : focusIt->second)
             state->Focuses.push_back(&focus);
     }
+    std::stable_sort(state->Focuses.begin(), state->Focuses.end(), [](EverQuestAAFocus const* left, EverQuestAAFocus const* right)
+    {
+        return std::tie(left->AAID, left->Block) < std::tie(right->AAID, right->Block);
+    });
 
-    // 34-A5 (D1629): the script values of the ranks in effect, per handled SPA (each rank row holds its own total, as the carriers' do)
+    // 34-A5 (D1629): the script values of the ranks that count, per handled SPA (each rank row holds its own total, as the carriers' do)
     std::map<uint16, int32> scriptValues;
     std::map<int32, int32> instrumentValues;
     std::map<int32, int32> doubleRiposteValues;
-    for (auto const& effectivePair : effectiveRanks)
+    for (auto const& effectivePair : ranksForEffects)
     {
         EverQuestAAAbility const* ability = Catalog.GetAbility(effectivePair.first);
         if (ability == nullptr || ability->Live == false || (ability->Kind != EQ_AA_KIND_SCRIPT && ability->Kind != EQ_AA_KIND_ACTIVE_SCRIPT))
@@ -199,6 +234,12 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             {
                 int64 doubleRiposteSum = int64(doubleRiposteValues[effect.Misc]) + int64(effect.Value);
                 doubleRiposteValues[effect.Misc] = int32(std::clamp<int64>(doubleRiposteSum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
+                continue;
+            }
+            // T1447: a highest level, not an amount: the higher one counts, two classes never reach twice the level
+            if (effect.SPA == EQ_AA_SPA_SCRIPT_FINISHING_BLOW_LEVEL)
+            {
+                scriptValues[effect.SPA] = std::max(scriptValues[effect.SPA], effect.Value);
                 continue;
             }
             int64 sum = int64(scriptValues[effect.SPA]) + int64(effect.Value);
@@ -245,7 +286,7 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     // The aura there: its amount changed on effect 0; absent: added once, then the amount; a sum of 0: taken off.  The custom amount is kept
     // from the core's recalculation
     std::map<uint32, int32> amounts;
-    CollectCarrierAmounts(Catalog, effectiveRanks, amounts);
+    CollectCarrierAmounts(Catalog, ranksForEffects, amounts);
     uint32 carrierChanges = 0;
     for (uint32 carrierID : Catalog.CarrierSpellIDs)
     {
@@ -283,7 +324,7 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         }
     }
 
-    if (granted != 0 || takenBack != 0 || carrierChanges != 0 || focusesBefore != state->Focuses.size() || scriptValuesChanged == true)
+    if (granted != 0 || takenBack != 0 || carrierChanges != 0 || focusesBefore != state->Focuses || scriptValuesChanged == true)
     {
         std::string scriptText;
         for (auto const& valuePair : state->ScriptValues)

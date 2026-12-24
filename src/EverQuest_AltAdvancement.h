@@ -482,7 +482,10 @@ public:
     // of a slot that is not live is not in effect and uses no budget (13.X)
     void ComputeRanksInEffect(Player* player, EverQuestAAClassState const& classState, uint8 coreSlot, std::map<uint16, uint8>& liveRanks, uint16& budget,
         std::vector<std::pair<EverQuestAARankRow, uint8>>* heldRows = nullptr);
-    // D1620a: across the seated EverQuest classes, each ability once at its highest rank in effect (C4 reads this)
+    // T1447: per seated EverQuest class (not lent; once, should it sit in two slots), its own ranks in effect: EQ class -> aa_id -> rank
+    void ComputeClassRanksInEffect(Player* player, std::map<uint8, std::map<uint16, uint8>>& classRanks);
+    // D1620a: across the seated EverQuest classes, each ability once at its highest rank in effect.  The abilities with a spell go by this; the
+    // passive ones add up over the classes (T1447, CollectRanksForEffects)
     void ComputeEffectiveRanks(Player* player, std::map<uint16, uint8>& effectiveRanks);
     // D1982: "<name> rank R is held until your <class> plays at level L.", once a login
     void SendHeldRankLines(Player* player);

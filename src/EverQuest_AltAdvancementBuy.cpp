@@ -272,9 +272,9 @@ void EverQuestAAMod::ComputeRanksInEffect(Player* player, EverQuestAAClassState 
     }
 }
 
-void EverQuestAAMod::ComputeEffectiveRanks(Player* player, std::map<uint16, uint8>& effectiveRanks)
+void EverQuestAAMod::ComputeClassRanksInEffect(Player* player, std::map<uint8, std::map<uint16, uint8>>& classRanks)
 {
-    effectiveRanks.clear();
+    classRanks.clear();
     if (Active == false || player == nullptr)
         return;
     EverQuestAAPlayerState* state = GetPlayerState(player);
@@ -291,10 +291,26 @@ void EverQuestAAMod::ComputeEffectiveRanks(Player* player, std::map<uint16, uint
         std::map<uint16, uint8> liveRanks;
         uint16 budget = 0;
         ComputeRanksInEffect(player, classIt->second, slot, liveRanks, budget);
+        std::map<uint16, uint8>& ranksOfClass = classRanks[eqClass];
         for (auto const& livePair : liveRanks)
         {
-            uint8& effective = effectiveRanks[livePair.first];
-            effective = std::max(effective, livePair.second);
+            uint8& rank = ranksOfClass[livePair.first];
+            rank = std::max(rank, livePair.second);
+        }
+    }
+}
+
+void EverQuestAAMod::ComputeEffectiveRanks(Player* player, std::map<uint16, uint8>& effectiveRanks)
+{
+    effectiveRanks.clear();
+    std::map<uint8, std::map<uint16, uint8>> classRanks;
+    ComputeClassRanksInEffect(player, classRanks);
+    for (auto const& classPair : classRanks)
+    {
+        for (auto const& rankPair : classPair.second)
+        {
+            uint8& effective = effectiveRanks[rankPair.first];
+            effective = std::max(effective, rankPair.second);
         }
     }
 }
