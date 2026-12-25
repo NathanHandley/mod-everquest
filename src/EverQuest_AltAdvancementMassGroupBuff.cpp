@@ -20,8 +20,8 @@
 //
 // Who is reached besides the group: every other player in the radius whom the caster could cast the same spell on alone (the core's own check: friendly,
 // in no duel, alive, in sight for the caster), with these limits for strangers, who can't be asked: nobody of the other faction outside the raid, and
-// nobody flagged for PvP while the caster isn't, whatever EverQuest.Spells.UnflaggedCasterSkipsPvPAllies says.  Their pets are left out.  Levels follow
-// the single cast's rule (IsSpellBlockedByMinTargetLevel), and a stronger buff of the same group stays (the core's spell groups).
+// nobody flagged for PvP (or for free-for-all PvP) while the caster isn't, whatever EverQuest.Spells.UnflaggedCasterSkipsPvPAllies says.  Their pets are
+// left out.  Levels follow the single cast's rule (IsSpellBlockedByMinTargetLevel), and a stronger buff of the same group stays (the core's spell groups).
 // Not a group buff here: songs, a spell that changes the shape of those it lands on or hides them, one cast by an item or by another spell
 
 #include "EverQuest_AltAdvancement.h"
@@ -45,6 +45,8 @@ namespace
 {
     constexpr int32 MASS_GROUP_BUFF_ABSORB_PERCENT = 30;
     constexpr uint32 POWER_WORD_SHIELD_SPELL_ID = 17;       // Its first rank
+    // Absorbs worked out from a heal (Divine Aegis, Val'anyr's Protection of Ancient Kings, Scarab Brooch's Persistent Shield)
+    constexpr uint32 ABSORB_SPELL_IDS_FROM_HEALS[] = { 47753, 64413, 26470 };
     // The nearest ones: a full raid's worth and more, so that a crowded town square is no heavier than a raid's own buff
     constexpr size_t MASS_GROUP_BUFF_MAX_STRANGERS = 60;
 
@@ -143,6 +145,8 @@ void EverQuestAAMod::AddMassGroupBuffTargets(Spell* spell, std::list<WorldObject
             continue;
         if (player->IsPvP() == false && (stranger->IsPvP() == true || stranger->HasUnitState(UNIT_STATE_ATTACK_PLAYER) == true))
             continue;
+        if (player->IsFFAPvP() == false && stranger->IsFFAPvP() == true)
+            continue;
         if (EverQuest->IsSpellBlockedByMinTargetLevel(spellInfo->Id, stranger, player, false) == true)
             continue;
         strangers.push_back(stranger);
@@ -187,6 +191,9 @@ void EverQuestAAMod::HandleMassGroupBuffAbsorb(Unit* unit, Aura* aura) const
         return;
     // The core's own script for Power Word: Shield counts a bonus to healing already (Focused Power), so the button's too
     if (spellInfo->GetFirstRankSpell()->Id == POWER_WORD_SHIELD_SPELL_ID)
+        return;
+    // The heal these come from has the button's bonus already, and Divine Aegis adds what is left of the last one, which would be raised with every heal
+    if (std::find(std::begin(ABSORB_SPELL_IDS_FROM_HEALS), std::end(ABSORB_SPELL_IDS_FROM_HEALS), spellInfo->Id) != std::end(ABSORB_SPELL_IDS_FROM_HEALS))
         return;
     Unit const* caster = aura->GetCaster();
     if (caster == nullptr || caster->IsPlayer() == false || caster->HasAura(Catalog.MassGroupBuffSpellID, caster->GetGUID()) == false)
