@@ -46,6 +46,7 @@ namespace
 {
     constexpr int32 SPELL_SCHOOL_MASK_EVERY_MAGIC = SPELL_SCHOOL_MASK_ALL & ~SPELL_SCHOOL_MASK_NORMAL;
     constexpr int32 RATING_MASK_DODGE = 1 << CR_DODGE;
+    constexpr int32 RATING_MASK_PARRY = 1 << CR_PARRY;
 
     constexpr int32 CANNIBALIZATION_HEALTH_PERCENT = 20;
     constexpr int32 CANNIBALIZATION_MANA_PERCENT = 30;
@@ -258,6 +259,9 @@ namespace
         // Cannibalization keeps its row: its two scripts ask GetCannibalizationHealthCost and GetCannibalizationManaGain for the amounts
         add(EQ_AA_CANNIBALIZATION, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, 2047, 0 }, { SPELL_EFFECT_ENERGIZE, 0, 1066, POWER_MANA } }, { Keep(), Keep() });
 
+        // Return Kick has no button: this is the hidden passive spell its parry goes through.  Double Riposte's parry rating uses the same one, so the rating stays
+        // and Return Kick's percent gets an effect of its own (RefreshAAEffects sets both amounts)
+        add(EQ_AA_RETURN_KICK, 1, { { AURA, SPELL_AURA_MOD_RATING, 0, RATING_MASK_PARRY } }, { Keep(), SetToAura(SPELL_AURA_MOD_PARRY_PERCENT, 0, 0, TARGET_UNIT_CASTER) });
         return shapes;
     }
 
@@ -270,6 +274,14 @@ namespace
     // The spell of a shape: its rank's button, or Return Kick's passive
     uint32 GetShapeSpellID(EverQuestAACatalog const& catalog, ButtonShape const& shape)
     {
+        if (shape.AAID == EQ_AA_RETURN_KICK)
+        {
+            for (auto effectIt = catalog.Effects.lower_bound(std::make_tuple(shape.AAID, shape.Rank, uint8(0)));
+                effectIt != catalog.Effects.end() && std::get<0>(effectIt->first) == shape.AAID && std::get<1>(effectIt->first) == shape.Rank; ++effectIt)
+                if (effectIt->second.Kind == EQ_AA_EFFECT_KIND_AURA && effectIt->second.Carrier != 0)
+                    return effectIt->second.Carrier;
+            return 0;
+        }
         EverQuestAARank const* rankRow = catalog.GetRank(shape.AAID, shape.Rank);
         return rankRow != nullptr ? rankRow->SpellID : 0;
     }
@@ -423,6 +435,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         Catalog.PurifyBodySpellID = spellInfo->Id;
     if (shape->AAID == EQ_AA_DIVINE_STUN)
         Catalog.DivineStunSpellID = spellInfo->Id;
+    if (shape->AAID == EQ_AA_RETURN_KICK)
+        Catalog.ReturnKickCarrierSpellID = spellInfo->Id;
     spellInfo->_InitializeExplicitTargetMask();
     ++Catalog.ShapedButtonCount;
 
