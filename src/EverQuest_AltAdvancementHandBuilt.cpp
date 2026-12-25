@@ -24,7 +24,7 @@
 //   64004 Shadow Exchange (active-script): trade places with a pet, and what enemies put on the player goes to it
 //   259   Area Taunt (active-script, one of TAKP's own; T1308): taunts every enemy near the player, who takes less damage for a while.  Its two spells
 //         are built with the EverQuest Taunt (SpellCombatSkills.cs)
-//   258   Rampage, 260 Warcry, 243 Escape (active; T1554): the converter gives their buttons one empty effect, which ShapeButtonSpell fills in as the spell
+//   258   Rampage, 260 Warcry, 243 Escape (active; T1554), 128 Mass Group Buff (T1555): the converter gives their buttons one empty effect, which ShapeButtonSpell fills in as the spell
 //         store loads.  Escape's forgetting and hiding come after its cast (HandleEscape), Warcry's shorter health from an event on each unit it is on
 // A toggle whose rank leaves effect is taken off by RefreshAAEffects.  Everything here runs on the player's own thread
 
@@ -74,6 +74,8 @@ namespace
     constexpr float RAMPAGE_RADIUS_IN_YARDS = 8.0f;
     constexpr int32 ESCAPE_DAMAGE_PERCENT = 30;
     constexpr int32 ESCAPE_DAMAGE_DURATION_IN_MS = 6000;
+    constexpr int32 MASS_GROUP_BUFF_POWER_PERCENT = 30;     // T1555: more damage and healing (absorbs: HandleMassGroupBuffAbsorb)
+    constexpr int32 MASS_GROUP_BUFF_DURATION_IN_MS = 20000;
     constexpr float WARCRY_RADIUS_IN_YARDS = 30.0f;         // EverQuest's 100 units
     struct WarcryRank
     {
@@ -146,7 +148,8 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
     uint16 aaID = 0;
     uint8 rank = 0;
     for (std::pair<uint16, uint8> const& button : { std::pair<uint16, uint8>(EQ_AA_RAMPAGE, 1), std::pair<uint16, uint8>(EQ_AA_ESCAPE, 1),
-        std::pair<uint16, uint8>(EQ_AA_WARCRY, 1), std::pair<uint16, uint8>(EQ_AA_WARCRY, 2), std::pair<uint16, uint8>(EQ_AA_WARCRY, 3) })
+        std::pair<uint16, uint8>(EQ_AA_WARCRY, 1), std::pair<uint16, uint8>(EQ_AA_WARCRY, 2), std::pair<uint16, uint8>(EQ_AA_WARCRY, 3),
+        std::pair<uint16, uint8>(EQ_AA_MASS_GROUP_BUFF, 1) })
         if (EverQuestAARank const* rankRow = Catalog.GetRank(button.first, button.second))
             if (rankRow->SpellID == spellInfo->Id)
             {
@@ -172,12 +175,14 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
         radius = FindRadius(RAMPAGE_RADIUS_IN_YARDS);
     else if (aaID == EQ_AA_ESCAPE)
         duration = FindDuration(ESCAPE_DAMAGE_DURATION_IN_MS);
+    else if (aaID == EQ_AA_MASS_GROUP_BUFF)
+        duration = FindDuration(MASS_GROUP_BUFF_DURATION_IN_MS);
     else
     {
         radius = FindRadius(WARCRY_RADIUS_IN_YARDS);
         duration = FindDuration(WARCRY_RANKS[rank - 1].FearImmunityInMS);
     }
-    if ((radius == nullptr && aaID != EQ_AA_ESCAPE) || (duration == nullptr && aaID != EQ_AA_RAMPAGE))
+    if ((radius == nullptr && aaID != EQ_AA_ESCAPE && aaID != EQ_AA_MASS_GROUP_BUFF) || (duration == nullptr && aaID != EQ_AA_RAMPAGE))
     {
         LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: SpellRadius.dbc or SpellDuration.dbc has no row for it, so spell {} does nothing", aaID, uint32(rank),
             spellInfo->Id);
@@ -204,6 +209,15 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
         SetAuraEffect(firstEffect, SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, ESCAPE_DAMAGE_PERCENT, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER, nullptr);
         spellInfo->DurationEntry = duration;
         Catalog.EscapeSpellID = spellInfo->Id;
+    }
+    else if (aaID == EQ_AA_MASS_GROUP_BUFF)
+    {
+        SetAuraEffect(firstEffect, SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, MASS_GROUP_BUFF_POWER_PERCENT, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER, nullptr);
+        SetAuraEffect(spellInfo->Effects[1], SPELL_AURA_MOD_HEALING_DONE_PERCENT, MASS_GROUP_BUFF_POWER_PERCENT, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER, nullptr);
+        // 1 while the next group buff is waited for, 0 after it
+        SetAuraEffect(spellInfo->Effects[EQ_AA_MASS_GROUP_BUFF_WAITING_EFFECT], SPELL_AURA_DUMMY, 1, 0, TARGET_UNIT_CASTER, nullptr);
+        spellInfo->DurationEntry = duration;
+        Catalog.MassGroupBuffSpellID = spellInfo->Id;
     }
     else
     {

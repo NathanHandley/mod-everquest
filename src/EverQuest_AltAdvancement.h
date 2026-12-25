@@ -28,6 +28,7 @@
 #include "EverQuest_Focus.h"
 #include "Optional.h"
 
+#include <list>
 #include <map>
 #include <set>
 #include <string>
@@ -45,6 +46,7 @@ class SpellInfo;
 enum WeaponAttackType : uint8;
 enum SpellCastResult : uint8;
 class Unit;
+class WorldObject;
 class WorldPacket;
 struct MWProgressionSummary;
 
@@ -72,6 +74,8 @@ struct MWProgressionSummary;
 #define EQ_AA_WARCRY                        260                         // this module fills in as the spell store loads
 #define EQ_AA_ESCAPE                        243
 #define EQ_AA_WARCRY_RANKS                  3
+#define EQ_AA_MASS_GROUP_BUFF_WAITING_EFFECT 2
+#define EQ_AA_MASS_GROUP_BUFF               128                         // T1555: the same, for a button that waits for the next group buff
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -257,6 +261,7 @@ struct EverQuestAACatalog
     uint32 RampageSpellID = 0;
     uint32 EscapeSpellID = 0;
     uint32 WarcrySpellIDs[EQ_AA_WARCRY_RANKS] = { };
+    uint32 MassGroupBuffSpellID = 0;    // T1555
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -331,6 +336,10 @@ public:
     uint32 RegenTicks = 0;                           // This login's ticks that gave something, and the last tick's gains (.eqaa script)
     int32 LastRegenHealth = 0;
     int32 LastRegenMana = 0;
+    // T1555, Mass Group Buff: the group buff being cast that reaches everyone and costs twice its mana (only compared, never followed, as an ended
+    // cast stays noted), and its spell.  Set and cleared together with the cost, so a wide buff is never a cheap one
+    Spell const* MassGroupBuffCast = nullptr;
+    uint32 MassGroupBuffCastSpellID = 0;
     // 34-A5 group C, this login (.eqaa script): Finishing Blows, Flurry rounds and their extra attacks, Dragon Punch knockbacks, superior Mends,
     // Feign Death cooldown cuts and the last one's cooldown and cut
     uint32 FinishingBlows = 0;
@@ -568,6 +577,15 @@ public:
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;
     // True when the unit is done with (its last Warcry's health is off, or runs as long as the aura), else the time until the next look
     bool UpdateWarcryHealth(Unit* unit, uint32& nextLookInMS) const;
+    // T1555, Mass Group Buff (EverQuest_AltAdvancementMassGroupBuff.cpp).  OnSpellCalcPowerCost: the next group buff costs twice its mana
+    void HandleMassGroupBuffCost(Spell const* spell, int32& powerCost);
+    // OnSpellAreaTargets: that buff also reaches every other player in its radius whom its caster may help
+    void AddMassGroupBuffTargets(Spell* spell, std::list<WorldObject*>& targets, uint8 effectIndex);
+    // OnSpellCast: that buff is out, so the one after it is an ordinary one again
+    void HandleMassGroupBuffCast(Player* player, Spell const* spell);
+    // OnAuraApply: the absorbs a player casts are 30 % bigger while the button's 20 seconds run (its damage and healing are the button spell's own auras)
+    void HandleMassGroupBuffAbsorb(Unit* unit, Aura* aura) const;
+    static bool IsMassGroupBuffSpell(SpellInfo const* spellInfo);
     // OnSpellCheckCast: an active-toggle spell cast while its aura is up turns it off, and Shadow Exchange needs a pet in reach.  True when refused (res set)
     bool HandleHandBuiltCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
     // OnSpellCast, after the cast went through: Shadow Exchange's swap, and Area Taunt's two spells

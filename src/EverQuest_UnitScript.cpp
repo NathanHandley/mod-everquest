@@ -352,6 +352,9 @@ public:
         // T1555: Enhanced Root's owner's roots hold against more damage
         EverQuestAA->HandleEnhancedRootAuraApply(unit, aura);
 
+        // T1555: absorbs cast under Mass Group Buff are bigger
+        EverQuestAA->HandleMassGroupBuffAbsorb(unit, aura);
+
         // ModFaction (Alliance line) auras landing on creatures grant the caster a temporary reputation bonus with the creature's faction
         if (unit->IsCreature() == true)
             EverQuest->HandleModFactionAuraApplyOnCreature(unit->ToCreature(), aura);

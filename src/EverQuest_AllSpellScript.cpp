@@ -90,8 +90,18 @@ public:
     {
         if (EverQuest->IsEnabled == false)
             return;
+        // T1555: first, so what the keystones do to a cost (paid with health, nothing at all) they do to the doubled one
+        EverQuestAA->HandleMassGroupBuffCost(spell, powerCost);
         EverQuestMeta->ModifyPowerCost(spell, powerCost);
         EverQuestMetaKeys::ModifyPowerCost(spell, powerCost);
+    }
+
+    // T1555: Mass Group Buff
+    void OnSpellAreaTargets(Spell* spell, std::list<WorldObject*>& targets, SpellEffIndex effIndex) override
+    {
+        if (EverQuest->IsEnabled == false)
+            return;
+        EverQuestAA->AddMassGroupBuffTargets(spell, targets, uint8(effIndex));
     }
 
     // T1314: Reckless Swings
@@ -620,6 +630,10 @@ public:
         // T1555: Improved Lay on Hands cuts that spell's reuse
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->ApplyAALayOnHandsReuse(caster->ToPlayer(), spellInfo);
+
+        // T1555: Mass Group Buff's one group buff is out
+        if (caster != nullptr && caster->IsPlayer() == true)
+            EverQuestAA->HandleMassGroupBuffCast(caster->ToPlayer(), spell);
 
         // T1392: a taunt puts the player's other classes' taunts on its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
