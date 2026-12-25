@@ -84,6 +84,7 @@ struct MWProgressionSummary;
 // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
 #define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
+#define EQ_AA_IMPROVED_FAMILIAR             155
 #define EQ_AA_FRENZIED_BURNOUT              167
 #define EQ_AA_ELEMENTAL_FORM_FIRE           168
 #define EQ_AA_ELEMENTAL_FORM_WATER          171
@@ -283,6 +284,7 @@ struct EverQuestAACatalog
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
     uint32 ShapedButtonCount = 0;
     std::vector<uint32> ElementalFormSpellIDs;
+    std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
     std::unordered_set<uint32> FixedDurationSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
@@ -600,6 +602,7 @@ public:
     void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
     void ResolveRepairedButtons();
     void HandleRepairedButtonCast(Player* player, uint32 spellID);
+    int32 GetButtonManaPerTick(Player const* player) const;
     uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;

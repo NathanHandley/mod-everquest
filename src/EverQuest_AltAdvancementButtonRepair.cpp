@@ -107,6 +107,7 @@ namespace
         std::vector<NewEffect> NewEffects;
         uint32 DurationInMS = 0;            // 0: as it is
         bool IsDurationFixed = false;       // Nothing makes it last longer (Spell Casting Reinforcement, a worn focus)
+        int32 ManaPerTickInHundredths = 0;  // Hundredths of a percent of maximum mana every 5 seconds while it is on
     };
 
     std::vector<ButtonShape> BuildButtonShapes()
@@ -164,6 +165,8 @@ namespace
         constexpr int32 OLD_FIRE_INTELLECT[] = { 10, 15, 20 };
         constexpr int32 OLD_FIRE_SPELL_HIT[] = { 1, 3, 5 };
         constexpr int32 FIRE_SPELL_DAMAGE[] = { 6, 11, 16 };
+        constexpr int32 OLD_WATER_MANA[] = { 6, 7, 10 };
+        constexpr int32 WATER_MANA_IN_HUNDREDTHS[] = { 20, 40, 60 };
         constexpr int32 OLD_EARTH_HEALTH[] = { 50, 100, 200 };
         constexpr int32 OLD_EARTH_STAMINA[] = { 10, 15, 20 };
         constexpr int32 EARTH_HEALTH[] = { 2, 4, 6 };
@@ -181,6 +184,12 @@ namespace
                     Keep(), // An extra, the damage shield: NewEffect() takes it out
                     SetToAura(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, FIRE_SPELL_DAMAGE[i], SPELL_SCHOOL_MASK_EVERY_MAGIC, TARGET_UNIT_CASTER) });
 
+            add(EQ_AA_ELEMENTAL_FORM_WATER, rank,
+                { FORM, { AURA, SPELL_AURA_WATER_BREATHING, 0, 0 }, { AURA, SPELL_AURA_PERIODIC_ENERGIZE, OLD_WATER_MANA[i], POWER_MANA } },
+                { Keep(),
+                    Keep() }) // An extra, breathing under water: NewEffect() takes it out
+                .ManaPerTickInHundredths = WATER_MANA_IN_HUNDREDTHS[i];
+
             add(EQ_AA_ELEMENTAL_FORM_EARTH, rank,
                 { FORM, { SPELL_EFFECT_HEAL, 0, OLD_EARTH_HEALTH[i], 0 }, { AURA, SPELL_AURA_230, OLD_EARTH_HEALTH[i], 0 },
                     { AURA, SPELL_AURA_MOD_STAT, OLD_EARTH_STAMINA[i], STAT_STAMINA } },
@@ -197,6 +206,15 @@ namespace
                     SetToAura(SPELL_AURA_MOD_INCREASE_SPEED, AIR_SPEED, 0, TARGET_UNIT_CASTER),
                     SetToAura(SPELL_AURA_MOD_RATING, AIR_DODGE_RATING[i], RATING_MASK_DODGE, TARGET_UNIT_CASTER) });
         }
+
+        // Improved Familiar.  Familiars share a stacking group in which the strongest of the same kind of effect wins.  Seeing the invisible is the only kind this one
+        // still has in common with the others, so there it is one point above their 1000: one familiar at a time, and this one replaces any other
+        add(EQ_AA_IMPROVED_FAMILIAR, 1,
+            { { AURA, SPELL_AURA_MOD_RESISTANCE, 25, 124 }, { AURA, SPELL_AURA_MOD_INVISIBILITY_DETECT, 1000, 0 }, { AURA, SPELL_AURA_MOD_STAT, 35, STAT_INTELLECT },
+                { AURA, SPELL_AURA_PERIODIC_ENERGIZE, 13, POWER_MANA } },
+            { SetToAura(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, 5, SPELL_SCHOOL_MASK_EVERY_MAGIC, TARGET_UNIT_CASTER),
+                SetToAura(SPELL_AURA_MOD_INVISIBILITY_DETECT, 1001, 0, TARGET_UNIT_CASTER) })
+            .ManaPerTickInHundredths = 20;
 
         return shapes;
     }
@@ -307,6 +325,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
     }
     if (shape->IsDurationFixed == true)
         Catalog.FixedDurationSpellIDs.insert(spellInfo->Id);
+    if (shape->ManaPerTickInHundredths != 0)
+        Catalog.ManaPerTickBySpellID[spellInfo->Id] = shape->ManaPerTickInHundredths;
 
     if (IsElementalForm(shape->AAID) == true)
         Catalog.ElementalFormSpellIDs.push_back(spellInfo->Id);
@@ -344,6 +364,16 @@ void EverQuestAAMod::HandleRepairedButtonCast(Player* player, uint32 spellID)
             if (auraSpellID != 0)
                 player->RemoveAurasDueToSpell(auraSpellID);
     }
+}
+
+// The regeneration tick (UpdateAAScriptsForPlayer): Elemental Form: Water and Improved Familiar, both when both are on
+int32 EverQuestAAMod::GetButtonManaPerTick(Player const* player) const
+{
+    int32 hundredths = 0;
+    for (auto const& manaPair : Catalog.ManaPerTickBySpellID)
+        if (player->HasAura(manaPair.first) == true)
+            hundredths += manaPair.second;
+    return hundredths;
 }
 
 // OnCalcMaxDuration: how much longer a player's spell lasts, in percent

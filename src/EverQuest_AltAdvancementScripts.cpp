@@ -325,7 +325,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
     if (Active == false || player == nullptr)
         return;
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    if (state->Loaded == false || state->ScriptValues.empty() == true)
+    if (state->Loaded == false)
     {
         state->RegenTimerMS = 0;
         return;
@@ -351,9 +351,11 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
     }
     auto manaIt = state->ScriptValues.find(SPA_SCRIPT_MANA_REGENERATION);
     uint32 maxMana = player->GetMaxPower(POWER_MANA);
-    if (manaIt != state->ScriptValues.end() && maxMana != 0 && player->GetPower(POWER_MANA) < maxMana)
+    // T1627: Elemental Form: Water and Improved Familiar come on top while they are on
+    int32 manaValue = (manaIt != state->ScriptValues.end() ? manaIt->second : 0) + GetButtonManaPerTick(player);
+    if (manaValue > 0 && maxMana != 0 && player->GetPower(POWER_MANA) < maxMana)
     {
-        manaGain = GetRegenerationGain(maxMana, manaIt->second);
+        manaGain = GetRegenerationGain(maxMana, manaValue);
         manaGain = std::min<int32>(manaGain, int32(maxMana - player->GetPower(POWER_MANA)));
         if (manaGain > 0)
             player->ModifyPower(POWER_MANA, manaGain);
