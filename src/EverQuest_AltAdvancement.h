@@ -611,7 +611,7 @@ public:
     bool HandleDireCharmCast(Player* player);
     // T1555, Pet Discipline (EverQuest_AltAdvancementPetHold.cpp)
     void HandlePetHold(Player* player);
-    void EndPetHold(Player* player);
+    void EndPetHold(Player* player, bool isLogout);
     bool IsDireCharmSpell(uint32 spellID) const // One of the charms, not the button
     {
         for (uint32 charmSpellID : Catalog.DireCharmSpellIDs)

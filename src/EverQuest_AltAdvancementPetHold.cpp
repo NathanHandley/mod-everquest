@@ -26,6 +26,7 @@
 #include "CharmInfo.h"
 #include "Chat.h"
 #include "Creature.h"
+#include "DatabaseEnv.h"
 #include "MWMetaPetKeys.h"
 #include "MWModuleGuardians.h"
 #include "Pet.h"
@@ -33,6 +34,7 @@
 #include "ScriptMgr.h"
 #include "WorldSession.h"
 
+#include <limits>
 #include <set>
 #include <vector>
 
@@ -141,29 +143,39 @@ void EverQuestAAMod::HandlePetHold(Player* player)
     chat.SendSysMessage(obeying.size() == 1 ? "Your pet holds until your next attack order." : "Your pets hold until your next attack order.");
 }
 
-// The next attack order, or the logout: whoever is still passive gets the stance from before
-void EverQuestAAMod::EndPetHold(Player* player)
+// The next attack order, or the logout: whoever is still passive gets the stance from before.  A pet that isn't there just now (its owner is mounted, or its
+// class is not seated) stays on the list for a later order; at the logout its saved stance is set instead, as the list ends there
+void EverQuestAAMod::EndPetHold(Player* player, bool isLogout)
 {
     if (Active == false)
         return;
-    EverQuestAAPlayerState* state = GetPlayerState(player);
-    if (state->HeldPetStances.empty() == true)
+    std::map<uint64, uint8>& heldPets = GetPlayerState(player)->HeldPetStances;
+    if (heldPets.empty() == true)
         return;
-    std::map<uint64, uint8> heldPets;
-    heldPets.swap(state->HeldPetStances);
     std::set<uint8> orderedWorlds;
     for (Creature* pet : GetOrderedPets(player))
     {
         auto heldIt = heldPets.find(GetHoldKey(pet));
-        if (heldIt == heldPets.end() || heldIt->second == REACT_PASSIVE)
+        if (heldIt == heldPets.end())
+            continue;
+        ReactStates const stance = ReactStates(heldIt->second);
+        heldPets.erase(heldIt);
+        if (stance == REACT_PASSIVE)
             continue;
         if (MWModuleGuardians::IsOwnedBy(pet, player) == true)
         {
             if (GetStance(pet) == REACT_PASSIVE && orderedWorlds.insert(MWModuleGuardians::GetWorld(pet)).second == true)
-                SetModulePetsStance(player, pet, ReactStates(heldIt->second));
+                SetModulePetsStance(player, pet, stance);
         }
         else if (pet->GetReactState() == REACT_PASSIVE)
-            pet->SetReactState(ReactStates(heldIt->second));
+            pet->SetReactState(stance);
     }
     SendPetBar(player);
+    if (isLogout == false)
+        return;
+    for (auto const& heldPair : heldPets)
+        if (heldPair.first <= std::numeric_limits<uint32>::max() && heldPair.second != REACT_PASSIVE) // A pet number.  A GUID's creature is never saved
+            CharacterDatabase.Execute("UPDATE character_pet SET Reactstate = {} WHERE id = {} AND owner = {} AND Reactstate = {}", uint32(heldPair.second), heldPair.first,
+                player->GetGUID().GetCounter(), uint32(REACT_PASSIVE));
+    heldPets.clear();
 }

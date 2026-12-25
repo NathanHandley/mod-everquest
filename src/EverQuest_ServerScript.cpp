@@ -239,7 +239,7 @@ static bool HandlePetActionPacketReceive(WorldSession* session, WorldPacket cons
         return false;
     // Before the order itself: the pets fight on with the stance they had.  Not when the core refuses the order (Meta's Focused Commander)
     if (MWMetaPetKeys::IgnoresCommands(player) == false)
-        EverQuestAA->EndPetHold(player);
+        EverQuestAA->EndPetHold(player, false);
     return true;
 }
 
