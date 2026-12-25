@@ -191,6 +191,49 @@ void EverQuestMod::ShadowStepPlayer(Player* player)
         player->NearTeleportTo(x, y, z, player->GetOrientation());
 }
 
+// T1555: the mana each pet's summon took, by pet number.  On the player, not on the pet, as a pet that goes away for a mount, a zone or another class's pet
+// comes back as a new object with its old number.  Gone at a logout
+struct EverQuestPetSummonManaState : public DataMap::Base
+{
+    std::map<uint32, int32> ManaByPetNumber;
+};
+
+void EverQuestMod::NotePetSummonMana(Player* player, Spell const* spell)
+{
+    if (player == nullptr || spell == nullptr)
+        return;
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    if (IsSpellAnEQSpell(spellInfo->Id) == false || spellInfo->HasEffect(SPELL_EFFECT_SUMMON_PET) == false)
+        return;
+
+    // Only mana really taken is noted.  Where the core takes none (Spell::TakePower: an item's cast, one that is triggered, .cheat power, and one paid with
+    // health), nothing is written and an older note stays: that mana was paid once, and Reclaim Energy gives each note back once
+    if (spellInfo->PowerType != POWER_MANA || spell->GetPowerCost() <= 0 || spell->m_CastItem != nullptr || spell->HasTriggeredCastFlag(TRIGGERED_IGNORE_POWER_AND_REAGENT_COST) == true
+        || spell->GetTriggeredByAuraSpellInfo() != nullptr || player->GetCommandStatus(CHEAT_POWER) == true || spell->GetMWHealthCost() != 0)
+        return;
+
+    Pet* pet = player->GetPetForSpell(spellInfo);
+    if (pet == nullptr)
+        pet = player->GetPet();
+    if (pet == nullptr || pet->GetCharmInfo() == nullptr)
+        return;
+    // By the creature, not by the pet's creating spell: a pet that was dead or dismissed comes back from its saved row, with its old number and with the spell
+    // that made it first, which for some pets is an item's
+    bool isPetOfSpell = false;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+        if (spellInfo->Effects[effectIndex].Effect == SPELL_EFFECT_SUMMON_PET && uint32(spellInfo->Effects[effectIndex].MiscValue) == pet->GetEntry())
+            isPetOfSpell = true;
+    if (isPetOfSpell == false)
+        return;
+
+    uint32 petNumber = pet->GetCharmInfo()->GetPetNumber();
+    std::map<uint32, int32>& manaByPetNumber = player->CustomData.GetDefault<EverQuestPetSummonManaState>(EQ_PLAYER_CUSTOMDATA_PETSUMMONMANA)->ManaByPetNumber;
+    manaByPetNumber[petNumber] = spell->GetPowerCost();
+    // The lowest other number goes first, never the pet just summoned (it may have an old, low one)
+    while (manaByPetNumber.size() > EQ_PET_SUMMON_MANA_MAX_PER_CHARACTER)
+        manaByPetNumber.erase(manaByPetNumber.begin()->first != petNumber ? manaByPetNumber.begin() : std::next(manaByPetNumber.begin()));
+}
+
 void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo)
 {
     // 24-P6: the pet the spell means, the casting class's own even when another class's pet is focused (GetPetForSpell; key 0: GetPet())
@@ -209,7 +252,9 @@ void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInf
     if (pet->GetCreatorGUID() != player->GetGUID())
         return;
 
-    // TAKP: the summon's mana cost, scaled by the pet's health and never more than 75%.  A familiar gives nothing back, though it still goes
+    // TAKP: the summon's mana cost, scaled by the pet's health and never more than 75%.  A familiar gives nothing back, though it still goes.
+    // T1555: of the mana really paid, so neither a summon made cheaper by a worn or AA mana cost focus nor one by an item gives back more than it took.  With
+    // none noted (an item's pet, or any pet from before the login) nothing comes back, though the pet still goes (Integrator, 2026-12-24)
     bool isFamiliar = GetPetDataForCreatureTemplateID(pet->GetEntry()).NamingType == EQ_PET_NAMING_TYPE_FAMILIAR;
     SpellInfo const* summonSpellInfo = sSpellMgr->GetSpellInfo(pet->GetUInt32Value(UNIT_CREATED_BY_SPELL));
     if (summonSpellInfo != nullptr && isFamiliar == false)
@@ -218,10 +263,19 @@ void EverQuestMod::ReclaimPetForPlayer(Player* player, SpellInfo const* spellInf
         uint32 maxReturnPercent = std::max<uint32>(EQ_RECLAIM_PET_MAX_MANA_RETURN_PERCENT,
             uint32(std::max<int32>(EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY), 0)));
         uint32 returnPercent = std::min<uint32>(uint32(pet->GetHealthPct()), maxReturnPercent);
-        int32 summonCost = summonSpellInfo->CalcPowerCost(player, summonSpellInfo->GetSchoolMask());
+        int32 summonCost = 0;
+        if (EverQuestPetSummonManaState* state = player->CustomData.Get<EverQuestPetSummonManaState>(EQ_PLAYER_CUSTOMDATA_PETSUMMONMANA))
+        {
+            auto manaIt = pet->GetCharmInfo() != nullptr ? state->ManaByPetNumber.find(pet->GetCharmInfo()->GetPetNumber()) : state->ManaByPetNumber.end();
+            if (manaIt != state->ManaByPetNumber.end())
+            {
+                summonCost = manaIt->second;
+                state->ManaByPetNumber.erase(manaIt);
+            }
+        }
         player->ModifyPower(POWER_MANA, summonCost * int32(returnPercent) / 100);
-        LOG_INFO(EQ_AA_LOG_CATEGORY, "Reclaim Energy: {} gets back {} mana: {}% of the summon's {} (cap {}%)", player->GetName(), summonCost * int32(returnPercent) / 100,
-            returnPercent, summonCost, maxReturnPercent);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "Reclaim Energy: {} gets back {} mana: {}% of the summon's {} ({}, cap {}%)", player->GetName(), summonCost * int32(returnPercent) / 100,
+            returnPercent, summonCost, summonCost > 0 ? "as paid" : "nothing known, nothing back", maxReturnPercent);
     }
     player->RemovePet(pet, PET_SAVE_AS_DELETED);
 }

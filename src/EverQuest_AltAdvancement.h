@@ -647,6 +647,8 @@ public:
 
 // 34-A5 group B: Improved Reclaim Energy (SPA 241), the most mana a Reclaim Energy gives back, % of the summon's cost; read by ReclaimPetForPlayer
 #define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
+// T1555: Acrobatics (SPA 228), % less damage from a fall; read by GetFallDamageAfterAcrobatics.  Several classes: each further one takes its share of what is left
+#define EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE 228
 // 34-A5 group D (Bard): SPA 260 per instrument type (base2), SPA 270 song range percent, SPA 272 song levels
 #define EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD 260
 #define EQ_AA_SPA_SCRIPT_SONG_RANGE 270

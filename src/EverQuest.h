@@ -651,6 +651,8 @@ enum EverQuestLossOfControlCategory
 #define EQ_PLAYER_CUSTOMDATA_CLIENTMOVESTATE        "EQClientMoveState"
 #define EQ_PLAYER_CUSTOMDATA_TRAP                   "EQTrap"
 #define EQ_PLAYER_CUSTOMDATA_TIMEDPORTTOKEN         "EQTimedPortToken"
+#define EQ_PLAYER_CUSTOMDATA_PETSUMMONMANA          "EQPetSummonMana"   // T1555 (EverQuestPetSummonManaState)
+#define EQ_PET_SUMMON_MANA_MAX_PER_CHARACTER        128     // Pets a character's summon mana is remembered for: more than there are EverQuest pet creatures, as a note thrown out means no refund
 #define EQ_TIMED_PORT_ARRIVAL_TOLERANCE_IN_YARDS    10.0f   // How far from a timed port's destination an arrival still counts as the port landing
 #define EQ_ITEM_ENCHANT_MEMORY_MAX_PER_CHARACTER    100     // Ceiling on enchantments one character can have owed back to them
 #define EQ_SLOTSHIFT_MAX_RING_SIZE                  16      // More versions than any slotshift ring has, so a bad ring in the data can't loop forever
@@ -3062,6 +3064,8 @@ public:
     bool HandleDestroySpellHit(Spell* spell, Unit* target);
     void ShadowStepPlayer(Player* player);
     void ReclaimPetForPlayer(Player* player, SpellInfo const* spellInfo);
+    // T1555: remembers the mana a pet summon really took, for Reclaim Energy (OnSpellCast, when the pet is out and the mana is paid)
+    void NotePetSummonMana(Player* player, Spell const* spell);
     void UpdateEQMountRulesForPlayer(Player* player);
     void LoadTrapData();
     void UpdateTrapsForPlayer(Player* player, uint32 diffInMS);
@@ -3101,7 +3105,7 @@ public:
     void HandleEQDoubleAttackOnSwing(Player* player, Unit* victim, WeaponAttackType attType, MeleeHitOutcome outcome);
     void UpdateCombatSkillsForPlayer(Player* player);
     void OnEQRiposte(Player* holder, Unit* attacker);
-    uint32 GetEQAcrobaticsYards(Player* player);
+    uint32 GetFallDamageAfterAcrobatics(Player* player, uint32 damage);
     void UpdateEQSafeFallAmountForPlayer(Player* player);
     void BuildCombatSkillPassiveLines(Player* player, std::vector<std::string>& lines);
     bool HandleCombatSkillOnCheckCast(Player* player, Spell* spell, bool strict, SpellCastResult& res);

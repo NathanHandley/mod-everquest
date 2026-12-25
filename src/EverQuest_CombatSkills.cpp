@@ -1019,15 +1019,17 @@ void EverQuestMod::OnEQRiposte(Player* holder, Unit* attacker)
     }
 }
 
-// Acrobatics (AA 283, D3827: 3/6/11 yards by rank) has no effect rows yet (34-A9 owes them), so it adds nothing
-uint32 EverQuestMod::GetEQAcrobaticsYards(Player* /*player*/)
+// Acrobatics (AA 283, T1555): the damage of a fall less its percent, as its text says (this replaces D3827's 3/6/11 yards).  The core asks after Safe Fall
+// has shortened the fall and before it limits the damage to the player's full health, so a fall far past that still kills
+uint32 EverQuestMod::GetFallDamageAfterAcrobatics(Player* player, uint32 damage)
 {
-    return 0;
+    uint32 percent = uint32(std::clamp<int32>(EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE), 0, 100));
+    return damage - uint32(uint64(damage) * percent / 100);
 }
 
 // Safe Fall (EQ skill 39, D3826-D3828): the passive's aura 144 amount, set just before the core reads the aura total at a fall (OnPlayerCanTakeFallDamage),
 // so it is right at every fall without a recalculation point (PLAN-38P E, deviation 2).  The class yards are value x CombatSkillSafeFallYardsPerPoint, less
-// any other safe fall (the Vah Shir racial's 20, or any), so the larger applies, not both; Acrobatics adds on top.  The amount changes only when it
+// any other safe fall (the Vah Shir racial's 20, or any), so the larger applies, not both.  The amount changes only when it
 // differs (Lane Core's M2: a landing with nothing changed sends no aura update)
 void EverQuestMod::UpdateEQSafeFallAmountForPlayer(Player* player)
 {
@@ -1049,10 +1051,9 @@ void EverQuestMod::UpdateEQSafeFallAmountForPlayer(Player* player)
     int32 otherYards = totalYards - safeFallEffect->GetAmount();
     uint16 value = GetEQSkillValue(player, EQ_SKILL_ID_SAFE_FALL);
     int32 classYards = value > 0 ? int32(std::lround(float(value) * ConfigSystemCombatSkillSafeFallYardsPerPoint)) : 0;
-    int32 acrobaticsYards = int32(GetEQAcrobaticsYards(player));
-    int32 amount = std::max<int32>(0, classYards - otherYards) + acrobaticsYards;
-    LOG_DEBUG("module.EverQuest", "EQCombatSkill SafeFall holder {} value {} class yards {} other {} acrobatics {} amount {} (was {})", player->GetGUID().GetCounter(), value,
-        classYards, otherYards, acrobaticsYards, amount, safeFallEffect->GetAmount());
+    int32 amount = std::max<int32>(0, classYards - otherYards);
+    LOG_DEBUG("module.EverQuest", "EQCombatSkill SafeFall holder {} value {} class yards {} other {} amount {} (was {})", player->GetGUID().GetCounter(), value,
+        classYards, otherYards, amount, safeFallEffect->GetAmount());
     if (safeFallEffect->GetAmount() != amount)
         safeFallEffect->ChangeAmount(amount);
 }
@@ -1109,8 +1110,8 @@ void EverQuestMod::BuildCombatSkillPassiveLines(Player* player, std::vector<std:
                     currentYards = auraEffect->GetAmount();
             }
             int32 classYards = value > 0 ? int32(std::lround(float(value) * ConfigSystemCombatSkillSafeFallYardsPerPoint)) : 0;
-            lines.push_back(fmt::format("{}, class yards {} ({} a point), other safe fall {}, acrobatics {}; aura amount now {} (set at the next fall), safe fall total {}",
-                head, classYards, ConfigSystemCombatSkillSafeFallYardsPerPoint, totalYards - currentYards, GetEQAcrobaticsYards(player), currentYards, totalYards));
+            lines.push_back(fmt::format("{}, class yards {} ({} a point), other safe fall {}, Acrobatics {}% less damage; aura amount now {} (set at the next fall), safe fall total {}",
+                head, classYards, ConfigSystemCombatSkillSafeFallYardsPerPoint, totalYards - currentYards, EverQuestAA->GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE), currentYards, totalYards));
         }
     }
 }

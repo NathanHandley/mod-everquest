@@ -593,8 +593,8 @@ void EverQuestAAMod::HandleEscape(Player* player)
 {
     if (player == nullptr || player->IsInWorld() == false || player->IsAlive() == false)
         return;
-    // The next swing would bring the player right back, and so would the next shot of a repeating one or a spell still being cast at a foe.  This runs before the
-    // core marks Escape's own cast as under way, so that one is passed over: interrupted here, it would end itself
+    // The next swing would bring the player right back, and so would the next shot of a repeating one or a spell still being cast at a foe.  Escape's own
+    // cast has already ended an ordinary cast and most channels; this adds Auto Shot and the channels that allow other actions.  Escape itself is passed over
     player->AttackStop();
     player->SendAttackSwingCancelAttack();
     for (CurrentSpellTypes spellType : { CURRENT_GENERIC_SPELL, CURRENT_AUTOREPEAT_SPELL, CURRENT_CHANNELED_SPELL })

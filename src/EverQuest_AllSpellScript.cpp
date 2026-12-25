@@ -678,6 +678,7 @@ public:
             if ((spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_DUMMY || (spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_APPLY_AURA && spellInfo->Effects[EFFECT_0].ApplyAuraName == SPELL_AURA_DUMMY))
                 && spellInfo->Effects[EFFECT_0].MiscValue == EQ_SPELLDUMMYTYPE_RECLAIMPET)
                 EverQuest->ReclaimPetForPlayer(player, spellInfo);
+            EverQuest->NotePetSummonMana(player, spell);
         }
 
         if (EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)

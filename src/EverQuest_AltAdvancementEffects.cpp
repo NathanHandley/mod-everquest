@@ -242,6 +242,14 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
                 scriptValues[effect.SPA] = std::max(scriptValues[effect.SPA], effect.Value);
                 continue;
             }
+            // T1555, Acrobatics: a second class takes its share of what is left (50 and 50 give 75), the cast time's rule from T1447, as two full
+            // ranks added up would end all falling damage.  Rounded down to a whole percent
+            if (effect.SPA == EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE)
+            {
+                int32 left = (100 - scriptValues[effect.SPA]) * (100 - std::clamp<int32>(effect.Value, 0, 100));
+                scriptValues[effect.SPA] = 100 - (left + 99) / 100;
+                continue;
+            }
             int64 sum = int64(scriptValues[effect.SPA]) + int64(effect.Value);
             scriptValues[effect.SPA] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
         }

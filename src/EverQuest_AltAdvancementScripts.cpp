@@ -58,6 +58,7 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
         case SPA_SCRIPT_HEALTH_REGENERATION:
         case SPA_SCRIPT_MANA_REGENERATION:
         case EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY:
+        case EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE: // T1555: Acrobatics
         case EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD:     // group D: Instrument Mastery, Singing Mastery (InstrumentValues)
         case EQ_AA_SPA_SCRIPT_SONG_RANGE:         // group D: Extended Notes
         case EQ_AA_SPA_SCRIPT_SONG_LEVELS:        // group D: Jam Fest
