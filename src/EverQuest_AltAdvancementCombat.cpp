@@ -327,7 +327,10 @@ void EverQuestAAMod::ApplyAALayOnHandsHeal(Unit* caster, Unit* target, uint32& h
 }
 
 // Its reuse (OnSpellCast, after the core started the cooldown): value seconds at most.  Every rank shares the reuse, so each one's is cut, and one that is
-// already shorter stays.  The shortened time is the one the core saves, so it also holds after a login
+// already shorter stays.  The shortened time is the one the core saves, so it also holds after a login.
+// The client started its own 20 minutes at the go just sent, and a change of a running reuse may not reach it there (probe p46b, T1246).  So it is told as the
+// core tells it Meta's times (Player::FlushMetaCooldownDeltas): the old one cleared, then the time left, and again for each rank the player knows, as the
+// explicit time locks one spell only
 void EverQuestAAMod::ApplyAALayOnHandsReuse(Player* player, SpellInfo const* spellInfo)
 {
     if (Active == false || player == nullptr || spellInfo == nullptr || IsLayOnHands(spellInfo) == false)
@@ -339,8 +342,16 @@ void EverQuestAAMod::ApplyAALayOnHandsReuse(Player* player, SpellInfo const* spe
     for (uint32 rankSpellID = sSpellMgr->GetFirstSpellInChain(spellInfo->Id); rankSpellID != 0; rankSpellID = sSpellMgr->GetNextSpellInChain(rankSpellID))
     {
         uint32 delay = player->GetSpellCooldownDelay(rankSpellID);
-        if (delay > mostMS)
-            player->ModifySpellCooldown(rankSpellID, -int32(delay - mostMS));
+        if (delay <= mostMS)
+            continue;
+        player->ModifySpellCooldown(rankSpellID, -int32(delay - mostMS));
+        if (player->HasSpell(rankSpellID) == false)
+            continue;
+        player->SendClearCooldown(rankSpellID, player);
+        WorldPacket cooldownPacket;
+        bool const wasCast = rankSpellID == spellInfo->Id;     // the clear also ends the global cooldown the cast started
+        player->BuildCooldownPacket(cooldownPacket, wasCast == true && spellInfo->StartRecoveryTime > 0 ? SPELL_COOLDOWN_FLAG_INCLUDE_GCD : SPELL_COOLDOWN_FLAG_NONE, rankSpellID, mostMS);
+        player->SendDirectMessage(&cooldownPacket);
     }
 }
 
