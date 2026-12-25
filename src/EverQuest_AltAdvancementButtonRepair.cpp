@@ -476,6 +476,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
     if (shape->AAID == EQ_AA_MANA_BURN || shape->AAID == EQ_AA_LIFE_BURN)
     {
         // They grow with the caster's mana or health already: no critical hit, no spell power, no talent, no worn focus
+        // Nor is either reflected: the hit would take the caster's own health, and kill with Life Burn
+        spellInfo->AttributesEx |= SPELL_ATTR1_NO_REFLECTION;
         spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
         spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
         spellData.DamageIsFixed = true;
