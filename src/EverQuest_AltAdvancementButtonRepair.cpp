@@ -278,7 +278,7 @@ namespace
             shape.IsDurationFixed = true;
         }
 
-        // Mana Burn and Life Burn keep their hit, whose amount HandleBurnCast sets at the cast.  Life Burn's damage over time goes
+        // Mana Burn and Life Burn keep their hit, whose amount HandleBurnDamage sets at the cast.  Life Burn's damage over time goes
         add(EQ_AA_MANA_BURN, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, OLD_BURN_DAMAGE, 0 } }, { Keep() });
         add(EQ_AA_LIFE_BURN, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, OLD_BURN_DAMAGE, 0 }, { AURA, SPELL_AURA_PERIODIC_DAMAGE, 825, 0 } }, { Keep() });
 
@@ -644,36 +644,37 @@ bool EverQuestAAMod::HandleBurnCheckCast(Player* player, Spell const* spell, Spe
     return true;
 }
 
-// OnSpellCast, before the hit is worked out.  Mana Burn takes all the mana and deals as much; Life Burn deals the health the caster has and leaves 20 % of
-// full health, or what there was if that is less.  A player or a player's pet loses 35 % of full health at most, before anything that lowers damage, and is
-// safe from both burns for a minute
-void EverQuestAAMod::HandleBurnCast(Player* player, Spell* spell)
+// OnSpellCheckCast, once nothing refuses the cast.  The core's last check comes right before the cost and the hit, so the damage is set here; OnSpellCast is only
+// called after the hit.  Mana Burn deals the caster's mana and Life Burn the caster's health; a player or a player's pet loses 35 % of full health at most, before
+// anything that lowers damage
+void EverQuestAAMod::HandleBurnDamage(Player* player, Spell* spell)
 {
-    if (Active == false || player == nullptr || spell == nullptr || spell->GetSpellInfo() == nullptr || IsBurnSpell(spell->GetSpellInfo()->Id) == false)
+    if (Active == false || spell->IsMWDryCheck() == true || IsBurnSpell(spell->GetSpellInfo()->Id) == false)
         return;
-    uint32 damage = 0;
-    if (spell->GetSpellInfo()->Id == Catalog.ManaBurnSpellID)
-    {
-        damage = player->GetPower(POWER_MANA);
-        player->SetPower(POWER_MANA, 0);
-    }
-    else
-    {
-        damage = player->GetHealth();
-        player->SetHealth(std::min<uint32>(damage, std::max<uint32>(player->CountPctFromMaxHealth(LIFE_BURN_HEALTH_LEFT_PERCENT), 1)));
-    }
-    uint32 const spent = damage;
+    uint32 damage = spell->GetSpellInfo()->Id == Catalog.ManaBurnSpellID ? player->GetPower(POWER_MANA) : player->GetHealth();
     Unit* target = spell->m_targets.GetUnitTarget();
     if (target != nullptr && target->IsControlledByPlayer() == true)
-    {
         damage = std::min<uint32>(damage, target->CountPctFromMaxHealth(BURN_PLAYER_HEALTH_PERCENT));
-        target->CustomData.GetDefault<BurnMarkState>(BURN_MARK_CUSTOMDATA)->EndsAtGameTimeMS = uint64(GameTime::GetGameTimeMS().count()) + BURN_PLAYER_MARK_IN_MS;
-    }
     damage = std::min<uint32>(damage, uint32(std::numeric_limits<int32>::max()));
     GetPlayerState(player)->BurnDamage = damage;
     spell->SetSpellValue(SPELLVALUE_BASE_POINT0, int32(damage));
-    LOG_DEBUG(EQ_AA_LOG_CATEGORY, "Burn {}: {} spends {} for {} damage to {}", spell->GetSpellInfo()->Id, player->GetName(), spent, damage,
-        target != nullptr ? target->GetGUID().ToString() : "nobody");
+}
+
+// OnSpellCast, after the hit.  Mana Burn takes all the mana; Life Burn leaves 20 % of full health, or what there is if that is less.  A player or a player's pet
+// is safe from both burns for a minute
+void EverQuestAAMod::HandleBurnCast(Player* player, Spell* spell)
+{
+    if (Active == false || spell == nullptr || spell->GetSpellInfo() == nullptr || IsBurnSpell(spell->GetSpellInfo()->Id) == false)
+        return;
+    if (Unit* target = spell->m_targets.GetUnitTarget())
+        if (target->IsControlledByPlayer() == true)
+            target->CustomData.GetDefault<BurnMarkState>(BURN_MARK_CUSTOMDATA)->EndsAtGameTimeMS = uint64(GameTime::GetGameTimeMS().count()) + BURN_PLAYER_MARK_IN_MS;
+    if (player->IsAlive() == false)
+        return;
+    if (spell->GetSpellInfo()->Id == Catalog.ManaBurnSpellID)
+        player->SetPower(POWER_MANA, 0);
+    else
+        player->SetHealth(std::min<uint32>(player->GetHealth(), std::max<uint32>(player->CountPctFromMaxHealth(LIFE_BURN_HEALTH_LEFT_PERCENT), 1)));
 }
 
 // What the target has on it can lower a burn's damage, but never raise it

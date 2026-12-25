@@ -255,6 +255,10 @@ public:
             res = SPELL_FAILED_HIGHLEVEL;
         else if (EverQuest->IsSpellBlockedOnRaidBossTarget(spell->GetSpellInfo()->Id, target, casterUnit) == true)
             res = SPELL_FAILED_IMMUNE;
+
+        // T1627: Mana Burn and Life Burn set their damage, once nothing refuses them
+        if (res == SPELL_CAST_OK && spell->GetCaster()->IsPlayer() == true)
+            EverQuestAA->HandleBurnDamage(spell->GetCaster()->ToPlayer(), spell);
     }
 
     void OnScaleAuraUnitAdd(Spell* spell, Unit* target, uint32 effectMask, bool /*checkIfValid*/, bool /*implicit*/, uint32 /*auraScaleMask*/, TargetInfo& targetInfo) override
@@ -647,7 +651,7 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);
 
-        // T1627: Mana Burn and Life Burn take their cost and set their damage
+        // T1627: Mana Burn and Life Burn take their cost
         if (caster != nullptr && caster->IsPlayer() == true)
             EverQuestAA->HandleBurnCast(caster->ToPlayer(), spell);
 

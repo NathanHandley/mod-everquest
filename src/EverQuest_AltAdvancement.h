@@ -400,7 +400,7 @@ public:
     uint32 LastFeignCooldownMS = 0;
     uint32 LastFeignCooldownCutMS = 0;
     uint32 BandageDamageKept = 0;                    // damage events a bandage (its aura or channel) outlasted through Bandage Wound
-    uint32 BurnDamage = 0;                           // T1627: what the last Mana Burn or Life Burn deals at most (HandleBurnCast)
+    uint32 BurnDamage = 0;                           // T1627: what the last Mana Burn or Life Burn deals at most (HandleBurnDamage)
     uint32 FirstAidTicks = 0;                        // 34-A5 group E: bandage heal ticks this player's First Aid raised, and the last one's heal
     uint32 LastFirstAidHealBefore = 0;               // before and after
     uint32 LastFirstAidHealAfter = 0;
@@ -627,10 +627,11 @@ public:
     void ResolveRepairedButtons();
     void HandleRepairedButtonCast(Player* player, uint32 spellID);
     bool HandleRepairedButtonCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const;
-    // Mana Burn and Life Burn: refused on a target one of them hit within the last minute; the cost and the damage as the cast goes off (OnSpellCast); and
+    // Mana Burn and Life Burn: refused on a target one of them hit within the last minute; the damage at the cast's last check (OnSpellCheckCast), the cost after the hit (OnSpellCast); and
     // nothing on the target makes the damage more than that (ModifySpellDamageTaken)
     bool IsBurnSpell(uint32 spellID) const;
     bool HandleBurnCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const;
+    void HandleBurnDamage(Player* player, Spell* spell);
     void HandleBurnCast(Player* player, Spell* spell);
     void ApplyBurnDamageLimit(Unit* attacker, int32& damage, SpellInfo const* spellInfo);
     // Turn Undead, Turn Summoned, Dead Mesmerization, Fearstorm
