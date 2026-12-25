@@ -74,6 +74,7 @@
 #include "World.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 #include <algorithm>
 #include <chrono>
@@ -768,6 +769,10 @@ void EverQuestMod::SendMentorshipStateToPlayer(Player* player)
 {
     if (player == nullptr || player->GetSession() == nullptr)
         return;
+
+    // T1536: the ability page too.  Every start, end and borrowed level of a mentorship comes here, for each side, after its role has changed: an anchor's
+    // bar never reports the LevelCap, and the borrowed level moves without a level change the page would hear of
+    EverQuestAA->MarkAAStateChanged(player);
 
     EverQuestMentorshipState state;
     bool haveState = false;
