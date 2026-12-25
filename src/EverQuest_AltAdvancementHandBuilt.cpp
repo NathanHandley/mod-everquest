@@ -25,7 +25,7 @@
 //   259   Area Taunt (active-script, one of TAKP's own; T1308): taunts every enemy near the player, who takes less damage for a while.  Its two spells
 //         are built with the EverQuest Taunt (SpellCombatSkills.cs)
 //   258   Rampage, 260 Warcry, 243 Escape (active; T1554), 128 Mass Group Buff (T1555): the converter gives their buttons one empty effect, which ShapeButtonSpell fills in as the spell
-//         store loads.  Escape's forgetting and hiding come after its cast (HandleEscape), Warcry's shorter health from an event on each unit it is on
+//         store loads.  145 Dire Charm has a file of its own.  Escape's forgetting and hiding come after its cast (HandleEscape), Warcry's shorter health from an event on each unit it is on
 // A toggle whose rank leaves effect is taken off by RefreshAAEffects.  Everything here runs on the player's own thread
 
 #include "EverQuest_AltAdvancement.h"
@@ -329,6 +329,11 @@ void EverQuestAAMod::ResolveHandBuiltSpells()
         Catalog.SpellFindings.push_back(fmt::format("ability {}: Ranger's Reflex, spell {} (AAHandBuiltRangerReflexSpellId), is not in the spell store",
             EQ_AA_HAND_BUILT_RANGERS_FOCUS, HandBuiltRangersReflexSpellID));
 
+    // T1555: Dire Charm needs the three charms it casts, and MarkUnhandledAbilities can't know them either
+    auto charmIt = Catalog.Abilities.find(EQ_AA_DIRE_CHARM);
+    if (charmIt != Catalog.Abilities.end() && ResolveDireCharmSpells() == false)
+        WithholdHandBuiltAbility(charmIt->second);
+
     // T1308: Area Taunt needs both its spells.  MarkUnhandledAbilities could only ask whether their ids are set, as the spell store is loaded after it
     auto tauntIt = Catalog.Abilities.find(EQ_AA_AREA_TAUNT);
     EverQuestAARank const* tauntRank = Catalog.GetRank(EQ_AA_AREA_TAUNT, 1);
@@ -343,19 +348,21 @@ void EverQuestAAMod::ResolveHandBuiltSpells()
     {
         LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Area Taunt ({}) is not yet available, as the spell store lacks one of its spells (systemconfigs CombatSkillAreaTauntSpellID {}, CombatSkillAreaTauntGuardSpellID {})",
             EQ_AA_AREA_TAUNT, AreaTauntSpellID, AreaTauntGuardSpellID);
-        // As MarkUnhandledAbilities leaves an ability nothing handles
-        EverQuestAAAbility& ability = tauntIt->second;
-        if (ability.NotYetAvailable == false)
-        {
-            ability.NotYetAvailable = true;
-            --Catalog.ScriptHandledCount;
-            ++Catalog.ScriptUnhandledCount;
-            if (EverQuest->ConfigAASellUnhandledScripts == false && ability.Live == true)
-            {
-                ability.Live = false;
-                ++Catalog.ScriptWithheldCount;
-            }
-        }
+        WithholdHandBuiltAbility(tauntIt->second);
+    }
+}
+
+void EverQuestAAMod::WithholdHandBuiltAbility(EverQuestAAAbility& ability)
+{
+    if (ability.NotYetAvailable == true)
+        return;
+    ability.NotYetAvailable = true;
+    --Catalog.ScriptHandledCount;
+    ++Catalog.ScriptUnhandledCount;
+    if (EverQuest->ConfigAASellUnhandledScripts == false && ability.Live == true)
+    {
+        ability.Live = false;
+        ++Catalog.ScriptWithheldCount;
     }
 }
 
@@ -401,6 +408,9 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
         }
         return false;
     }
+
+    if (Catalog.DireCharmButtonSpellID != 0 && spellID == Catalog.DireCharmButtonSpellID)
+        return HandleDireCharmCheckCast(player, spell, res);
 
     if (Catalog.ShadowExchangeSpellID != 0 && spellID == Catalog.ShadowExchangeSpellID)
     {
@@ -551,32 +561,35 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
     }
 }
 
-void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
+bool EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
     if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID &&
-        spellID != Catalog.EscapeSpellID))
-        return;
+        spellID != Catalog.EscapeSpellID && spellID != Catalog.DireCharmButtonSpellID))
+        return true;
     if (IsAASpellGranted(player, spellID) == false)
-        return;
+        return true;
 
     // T1308, Area Taunt: the player is guarded before the enemies turn, and with no enemy near too.  Both are triggered, so neither waits for a global cooldown
     if (spellID == Catalog.AreaTauntButtonSpellID)
     {
         player->CastSpell(player, AreaTauntGuardSpellID, true);
         player->CastSpell(player, AreaTauntSpellID, true);
-        return;
+        return true;
     }
+
+    if (spellID == Catalog.DireCharmButtonSpellID)
+        return HandleDireCharmCast(player);
 
     if (spellID == Catalog.EscapeSpellID)
     {
         HandleEscape(player);
-        return;
+        return true;
     }
 
     bool isOutOfRange = false;
     Unit* pet = GetShadowExchangePet(player, isOutOfRange);
     if (pet == nullptr)
-        return;
+        return true;
 
     // Both positions are read before anything moves
     float playerX = player->GetPositionX();
@@ -592,13 +605,14 @@ void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
     // pet is found again after it.  Effects moved without a swap is the right outcome then: the pet did take them
     MoveEnemyAurasToPet(player, pet);
     if (player->IsInWorld() == false || player->IsAlive() == false || GetShadowExchangePet(player, isOutOfRange) != pet)
-        return;
+        return true;
     player->MoveModuleEnemyEffectsToPet(pet);   // What the other worlds' modules keep outside the core's auras (36-X10, 36-X11)
     if (player->IsInWorld() == false || player->IsAlive() == false || GetShadowExchangePet(player, isOutOfRange) != pet)
-        return;
+        return true;
 
     pet->NearTeleportTo(playerX, playerY, playerZ, playerOrientation);
     player->NearTeleportTo(petX, petY, petZ, petOrientation);
+    return true;
 }
 
 // T1554, Escape: every creature forgets the player, in a dungeon too, and a player who is out of combat then is hidden.  Only the player: pets, henchmen and the

@@ -639,12 +639,13 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);
 
-        // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet
+        // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet.  T1555: a Dire Charm that did not take hold costs no reuse time
+        bool startsReuse = true;
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
-            EverQuestAA->HandleHandBuiltCast(caster->ToPlayer(), spellInfo->Id);
+            startsReuse = EverQuestAA->HandleHandBuiltCast(caster->ToPlayer(), spellInfo->Id);
 
         // Research 34 (34-A3 C4, D1631, 13.L10): an EverQuest AA spell the module granted gets the catalog's reuse as its cooldown
-        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+        if (startsReuse == true && caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->ApplyAASpellReuse(caster->ToPlayer(), spellInfo->Id);
 
         // The secondary class change cast running its full time is seen by the core's class switch engine itself (Spell::cast, stage 3a-2)

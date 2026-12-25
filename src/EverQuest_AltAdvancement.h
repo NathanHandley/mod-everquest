@@ -76,6 +76,8 @@ struct MWProgressionSummary;
 #define EQ_AA_WARCRY_RANKS                  3
 #define EQ_AA_MASS_GROUP_BUFF_WAITING_EFFECT 2
 #define EQ_AA_MASS_GROUP_BUFF               128                         // T1555: the same, for a button that waits for the next group buff
+#define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
+#define EQ_AA_DIRE_CHARM_CLASSES            3
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -262,6 +264,11 @@ struct EverQuestAACatalog
     uint32 EscapeSpellID = 0;
     uint32 WarcrySpellIDs[EQ_AA_WARCRY_RANKS] = { };
     uint32 MassGroupBuffSpellID = 0;    // T1555
+    // T1555, Dire Charm: its button (0: no such rank, or a charm is missing), the charms of Enchanter, Druid and Necromancer, and EverQuest's rare creatures
+    uint32 DireCharmButtonSpellID = 0;
+    uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
+    std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
+    std::unordered_set<uint32> DireCharmBossCreatureTemplateIDs;    // Paragon City's
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -566,7 +573,7 @@ public:
     // An active-script ability this module handles without an effect row (MarkUnhandledAbilities)
     bool IsHandBuiltScriptHandled(uint16 aaID) const
     {
-        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
+        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || aaID == EQ_AA_DIRE_CHARM || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
     }
     // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
     bool IsHandBuiltExemptSpell(uint32 spellID) const;
@@ -586,10 +593,28 @@ public:
     // OnAuraApply: the absorbs a player casts are 30 % bigger while the button's 20 seconds run (its damage and healing are the button spell's own auras)
     void HandleMassGroupBuffAbsorb(Unit* unit, Aura* aura) const;
     static bool IsMassGroupBuffSpell(SpellInfo const* spellInfo);
+    // T1555, Dire Charm (EverQuest_AltAdvancementDireCharm.cpp)
+    bool ResolveDireCharmSpells();
+    void LoadDireCharmRareCreatures();
+    void LoadDireCharmBossCreatures();
+    std::string GetDireCharmRefusal(Creature* creature) const;
+    uint32 GetDireCharmSpell(Player* player, SpellCastResult& res, std::string& refusal);
+    bool HandleDireCharmCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
+    bool HandleDireCharmCast(Player* player);
+    bool IsDireCharmSpell(uint32 spellID) const // One of the charms, not the button
+    {
+        for (uint32 charmSpellID : Catalog.DireCharmSpellIDs)
+            if (charmSpellID != 0 && charmSpellID == spellID)
+                return true;
+        return false;
+    }
+    // ResolveHandBuiltSpells: an ability whose spells the world lacks, as MarkUnhandledAbilities leaves one nothing handles
+    void WithholdHandBuiltAbility(EverQuestAAAbility& ability);
     // OnSpellCheckCast: an active-toggle spell cast while its aura is up turns it off, and Shadow Exchange needs a pet in reach.  True when refused (res set)
     bool HandleHandBuiltCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
-    // OnSpellCast, after the cast went through: Shadow Exchange's swap, and Area Taunt's two spells
-    void HandleHandBuiltCast(Player* player, uint32 spellID);
+    // OnSpellCast, after the cast went through: Shadow Exchange's swap, Area Taunt's two spells, and Dire Charm's charm.  False: the button did nothing,
+    // so its reuse time must not start
+    bool HandleHandBuiltCast(Player* player, uint32 spellID);
     // OnAuraRemove by the player's own cancel (a right click): Ranger's Focus turns off as by a recast
     void HandleHandBuiltAuraCancel(Player* player, uint32 spellID);
     void HandleRangersFocusIgnoreMinRange(Spell const* spell, bool& ignoreMinRange) const;

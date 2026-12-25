@@ -20,7 +20,10 @@
 #include "SpellScript.h"
 #include "Unit.h"
 
+#include "Creature.h"
+#include "CreatureAI.h"
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -43,8 +46,26 @@ class EverQuest_CharmAuraScript: public AuraScript
             caster->GetCombatManager().RevalidateCombat();
     }
 
+    // T1555, Dire Charm: a creature that is let go far from its place and fights nobody (its charmer died, or let it go) walks back to it.  One that fights
+    // goes home when the fight ends, as always.  A moment later, as the core gives it back its own AI first
+    void HandleAfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (EverQuest->IsEnabled == false || EverQuestAA->IsDireCharmSpell(GetId()) == false)
+            return;
+        Creature* creature = GetTarget() != nullptr ? GetTarget()->ToCreature() : nullptr;
+        if (creature == nullptr || creature->IsInWorld() == false || creature->IsAlive() == false)
+            return;
+        creature->m_Events.AddEventAtOffset([creature]()
+        {
+            if (creature->IsInWorld() == true && creature->IsAlive() == true && creature->IsCharmed() == false && creature->IsInCombat() == false
+                && creature->IsInEvadeMode() == false && creature->AI() != nullptr)
+                creature->AI()->EnterEvadeMode();
+        }, 1s);
+    }
+
     void Register() override
     {
+        AfterEffectRemove += AuraEffectRemoveFn(EverQuest_CharmAuraScript::HandleAfterRemove, EFFECT_FIRST_FOUND, SPELL_AURA_MOD_CHARM, AURA_EFFECT_HANDLE_REAL);
         AfterEffectApply += AuraEffectApplyFn(EverQuest_CharmAuraScript::HandleAfterApply, EFFECT_FIRST_FOUND, SPELL_AURA_MOD_CHARM, AURA_EFFECT_HANDLE_REAL);
     }
 };
