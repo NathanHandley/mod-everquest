@@ -593,9 +593,14 @@ void EverQuestAAMod::HandleEscape(Player* player)
 {
     if (player == nullptr || player->IsInWorld() == false || player->IsAlive() == false)
         return;
-    // The next swing would bring the player right back
+    // The next swing would bring the player right back, and so would the next shot of a repeating one or a spell still being cast at a foe.  This runs before the
+    // core marks Escape's own cast as under way, so that one is passed over: interrupted here, it would end itself
     player->AttackStop();
     player->SendAttackSwingCancelAttack();
+    for (CurrentSpellTypes spellType : { CURRENT_GENERIC_SPELL, CURRENT_AUTOREPEAT_SPELL, CURRENT_CHANNELED_SPELL })
+        if (Spell const* spell = player->GetCurrentSpell(spellType))
+            if (spell->GetSpellInfo()->Id != Catalog.EscapeSpellID && (spellType == CURRENT_AUTOREPEAT_SPELL || spell->GetSpellInfo()->IsPositive() == false))
+                player->InterruptSpell(spellType);
 
     // Looked up again each time: a creature that goes home ends other fights too
     std::vector<ObjectGuid> foeGUIDs;

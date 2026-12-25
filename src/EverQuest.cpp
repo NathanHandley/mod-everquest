@@ -438,7 +438,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigAABonusSharePercent = std::min<uint32>(sConfigMgr->GetOption<uint32>("EverQuest.AA.BonusSharePercent", 100), 100);   // 0 to 100
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
     ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
-    ConfigAANotForSale = sConfigMgr->GetOption<std::string>("EverQuest.AA.NotForSale", "");
+    ConfigAANotForSale = sConfigMgr->GetOption<std::string>("EverQuest.AA.NotForSale", "128 145 186 187");
     ConfigAASellUnhandledScripts = sConfigMgr->GetOption<bool>("EverQuest.AA.SellUnhandledScripts", true);
     ConfigAAButtonEffectsEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ButtonEffectsEnable", true);
 
