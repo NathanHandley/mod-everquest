@@ -150,6 +150,11 @@ namespace
             shape.IsDurationFixed = true;
         }
 
+        // Divine Resurrection: full health and mana for the raised player, 40 % of maximum mana for the caster
+        add(EQ_AA_DIVINE_RESURRECTION, 1,
+            { { SPELL_EFFECT_RESURRECT_NEW, 0, 2200, 0 } },
+            { SetTo(SPELL_EFFECT_RESURRECT, 100, 0, Targets(0)), SetTo(SPELL_EFFECT_ENERGIZE_PCT, 40, POWER_MANA, TARGET_UNIT_CASTER) });
+
         return shapes;
     }
 
@@ -255,6 +260,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
     if (shape->IsDurationFixed == true)
         Catalog.FixedDurationSpellIDs.insert(spellInfo->Id);
 
+    if (shape->AAID == EQ_AA_DIVINE_RESURRECTION)
+        spellInfo->AttributesEx4 |= SPELL_ATTR4_NOT_IN_ARENA_OR_RATED_BATTLEGROUND;    // As Rebirth
     spellInfo->_InitializeExplicitTargetMask();
     ++Catalog.ShapedButtonCount;
 

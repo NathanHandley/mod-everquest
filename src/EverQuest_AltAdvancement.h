@@ -82,6 +82,7 @@ struct MWProgressionSummary;
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
 // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
+#define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
 #define EQ_AA_FRENZIED_BURNOUT              167
 #define EQ_AA_PARAGON_OF_SPIRIT             291
