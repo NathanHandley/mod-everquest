@@ -29,10 +29,12 @@
 #include "Log.h"
 #include "Player.h"
 #include "Spell.h"
+#include "SpellAuraEffects.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace
 {
@@ -59,6 +61,7 @@ bool EverQuestAAMod::IsScriptSPAHandled(uint16 spa)
         case SPA_SCRIPT_MANA_REGENERATION:
         case EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY:
         case EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE: // T1555: Acrobatics
+        case EQ_AA_SPA_SCRIPT_ROOT_BREAK_CHANCE:  // T1555: Enhanced Root
         case EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD:     // group D: Instrument Mastery, Singing Mastery (InstrumentValues)
         case EQ_AA_SPA_SCRIPT_SONG_RANGE:         // group D: Extended Notes
         case EQ_AA_SPA_SCRIPT_SONG_LEVELS:        // group D: Jam Fest
@@ -150,6 +153,37 @@ int32 EverQuestAAMod::GetPlayerScriptValue(Player* player, uint16 spa)
         return 0;
     auto valueIt = state->ScriptValues.find(spa);
     return valueIt != state->ScriptValues.end() ? valueIt->second : 0;
+}
+
+// T1555: Enhanced Root.  EverQuest rolls for each hit whether it frees the rooted creature (50 % less often with the ability).  Here nothing is rolled: the
+// core gives a root an amount by its caster's level, every damage the creature takes is taken off it, and at 0 the root breaks.  So value % less often
+// is an amount of 100 / (100 - value).  All of the owner's EverQuest roots count, whichever of their classes casts them; other games' roots don't, nor
+// does a root on a player or on a player's pet
+void EverQuestAAMod::HandleEnhancedRootAuraApply(Unit* unit, Aura* aura)
+{
+    if (Active == false || unit == nullptr || aura == nullptr || aura->IsRemoved() == true || aura->GetType() != UNIT_AURA_TYPE)
+        return;
+    // (the core gives an amount only to roots that damage can break)
+    SpellInfo const* spellInfo = aura->GetSpellInfo();
+    if (spellInfo->HasAura(SPELL_AURA_MOD_ROOT) == false || spellInfo->ProcFlags == 0 || EverQuest->IsSpellAnEQSpell(spellInfo->Id) == false)
+        return;
+    if (unit->IsCreature() == false || unit->IsControlledByPlayer() == true)
+        return;
+    Unit* caster = aura->GetCaster();
+    int32 const lessOften = std::min<int32>(GetPlayerScriptValue(caster != nullptr ? caster->ToPlayer() : nullptr, EQ_AA_SPA_SCRIPT_ROOT_BREAK_CHANCE), 90);
+    if (lessOften <= 0)
+        return;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        AuraEffect* effect = aura->GetEffect(effectIndex);
+        if (effect == nullptr || effect->GetAuraType() != SPELL_AURA_MOD_ROOT)
+            continue;
+        // The full amount asked anew, so no amount is ever raised twice
+        int32 const natural = effect->CalculateAmount(caster);
+        if (natural > 0)
+            effect->SetAmount(int32(std::min<int64>(int64(natural) * 100 / (100 - lessOften), std::numeric_limits<int32>::max())));
+        LOG_DEBUG(EQ_AA_LOG_CATEGORY, "Enhanced Root: {}'s {} on {} holds {} damage, {} without", caster->GetName(), spellInfo->Id, unit->GetName(), effect->GetAmount(), natural);
+    }
 }
 
 // Group D: Instrument Mastery counts only while an instrument that plays the song is played (EQ's GetInstrumentMod adds the AA to the
@@ -334,7 +368,7 @@ void EverQuestAAMod::UpdateAAScriptsForPlayer(Player* player, uint32 diff)
 
 void EverQuestAAMod::BuildScriptLines(Player* player, std::vector<std::string>& lines)
 {
-    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269, 38-P: 177 224 225",
+    lines.push_back(fmt::format("Script abilities (34-A5): catalog {} handled, {} not yet available ({}); handled SPAs: 0 (health regeneration), 15 (mana regeneration), 241 (Improved Reclaim Energy), 244 (Enhanced Root), group C: 226 253 227 275 278 279 282 288 301 440, group D: 260 (per instrument type) 270 272, group E: 269, 38-P: 177 224 225",
         Catalog.ScriptHandledCount, Catalog.ScriptUnhandledCount,
         EverQuest->ConfigAASellUnhandledScripts == true ? std::string("still sold: EverQuest.AA.SellUnhandledScripts 1")
             : fmt::format("{} withheld: EverQuest.AA.SellUnhandledScripts 0", Catalog.ScriptWithheldCount)));

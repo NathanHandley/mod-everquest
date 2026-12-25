@@ -593,6 +593,8 @@ public:
     static bool IsSpellAHealForModifierCarrier(SpellInfo const* spellInfo);
     // The player's script value of a handled SPA (the sum over the ranks in effect), 0 while AA is off or the state is not loaded
     int32 GetPlayerScriptValue(Player* player, uint16 spa);
+    // T1555: OnAuraApply (a new and a renewed aura): Enhanced Root.  A root breaks once it has taken its amount of damage, so half the chance is twice the amount
+    void HandleEnhancedRootAuraApply(Unit* unit, Aura* aura);
     // 34-A5 group D: the player's SPA 260 value for one instrument type (EQ_AA_INSTRUMENT_TYPE_*), 0 while AA is off or the state is not loaded
     int32 GetPlayerInstrumentValue(Player* player, int32 instrumentType);
     // 34-A5 group D (Bard).  Each reads the caster's AA only for a player, and the song ones only for a bard song or what its pulses cast:
@@ -656,6 +658,8 @@ public:
 #define EQ_AA_SPA_SCRIPT_IMPROVED_RECLAIM_ENERGY 241
 // T1555: Acrobatics (SPA 228), % less damage from a fall; read by GetFallDamageAfterAcrobatics.  Several classes: each further one takes its share of what is left
 #define EQ_AA_SPA_SCRIPT_REDUCE_FALL_DAMAGE 228
+// T1555: Enhanced Root (SPA 244): the roots its owner casts on creatures hold against more damage before they break; read by HandleEnhancedRootAuraApply
+#define EQ_AA_SPA_SCRIPT_ROOT_BREAK_CHANCE 244
 // 34-A5 group D (Bard): SPA 260 per instrument type (base2), SPA 270 song range percent, SPA 272 song levels
 #define EQ_AA_SPA_SCRIPT_INSTRUMENT_MOD 260
 #define EQ_AA_SPA_SCRIPT_SONG_RANGE 270

@@ -349,6 +349,9 @@ public:
         // T1554: Warcry's extra health ends before its fear immunity
         EverQuestAA->HandleWarcryAuraApply(unit, aura);
 
+        // T1555: Enhanced Root's owner's roots hold against more damage
+        EverQuestAA->HandleEnhancedRootAuraApply(unit, aura);
+
         // ModFaction (Alliance line) auras landing on creatures grant the caster a temporary reputation bonus with the creature's faction
         if (unit->IsCreature() == true)
             EverQuest->HandleModFactionAuraApplyOnCreature(unit->ToCreature(), aura);
