@@ -647,6 +647,10 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);
 
+        // T1627: Mana Burn and Life Burn take their cost and set their damage
+        if (caster != nullptr && caster->IsPlayer() == true)
+            EverQuestAA->HandleBurnCast(caster->ToPlayer(), spell);
+
         // Research 36-X6: the EverQuest AA Shadow Exchange trades places with the pet.  T1555: a Dire Charm that did not take hold costs no reuse time
         bool startsReuse = true;
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)

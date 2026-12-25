@@ -802,6 +802,9 @@ public:
                 damage = int32(std::round(float(damage) * creatureSpellDamageMultiplier));
         }
 
+        // T1627: Mana Burn and Life Burn
+        EverQuestAA->ApplyBurnDamageLimit(attacker, damage, spellInfo);
+
         // A life-for-mana spell takes exactly what its tooltip says off its caster, so none of the adds below may touch it
         if (EverQuest->IsSpellDamageFixed(spellInfo->Id) == true)
             return;

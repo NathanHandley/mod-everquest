@@ -86,7 +86,9 @@ struct MWProgressionSummary;
 #define EQ_AA_SPELL_CASTING_REINFORCEMENT_MASTERY 266
 #define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
+#define EQ_AA_TURN_UNDEAD                   133
 #define EQ_AA_CANNIBALIZATION               146
+#define EQ_AA_MANA_BURN                     154
 #define EQ_AA_IMPROVED_FAMILIAR             155
 #define EQ_AA_FRENZIED_BURNOUT              167
 #define EQ_AA_ELEMENTAL_FORM_FIRE           168
@@ -94,6 +96,10 @@ struct MWProgressionSummary;
 #define EQ_AA_ELEMENTAL_FORM_EARTH          174
 #define EQ_AA_ELEMENTAL_FORM_AIR            177
 #define EQ_AA_ELEMENTAL_FORM_RANKS          3
+#define EQ_AA_TURN_SUMMONED                 181
+#define EQ_AA_LIFE_BURN                     183
+#define EQ_AA_DEAD_MESMERIZATION            184
+#define EQ_AA_FEARSTORM                     185
 #define EQ_AA_DIVINE_STUN                   188
 #define EQ_AA_PURIFY_BODY                   233
 #define EQ_AA_RETURN_KICK                   240
@@ -296,6 +302,9 @@ struct EverQuestAACatalog
     uint32 PurifyBodySpellID = 0;
     uint32 DivineStunSpellID = 0;
     uint32 ReturnKickCarrierSpellID = 0;
+    uint32 ManaBurnSpellID = 0;
+    uint32 LifeBurnSpellID = 0;
+    std::unordered_set<uint32> OwnLevelLimitSpellIDs;   // Work on creatures up to the caster's own level, and never on a boss
     std::vector<uint32> ElementalFormSpellIDs;
     std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
     std::unordered_set<uint32> FixedDurationSpellIDs;
@@ -391,6 +400,7 @@ public:
     uint32 LastFeignCooldownMS = 0;
     uint32 LastFeignCooldownCutMS = 0;
     uint32 BandageDamageKept = 0;                    // damage events a bandage (its aura or channel) outlasted through Bandage Wound
+    uint32 BurnDamage = 0;                           // T1627: what the last Mana Burn or Life Burn deals at most (HandleBurnCast)
     uint32 FirstAidTicks = 0;                        // 34-A5 group E: bandage heal ticks this player's First Aid raised, and the last one's heal
     uint32 LastFirstAidHealBefore = 0;               // before and after
     uint32 LastFirstAidHealAfter = 0;
@@ -616,7 +626,15 @@ public:
     void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
     void ResolveRepairedButtons();
     void HandleRepairedButtonCast(Player* player, uint32 spellID);
-    bool HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const;
+    bool HandleRepairedButtonCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const;
+    // Mana Burn and Life Burn: refused on a target one of them hit within the last minute; the cost and the damage as the cast goes off (OnSpellCast); and
+    // nothing on the target makes the damage more than that (ModifySpellDamageTaken)
+    bool IsBurnSpell(uint32 spellID) const;
+    bool HandleBurnCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const;
+    void HandleBurnCast(Player* player, Spell* spell);
+    void ApplyBurnDamageLimit(Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+    // Turn Undead, Turn Summoned, Dead Mesmerization, Fearstorm
+    bool IsOwnLevelLimitSpell(uint32 spellID) const { return Catalog.OwnLevelLimitSpellIDs.count(spellID) != 0; }
     void RemoveHarmfulEffects(Player* player);
     bool IsCannibalizationSpell(uint32 spellID) const;
     int32 GetCannibalizationHealthCost(Unit const* caster) const;
@@ -720,7 +738,7 @@ public:
     bool IsArrowKept(Player* player, uint32 ammoItemID);
     bool RollSuperiorMend(Player* player, uint32 spellID);
     bool IsBandageDamageExempt(Unit const* unit, SpellInfo const* spellInfo);
-    // 34-A5 group E (ModifyHealReceived): First Aid raises a bandage's heal tick by the bandager's value (D29)
+    // 34-A5 group E (ModifyHealReceived): First Aid (D29) and Bandage Wound (T1627) raise a bandage's heal tick by the sum of the bandager's values
     void ApplyAAFirstAid(Unit* healer, uint32& heal, SpellInfo const* spellInfo);
     // .eqaa script: the player's script values and the regeneration ticks of this login
     void BuildScriptLines(Player* player, std::vector<std::string>& lines);
@@ -781,7 +799,7 @@ public:
 #define EQ_AA_SPA_SCRIPT_RAPID_FEIGN             227     // Feign Death's cooldown 10/25/50% shorter (Rapid Feign)
 #define EQ_AA_SPA_SCRIPT_CRITICAL_MEND           275     // % chance of a superior (double) Mend (Critical Mend)
 #define EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY         301     // % ranged damage (Archery Mastery)
-#define EQ_AA_SPA_SCRIPT_BANDAGE_WOUND           282     // damage does not end the player's bandage (Bandage Wound, D32; every rank the same)
+#define EQ_AA_SPA_SCRIPT_BANDAGE_WOUND           282     // damage does not end the player's bandage (D32; every rank the same), which heals value % more (Bandage Wound)
 #define EQ_AA_SPA_SCRIPT_FIRST_AID               269     // 34-A5 group E: the player's bandages heal value % more (First Aid, D29)
 #define EQ_AA_SPA_SCRIPT_ENDLESS_QUIVER          251     // T1555: value % of the arrows shot stay in the bags, always 100 (Endless Quiver)
 // T1555: numbers from 1001 are MergedWorlds' own, for effects EverQuest has no number for.  EverQuest's own stay far below

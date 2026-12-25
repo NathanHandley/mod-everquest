@@ -369,6 +369,9 @@ bool EverQuestMod::IsSpellBlockedByMaxCreatureTargetLevel(uint32 spellID, Unit* 
         return false;
     if (caster->ToPlayer()->IsGameMaster() == true)
         return false;
+    // T1627: four abilities work up to the caster's own level, as the player sees both.  A player's pet keeps the old limit, so nothing changes between players
+    if (target->IsControlledByPlayer() == false && EverQuestAA->IsOwnLevelLimitSpell(spellID) == true)
+        return target->GetLevel() > caster->GetLevel();
     const EverQuestSpell& spellData = GetSpellDataForSpellID(spellID);
     if (spellData.MaxCreatureTargetLevel == 0)
         return false;
@@ -388,6 +391,9 @@ bool EverQuestMod::IsSpellBlockedOnRaidBossTarget(uint32 spellID, Unit* target, 
         return false;
     if (caster->ToPlayer()->IsGameMaster() == true)
         return false;
+    // T1627: four abilities that work up to the caster's own level spare every world's bosses, a five player dungeon's too
+    if (EverQuestAA->IsOwnLevelLimitSpell(spellID) == true)
+        return EverQuestAAMod::IsBossCreature(target->ToCreature());
     if (GetSpellDataForSpellID(spellID).BlockedOnRaidBossTargets == false)
         return false;
     return IsEQBossTierCreature(target);
