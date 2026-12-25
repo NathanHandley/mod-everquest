@@ -76,6 +76,8 @@ namespace
     constexpr int32 ESCAPE_DAMAGE_DURATION_IN_MS = 6000;
     constexpr int32 MASS_GROUP_BUFF_POWER_PERCENT = 30;     // T1555: more damage and healing (absorbs: HandleMassGroupBuffAbsorb)
     constexpr int32 MASS_GROUP_BUFF_DURATION_IN_MS = 20000;
+    constexpr int32 ACT_OF_VALOR_DAMAGE_TAKEN_PERCENT = -30;  // T1555
+    constexpr int32 ACT_OF_VALOR_DURATION_IN_MS = 15000;
     constexpr float WARCRY_RADIUS_IN_YARDS = 30.0f;         // EverQuest's 100 units
     struct WarcryRank
     {
@@ -149,7 +151,7 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
     uint8 rank = 0;
     for (std::pair<uint16, uint8> const& button : { std::pair<uint16, uint8>(EQ_AA_RAMPAGE, 1), std::pair<uint16, uint8>(EQ_AA_ESCAPE, 1),
         std::pair<uint16, uint8>(EQ_AA_WARCRY, 1), std::pair<uint16, uint8>(EQ_AA_WARCRY, 2), std::pair<uint16, uint8>(EQ_AA_WARCRY, 3),
-        std::pair<uint16, uint8>(EQ_AA_MASS_GROUP_BUFF, 1) })
+        std::pair<uint16, uint8>(EQ_AA_MASS_GROUP_BUFF, 1), std::pair<uint16, uint8>(EQ_AA_ACT_OF_VALOR, 1) })
         if (EverQuestAARank const* rankRow = Catalog.GetRank(button.first, button.second))
             if (rankRow->SpellID == spellInfo->Id)
             {
@@ -177,12 +179,14 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
         duration = FindDuration(ESCAPE_DAMAGE_DURATION_IN_MS);
     else if (aaID == EQ_AA_MASS_GROUP_BUFF)
         duration = FindDuration(MASS_GROUP_BUFF_DURATION_IN_MS);
+    else if (aaID == EQ_AA_ACT_OF_VALOR)
+        duration = FindDuration(ACT_OF_VALOR_DURATION_IN_MS);
     else
     {
         radius = FindRadius(WARCRY_RADIUS_IN_YARDS);
         duration = FindDuration(WARCRY_RANKS[rank - 1].FearImmunityInMS);
     }
-    if ((radius == nullptr && aaID != EQ_AA_ESCAPE && aaID != EQ_AA_MASS_GROUP_BUFF) || (duration == nullptr && aaID != EQ_AA_RAMPAGE))
+    if ((radius == nullptr && aaID != EQ_AA_ESCAPE && aaID != EQ_AA_MASS_GROUP_BUFF && aaID != EQ_AA_ACT_OF_VALOR) || (duration == nullptr && aaID != EQ_AA_RAMPAGE))
     {
         LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: SpellRadius.dbc or SpellDuration.dbc has no row for it, so spell {} does nothing", aaID, uint32(rank),
             spellInfo->Id);
@@ -218,6 +222,12 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
         SetAuraEffect(spellInfo->Effects[EQ_AA_MASS_GROUP_BUFF_WAITING_EFFECT], SPELL_AURA_DUMMY, 1, 0, TARGET_UNIT_CASTER, nullptr);
         spellInfo->DurationEntry = duration;
         Catalog.MassGroupBuffSpellID = spellInfo->Id;
+    }
+    else if (aaID == EQ_AA_ACT_OF_VALOR)
+    {
+        SetAuraEffect(firstEffect, SPELL_AURA_MOD_DAMAGE_PERCENT_TAKEN, ACT_OF_VALOR_DAMAGE_TAKEN_PERCENT, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER, nullptr);
+        spellInfo->DurationEntry = duration;
+        Catalog.ActOfValorSpellID = spellInfo->Id;
     }
     else
     {
@@ -412,6 +422,9 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
     if (Catalog.DireCharmButtonSpellID != 0 && spellID == Catalog.DireCharmButtonSpellID)
         return HandleDireCharmCheckCast(player, spell, res);
 
+    if (Catalog.ActOfValorSpellID != 0 && spellID == Catalog.ActOfValorSpellID)
+        return HandleActOfValorCheckCast(player, res);
+
     if (Catalog.ShadowExchangeSpellID != 0 && spellID == Catalog.ShadowExchangeSpellID)
     {
         if (IsAASpellGranted(player, spellID) == false)
@@ -564,7 +577,7 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
 bool EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
     if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID &&
-        spellID != Catalog.EscapeSpellID && spellID != Catalog.DireCharmButtonSpellID))
+        spellID != Catalog.EscapeSpellID && spellID != Catalog.DireCharmButtonSpellID && spellID != Catalog.ActOfValorSpellID))
         return true;
     if (IsAASpellGranted(player, spellID) == false)
         return true;
@@ -579,6 +592,9 @@ bool EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 
     if (spellID == Catalog.DireCharmButtonSpellID)
         return HandleDireCharmCast(player);
+
+    if (spellID == Catalog.ActOfValorSpellID)
+        return HandleActOfValorCast(player);
 
     if (spellID == Catalog.EscapeSpellID)
     {

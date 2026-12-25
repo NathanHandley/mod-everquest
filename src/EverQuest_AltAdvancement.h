@@ -79,6 +79,7 @@ struct MWProgressionSummary;
 #define EQ_AA_POISON_MASTERY                244                         // T1555: a passive ability with no effect row, its values are here
 #define EQ_AA_POISON_MASTERY_DAMAGE_PERCENT 15                          // per rank, what an EverQuest poison on the weapon does
 #define EQ_AA_POISON_MASTERY_FASTER_PERCENT 25                          // per rank, off the time to put one on
+#define EQ_AA_ACT_OF_VALOR                  193                         // T1555: a button that gives half the health to the selected group member
 #define EQ_AA_PET_DISCIPLINE                288                         // T1555: "/pet hold", a passive ability that allows a command
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
@@ -268,6 +269,7 @@ struct EverQuestAACatalog
     uint32 EscapeSpellID = 0;
     uint32 WarcrySpellIDs[EQ_AA_WARCRY_RANKS] = { };
     uint32 MassGroupBuffSpellID = 0;    // T1555
+    uint32 ActOfValorSpellID = 0;       // T1555
     // T1555, Dire Charm: its button (0: no such rank, or a charm is missing), the charms of Enchanter, Druid and Necromancer, and EverQuest's rare creatures
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
@@ -611,6 +613,10 @@ public:
     bool HandleDireCharmCast(Player* player);
     // T1555, Pet Discipline (EverQuest_AltAdvancementPetHold.cpp)
     void HandlePetHold(Player* player);
+    // T1555, Act of Valor (EverQuest_AltAdvancementActOfValor.cpp)
+    Player* GetActOfValorTarget(Player* player, SpellCastResult& res) const;
+    bool HandleActOfValorCheckCast(Player* player, SpellCastResult& res);
+    bool HandleActOfValorCast(Player* player);
     void EndPetHold(Player* player, bool isLogout);
     bool IsDireCharmSpell(uint32 spellID) const // One of the charms, not the button
     {
