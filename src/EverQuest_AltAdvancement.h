@@ -82,7 +82,9 @@ struct MWProgressionSummary;
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
 // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
+#define EQ_AA_CELESTIAL_REGENERATION        131
 #define EQ_AA_FRENZIED_BURNOUT              167
+#define EQ_AA_PARAGON_OF_SPIRIT             291
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)

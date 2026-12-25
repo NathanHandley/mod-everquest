@@ -131,6 +131,25 @@ namespace
             shape.IsDurationFixed = true;
         }
 
+        // Paragon of Spirit: the group regains 5 % of its health and mana twice
+        {
+            ButtonShape& shape = add(EQ_AA_PARAGON_OF_SPIRIT, 1,
+                { { AURA, SPELL_AURA_PERIODIC_HEAL, 121, 0 }, { AURA, SPELL_AURA_PERIODIC_ENERGIZE, 147, POWER_MANA } },
+                { SetToAura(SPELL_AURA_OBS_MOD_HEALTH, 5, 0, TARGET_UNIT_CASTER_AREA_PARTY, 3000),
+                    SetToAura(SPELL_AURA_OBS_MOD_POWER, 5, POWER_MANA, TARGET_UNIT_CASTER_AREA_PARTY, 3000) });
+            shape.DurationInMS = 6000;
+            shape.IsDurationFixed = true;
+        }
+
+        // Celestial Regeneration: 5 % of maximum health four times
+        {
+            ButtonShape& shape = add(EQ_AA_CELESTIAL_REGENERATION, 1,
+                { { AURA, SPELL_AURA_PERIODIC_HEAL, 368, 0 } },
+                { SetToAura(SPELL_AURA_OBS_MOD_HEALTH, 5, 0, TARGET_UNIT_TARGET_ALLY, 3000) });
+            shape.DurationInMS = 12000;
+            shape.IsDurationFixed = true;
+        }
+
         return shapes;
     }
 
