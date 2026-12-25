@@ -21,16 +21,17 @@
 // Nathan's rules (DIRECTION.md, 2026-12-25): never on rare creatures, quest givers, traders or guards.  What marks them:
 //   boss         the core's isWorldBoss (type flag) and IsDungeonBoss (the core sets it from instance_encounters, so a dungeon's bosses count whatever their
 //                rank is), rank 3 (Midgard's MVPs have it too), EverQuest's raid bosses and
-//                minibosses (DifficultyType), and Paragon City's bosses, elite bosses, archvillains and monsters (their own rank)
+//                minibosses (DifficultyType)
 //   rare         rank 2 (rare elite) or 4 (rare), Midgard's bosses below the MVPs among them.  EverQuest's data marks none, so there: a spawn limit of 1, or a name of which no more than
 //                DIRE_CHARM_RARE_MAX_ALIVE are alive in the whole world as a rule (LoadDireCharmRareCreatures)
-//   quest giver  the quest giver flag, on the creature or its template.  Midgard's people and Paragon City's contacts have no such flag, only that one can
-//                talk to them, so in the converted worlds without EverQuest's data the gossip flag counts
+//   quest giver  the quest giver flag, on the creature or its template.  Midgard's people have no such flag, only that one can talk to them, so
+//                there the gossip flag counts
 //   trader       every service flag (DIRE_CHARM_SERVICE_FLAGS): vendors, trainers, repair, flight masters, innkeepers, bankers, auctioneers and so on
-//   guard        the core's guard flag, a faction that attacks whoever attacks players (contested guards), and the word "guard" in the name, or
-//                "PPD" or "police" (Paragon City), as the converted worlds have neither mark.  Not by name alone: a monster faction, which is every
-//                player's foe ("a kobold guard", "Shattered Hand Guard", Praetoria's PPD), guards nobody
-//   event        what was summoned (a kill's spawn, an event's, every creature of a Paragon City mission), and what has a script of its own
+//   guard        the core's guard flag, a faction that attacks whoever attacks players (contested guards), and the word "guard" in the name, as
+//                the converted worlds have neither mark.  Not by name alone: a monster faction, which is every player's foe ("a kobold guard",
+//                "Shattered Hand Guard"), guards nobody
+//   event        what was summoned (a kill's spawn, an event's), and what has a script of its own
+// Paragon City's creatures are all refused: its encounters and missions call their people, count them and take them back
 // An ordinary elite (rank 1, most creatures of a dungeon) is none of these and can be charmed
 // What the core refuses for any charm it refuses here too, asked of the charm itself by a dry check: a charm or pet already held, vehicles, others'
 // pets, friendly ones, and an immunity to charms.  All of it is asked before the button's cast, so a refused one costs no reuse time
@@ -43,7 +44,7 @@
 #include "DBCStores.h"
 #include "DBCStructure.h"
 #include "Log.h"
-#include "Map.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "SharedDefines.h"
 #include "Spell.h"
@@ -61,7 +62,7 @@ namespace
     constexpr uint8 DIRE_CHARM_MAX_TARGET_LEVEL = 68;       // As shown in the game (AltAdvancementText.csv)
     constexpr float DIRE_CHARM_RARE_MAX_ALIVE = 2.0f;
     constexpr uint32 DIRE_CHARM_SERVICE_FLAGS = 0x00FFFFF0; // UNIT_NPC_FLAG_TRAINER up to UNIT_NPC_FLAG_GUILD_BANKER; not gossip alone
-    constexpr uint32 DIRE_CHARM_CONVERTED_ENTRY_MIN = 100000; // Midgard's and Paragon City's creatures begin here; all of Azeroth's are below
+    constexpr uint32 DIRE_CHARM_CONVERTED_ENTRY_MIN = 100000; // Midgard's creatures begin here; all of Azeroth's are below
     constexpr uint32 DIRE_CHARM_PARAGON_ENTRY_MIN = 200000;
     constexpr TriggerCastFlags DIRE_CHARM_CHECK_FLAGS = TriggerCastFlags(TRIGGERED_FULL_MASK & ~TRIGGERED_DONT_REPORT_CAST_ERROR);
 
@@ -79,11 +80,11 @@ namespace
             || (eqClass == EQ_EQCLASS_NECROMANCER && creatureType == CREATURE_TYPE_UNDEAD);
     }
 
-    // The scripts that only run a converted world's ordinary foes; any other is a creature's own
+    // Midgard's one script runs all its ordinary foes; any other is a creature's own
     bool HasOwnScript(Creature const* creature)
     {
         std::string const scriptName = creature->GetScriptName();
-        return scriptName.empty() == false && scriptName != "npc_coh_villain" && scriptName != "ROWOW_CreatureScript";
+        return scriptName.empty() == false && scriptName != "ROWOW_CreatureScript";
     }
 
     // Every player's foe, whatever its name says
@@ -93,7 +94,7 @@ namespace
         return faction != nullptr && (faction->ourMask & FACTION_MASK_MONSTER) != 0;
     }
 
-    // "Guard Mezzt", "a guardsman", "guards of the keep", "PPD Cop", but no guardian
+    // "Guard Mezzt", "a guardsman", "guards of the keep", but no guardian
     bool HasGuardWord(std::string const& name)
     {
         std::string word;
@@ -104,8 +105,7 @@ namespace
                 word += char(std::tolower(static_cast<unsigned char>(name[i])));
                 continue;
             }
-            if (word == "guard" || word == "guards" || word == "guardsman" || word == "guardsmen" || word == "bodyguard" || word == "bodyguards"
-                || word == "ppd" || word == "police")
+            if (word == "guard" || word == "guards" || word == "guardsman" || word == "guardsmen" || word == "bodyguard" || word == "bodyguards")
                 return true;
             word.clear();
         }
@@ -150,10 +150,9 @@ bool EverQuestAAMod::ResolveDireCharmSpells()
         EverQuest->PetEQOwnerClassMaskBySpellID[Catalog.DireCharmSpellIDs[i]] = 1u << (DIRE_CHARM_CLASSES[i].EQClass - 1);
     }
     LoadDireCharmRareCreatures();
-    LoadDireCharmBossCreatures();
     Catalog.DireCharmButtonSpellID = rank->SpellID;
-    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Dire Charm ({}) casts {} (Enchanter), {} (Druid) and {} (Necromancer); {} of EverQuest's creatures count as rare, {} of Paragon City's as bosses", EQ_AA_DIRE_CHARM,
-        Catalog.DireCharmSpellIDs[0], Catalog.DireCharmSpellIDs[1], Catalog.DireCharmSpellIDs[2], Catalog.DireCharmRareCreatureTemplateIDs.size(), Catalog.DireCharmBossCreatureTemplateIDs.size());
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Dire Charm ({}) casts {} (Enchanter), {} (Druid) and {} (Necromancer); {} of EverQuest's creatures count as rare", EQ_AA_DIRE_CHARM,
+        Catalog.DireCharmSpellIDs[0], Catalog.DireCharmSpellIDs[1], Catalog.DireCharmSpellIDs[2], Catalog.DireCharmRareCreatureTemplateIDs.size());
     return true;
 }
 
@@ -179,29 +178,13 @@ void EverQuestAAMod::LoadDireCharmRareCreatures()
     } while (result->NextRow());
 }
 
-// Paragon City's ranks reach the creature's own rank only in part (ArchVillain2 and BigMonster don't)
-void EverQuestAAMod::LoadDireCharmBossCreatures()
-{
-    Catalog.DireCharmBossCreatureTemplateIDs.clear();
-    // A query on a table that is not there stops the server, and this world may be without that module
-    if (!WorldDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mod_cityofheroes_creature_template'"))
-        return;
-    QueryResult result = WorldDatabase.Query("SELECT `CreatureTemplateID` FROM `mod_cityofheroes_creature_template` WHERE `Rank` IN ('Boss', 'Elite', 'ArchVillain', "
-        "'ArchVillain2', 'BigMonster')");
-    if (result == nullptr)
-        return;
-    do
-    {
-        Catalog.DireCharmBossCreatureTemplateIDs.insert(result->Fetch()[0].Get<uint32>());
-    } while (result->NextRow());
-}
-
 // Why this creature can never be charmed by the button, empty when it can
 std::string EverQuestAAMod::GetDireCharmRefusal(Creature* creature) const
 {
     CreatureTemplate const* creatureTemplate = creature->GetCreatureTemplate();
-    if (creature->isWorldBoss() == true || creature->IsDungeonBoss() == true || creatureTemplate->rank == CREATURE_ELITE_WORLDBOSS || EverQuest->IsEQBossTierCreature(creature) == true
-        || Catalog.DireCharmBossCreatureTemplateIDs.count(creature->GetEntry()) != 0)
+    if (creature->GetEntry() >= DIRE_CHARM_PARAGON_ENTRY_MIN)
+        return "Dire Charm doesn't work on anyone from Paragon City.";
+    if (creature->isWorldBoss() == true || creature->IsDungeonBoss() == true || creatureTemplate->rank == CREATURE_ELITE_WORLDBOSS || EverQuest->IsEQBossTierCreature(creature) == true)
         return creature->GetName() + " is a boss, and can't be charmed.";
     if (creatureTemplate->rank == CREATURE_ELITE_RAREELITE || creatureTemplate->rank == CREATURE_ELITE_RARE
         || Catalog.DireCharmRareCreatureTemplateIDs.count(creature->GetEntry()) != 0)
@@ -216,9 +199,7 @@ std::string EverQuestAAMod::GetDireCharmRefusal(Creature* creature) const
     if (creature->IsGuard() == true || (faction != nullptr && faction->IsContestedGuardFaction() == true)
         || (HasGuardWord(creatureTemplate->Name) == true && IsMonsterFaction(creatureTemplate->faction) == false))
         return creature->GetName() + " is a guard, and can't be charmed.";
-    // A Paragon City mission counts its creatures, so nobody in one is taken away
-    if (creature->IsSummon() == true || HasOwnScript(creature) == true
-        || (creature->GetMap()->IsDungeon() == true && creature->GetEntry() >= DIRE_CHARM_PARAGON_ENTRY_MIN))
+    if (creature->IsSummon() == true || HasOwnScript(creature) == true)
         return creature->GetName() + " is part of an event, and can't be charmed.";
     return std::string();
 }
@@ -331,7 +312,9 @@ bool EverQuestAAMod::HandleDireCharmCast(Player* player)
     Unit* target = player->GetSelectedUnit();
     ObjectGuid const targetGUID = target->GetGUID();
     player->CastSpell(target, charmSpellID, true);
-    bool const isHeld = player->GetCharmGUID() == targetGUID;
+    // The creature is asked and not the player: with Meta a player may hold two charms (MWMetaPetKeys::MayCharmSecond), and GetCharmGUID names only one
+    target = ObjectAccessor::GetUnit(*player, targetGUID);
+    bool const isHeld = target != nullptr && target->GetCharmerGUID() == player->GetGUID();
     LOG_DEBUG(EQ_AA_LOG_CATEGORY, "Dire Charm: {} casts {} on {}: {}", player->GetName(), charmSpellID, targetGUID.ToString(), isHeld == true ? "held" : "not held");
     if (isHeld == false)
         ChatHandler(player->GetSession()).SendSysMessage("Your target resisted Dire Charm.");

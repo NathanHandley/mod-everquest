@@ -268,7 +268,6 @@ struct EverQuestAACatalog
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
-    std::unordered_set<uint32> DireCharmBossCreatureTemplateIDs;    // Paragon City's
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -596,7 +595,6 @@ public:
     // T1555, Dire Charm (EverQuest_AltAdvancementDireCharm.cpp)
     bool ResolveDireCharmSpells();
     void LoadDireCharmRareCreatures();
-    void LoadDireCharmBossCreatures();
     std::string GetDireCharmRefusal(Creature* creature) const;
     uint32 GetDireCharmSpell(Player* player, SpellCastResult& res, std::string& refusal);
     bool HandleDireCharmCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
