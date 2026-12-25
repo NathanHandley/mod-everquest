@@ -54,6 +54,10 @@ namespace
     constexpr int32 JAM_FEST_RANKS = 3;
     constexpr uint32 DIVINE_STUN_MAX_CREATURE_LEVEL = 70;
 
+    constexpr uint32 HEAL_OVER_TIME_MAX_DURATION_IN_MS = 60000;     // Longer ones are regeneration buffs
+    constexpr uint32 REINFORCEMENT_HEAL_OVER_TIME_PERCENT[] = { 3, 6, 10 };
+    constexpr uint32 REINFORCEMENT_MASTERY_HEAL_OVER_TIME_PERCENT = 10;
+
     struct OldEffect
     {
         uint32 Effect;
@@ -468,8 +472,40 @@ void EverQuestAAMod::ResolveRepairedButtons()
             LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Divine Stun, spell {}, chains no stun, so its level limit stays as it is", Catalog.DivineStunSpellID);
     }
 
+    // The heals over time: a spell that heals in steps for a minute at most, learned by a class (an ability's button and its old copies have learn level 1)
+    // or given back by a drain a class learns.  No bard song, no ability
+    Catalog.HealOverTimeSpellIDs.clear();
+    std::unordered_set<uint32> recourseSpellIDs;
+    for (auto const& dataPair : EverQuest->SpellDataBySpellID)
+        if (dataPair.second.RecourseSpellID != 0 && dataPair.second.LearnLevel > 1)
+            recourseSpellIDs.insert(dataPair.second.RecourseSpellID);
+    std::unordered_set<uint32> abilitySpellIDs;
+    for (auto const& rankPair : Catalog.Ranks)
+        abilitySpellIDs.insert(rankPair.second.SpellID);
+    for (auto const& dataPair : EverQuest->SpellDataBySpellID)
+    {
+        EverQuestSpell const& spellData = dataPair.second;
+        if (spellData.AuraDurationMaxInMS == 0 || spellData.AuraDurationMaxInMS > HEAL_OVER_TIME_MAX_DURATION_IN_MS)
+            continue;
+        if ((spellData.LearnLevel <= 1 && recourseSpellIDs.count(dataPair.first) == 0) || abilitySpellIDs.count(dataPair.first) != 0)
+            continue;
+        if (EverQuest->IsSpellAnEQBardSong(dataPair.first) == true || EverQuest->BardSongEffectSpellIDs.count(dataPair.first) != 0 ||
+            EverQuest->BardSongTickSpellIDs.count(dataPair.first) != 0)
+            continue;
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(dataPair.first);
+        if (spellInfo == nullptr)
+            continue;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+            if (spellInfo->Effects[i].IsAura(SPELL_AURA_PERIODIC_HEAL) == true && spellInfo->Effects[i].Amplitude != 0)
+            {
+                Catalog.HealOverTimeSpellIDs.insert(dataPair.first);
+                break;
+            }
+    }
+
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Jam Fest gives attack speed with {} songs", Catalog.JamFestSongCount);
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Spell Casting Reinforcement treats {} spells as heals over time", Catalog.HealOverTimeSpellIDs.size());
 }
 
 // OnSpellCast, through HandleHandBuiltCast
@@ -554,6 +590,18 @@ int32 EverQuestAAMod::GetJamFestHastePercent(Unit* caster)
     return std::clamp<int32>(rank, 0, JAM_FEST_RANKS) * JAM_FEST_HASTE_PERCENT_PER_RANK;
 }
 
+// What Spell Casting Reinforcement or its Mastery adds to a heal over time.  The Mastery's percent is the whole of it, not on top of rank 3's
+static uint32 GetHealOverTimePercent(EverQuestMod::FocusBreakdown const& breakdown)
+{
+    if (breakdown.AAPercent == 0)
+        return 0;
+    if (breakdown.AAID == EQ_AA_SPELL_CASTING_REINFORCEMENT)
+        return REINFORCEMENT_HEAL_OVER_TIME_PERCENT[std::clamp<uint32>(breakdown.AARank, 1, uint32(std::size(REINFORCEMENT_HEAL_OVER_TIME_PERCENT))) - 1];
+    if (breakdown.AAID == EQ_AA_SPELL_CASTING_REINFORCEMENT_MASTERY)
+        return REINFORCEMENT_MASTERY_HEAL_OVER_TIME_PERCENT;
+    return breakdown.AAPercent;
+}
+
 // OnCalcMaxDuration: how much longer a player's spell lasts, in percent
 uint32 EverQuestAAMod::GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo)
 {
@@ -561,5 +609,38 @@ uint32 EverQuestAAMod::GetDurationFocusPercent(Player* player, SpellInfo const* 
         return 0;
     EverQuestMod::FocusBreakdown breakdown;
     EverQuest->GetFocusBreakdownForPlayer(player, EQ_ITEM_FOCUS_TYPE_DURATION, spellInfo, breakdown);
+    if (Active == true && Catalog.HealOverTimeSpellIDs.count(spellInfo->Id) != 0)
+        return breakdown.ItemPercent + GetHealOverTimePercent(breakdown);
     return breakdown.Percent;
+}
+
+// ModifyPeriodicDamageAurasTick, which carries heals too.  Only whole ticks heal, and a few percent more time is seldom one more tick.  So the ticks there are share
+// the healing of the ticks without the ability plus its percent, rounded up, and never less than a tick without it
+uint32 EverQuestAAMod::GetHealOverTimeTick(Unit* target, Unit* caster, uint32 heal, SpellInfo const* spellInfo)
+{
+    if (Active == false || Catalog.HealOverTimeSpellIDs.count(spellInfo->Id) == 0 || target == nullptr || caster == nullptr || caster->IsPlayer() == false)
+        return heal;
+    EverQuestMod::FocusBreakdown breakdown;
+    EverQuest->GetFocusBreakdownForPlayer(caster->ToPlayer(), EQ_ITEM_FOCUS_TYPE_DURATION, spellInfo, breakdown);
+    uint32 percent = GetHealOverTimePercent(breakdown);
+    if (percent == 0)
+        return heal;
+    Aura const* aura = target->GetAura(spellInfo->Id, caster->GetGUID());
+    if (aura == nullptr || aura->GetMaxDuration() <= 0)
+        return heal;
+    int32 periodInMS = 0;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS && periodInMS <= 0; ++i)
+        if (AuraEffect const* effect = aura->GetEffect(i))
+            if (effect->GetAuraType() == SPELL_AURA_PERIODIC_HEAL)
+                periodInMS = effect->GetAmplitude();
+    if (periodInMS <= 0)
+        return heal;
+    int64 durationInMS = EverQuest->GetEQSpellAuraDurationInMSForLevel(EverQuest->GetSpellDataForSpellID(spellInfo->Id), EverQuest->GetLevelForEQRules(caster));
+    durationInMS += durationInMS * int64(breakdown.ItemPercent) / 100;
+    int64 ticksWithout = durationInMS / periodInMS;
+    int64 ticks = aura->GetMaxDuration() / periodInMS;
+    if (ticksWithout <= 0 || ticks <= 0)
+        return heal;
+    int64 share = (int64(heal) * ticksWithout * int64(100 + percent) + ticks * 100 - 1) / (ticks * 100);
+    return std::max<uint32>(heal, uint32(share));
 }

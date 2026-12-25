@@ -82,6 +82,8 @@ struct MWProgressionSummary;
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
 // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
+#define EQ_AA_SPELL_CASTING_REINFORCEMENT   86
+#define EQ_AA_SPELL_CASTING_REINFORCEMENT_MASTERY 266
 #define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
 #define EQ_AA_CANNIBALIZATION               146
@@ -287,6 +289,7 @@ struct EverQuestAACatalog
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
+    // T1627: the buttons whose spell row was repaired (0 or not listed: no such rank, or its row was left alone), and the heals over time Reinforcement treats apart
     uint32 ShapedButtonCount = 0;
     uint32 JamFestSongCount = 0;
     uint32 CannibalizationSpellID = 0;
@@ -296,6 +299,7 @@ struct EverQuestAACatalog
     std::vector<uint32> ElementalFormSpellIDs;
     std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
     std::unordered_set<uint32> FixedDurationSpellIDs;
+    std::unordered_set<uint32> HealOverTimeSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -620,6 +624,7 @@ public:
     int32 GetButtonManaPerTick(Player const* player) const;
     int32 GetJamFestHastePercent(Unit* caster);
     uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
+    uint32 GetHealOverTimeTick(Unit* target, Unit* caster, uint32 heal, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;
     // True when the unit is done with (its last Warcry's health is off, or runs as long as the aura), else the time until the next look
