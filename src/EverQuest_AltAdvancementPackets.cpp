@@ -146,7 +146,7 @@ static bool HasRankOpenToBuy(EverQuestAACatalog const& catalog, uint8 eqClass, s
     }
     for (EverQuestAATreeSlot const& slotRow : catalog.SlotsByClass[eqClass])
     {
-        if (catalog.IsSlotLive(slotRow) == false)
+        if (catalog.IsSlotLive(slotRow) == false || catalog.IsNotForSale(slotRow.AAID) == true)
             continue;
         EverQuestAAAbility const* ability = catalog.GetAbility(slotRow.AAID);
         if (ability == nullptr || GetHeldRankOf(rows, slotRow.AAID) >= ability->Ranks)
@@ -156,7 +156,7 @@ static bool HasRankOpenToBuy(EverQuestAACatalog const& catalog, uint8 eqClass, s
         uint32 spent = slotRow.Tree >= 1 && slotRow.Tree <= EQ_AA_TREES_PER_CLASS ? spentByTree[slotRow.Tree] : 0;
         if (spent < needed)
             continue;
-        if (slotRow.PrereqAAID != 0 && GetHeldRankOf(rows, slotRow.PrereqAAID) < slotRow.PrereqRanks)
+        if (catalog.GetPrereqToBuy(slotRow) != 0 && GetHeldRankOf(rows, slotRow.PrereqAAID) < slotRow.PrereqRanks)
             continue;
         return true;
     }
@@ -401,8 +401,9 @@ void EverQuestAAMod::BuildCatalogPages()
             PutU8(item, slotRow.Tree);
             PutU8(item, slotRow.Tier);
             PutU8(item, slotRow.Column);
-            PutU16(item, slotRow.PrereqAAID);
-            PutU8(item, slotRow.PrereqRanks);
+            uint16 prereqAAID = Catalog.GetPrereqToBuy(slotRow);    // T1554: none that is not for sale, or the client would not let its slot be picked
+            PutU16(item, prereqAAID);
+            PutU8(item, prereqAAID != 0 ? slotRow.PrereqRanks : 0);
             items[4].push_back(std::move(item));
         }
     }

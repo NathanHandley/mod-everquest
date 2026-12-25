@@ -160,6 +160,11 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
                 message = fmt::format("{} cannot be learned while its tree's data is being repaired.", abilityName);
             return EQ_AA_APPLY_DISABLED;
         }
+        if (force == false && Catalog.IsNotForSale(request.AAID) == true)     // T1554
+        {
+            message = fmt::format("{} is not yet available.", abilityName);
+            return EQ_AA_APPLY_DISABLED;
+        }
         uint8 held = GetHeldRank(scratch, request.AAID);
         if (held >= ability->Ranks)
         {
@@ -190,7 +195,7 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
                 return EQ_AA_APPLY_TIER;
             }
             // D1977: the slot's prerequisite
-            if (slotRow->PrereqAAID != 0 && GetHeldRank(scratch, slotRow->PrereqAAID) < slotRow->PrereqRanks)
+            if (Catalog.GetPrereqToBuy(*slotRow) != 0 && GetHeldRank(scratch, slotRow->PrereqAAID) < slotRow->PrereqRanks)
             {
                 message = fmt::format("{} requires {} rank {}.", abilityName, GetAbilityName(slotRow->PrereqAAID), uint32(slotRow->PrereqRanks));
                 return EQ_AA_APPLY_PREREQUISITE;

@@ -2178,6 +2178,7 @@ public:
     uint32 ConfigAABonusSharePercent = 100;          // D1999: the Bonus's AA share of the raw award at the Primary's top (OnPlayerGiveXPToProgression)
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
+    std::string ConfigAANotForSale;                 // T1554: ability numbers that cannot be bought (latched with the catalog)
     bool ConfigAASellUnhandledScripts = true;       // 34-A5 (D1629): 0 withholds a script ability no handler covers (latched with the catalog)
     bool ConfigAAButtonEffectsEnable = true;        // T1554: 0 leaves the buttons of Rampage, Warcry and Escape empty (read as the spell store loads)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;

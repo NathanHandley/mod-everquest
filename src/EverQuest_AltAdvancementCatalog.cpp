@@ -33,7 +33,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <limits>
 #include <set>
+#include <sstream>
 
 static_assert(EQ_AA_HIGHEST_EQCLASS == EQ_EQCLASS_HIGHEST_ID, "the AA class arrays are sized by the EverQuest class ids");
 
@@ -763,6 +766,10 @@ void EverQuestAAMod::ComputeChecksums()
         catalogChecksum.AddU8(slot.PrereqRanks);
     }
     catalogChecksum.AddI32(Catalog.EffectiveMaxExpansionID);
+    // T1554: the client is told the prerequisites as they are asked for, so a client that kept the catalog over a restart has to fetch it again.  The trees'
+    // own checksums below never change with the list: that would reset the classes
+    for (uint16 aaID : Catalog.NotForSaleAAIDs)
+        catalogChecksum.AddU16(aaID);
     Catalog.CatalogVersion = catalogChecksum.GetValue();
 
     for (uint8 eqClass = 1; eqClass <= EQ_AA_HIGHEST_EQCLASS; ++eqClass)
@@ -794,6 +801,33 @@ void EverQuestAAMod::ComputeChecksums()
         }
         Catalog.TreeVersionByClass[eqClass] = treeChecksum.GetValue();
     }
+}
+
+// T1554: ability numbers from EverQuest.AA.NotForSale, split by spaces or commas.  Anything else in it is one error line and changes nothing
+void EverQuestAAMod::LoadNotForSaleList()
+{
+    std::string list = EverQuest->ConfigAANotForSale;
+    std::replace(list.begin(), list.end(), ',', ' ');
+    std::string names;
+    std::string wrongEntries;
+    std::istringstream stream(list);
+    for (std::string entry; stream >> entry;)
+    {
+        bool isNumber = entry.size() <= 5 && std::all_of(entry.begin(), entry.end(), [](char c) { return c >= '0' && c <= '9'; });
+        uint32 number = isNumber == true ? uint32(atoi(entry.c_str())) : 0;
+        EverQuestAAAbility const* ability = number != 0 && number <= std::numeric_limits<uint16>::max() ? Catalog.GetAbility(uint16(number)) : nullptr;
+        if (ability == nullptr)
+        {
+            wrongEntries += (wrongEntries.empty() == true ? "" : ", ") + entry;
+            continue;
+        }
+        if (Catalog.NotForSaleAAIDs.insert(ability->ID).second == true)
+            names += fmt::format("{}{} ({})", names.empty() == true ? "" : ", ", ability->Name, ability->ID);
+    }
+    if (wrongEntries.empty() == false)
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: EverQuest.AA.NotForSale names what is no ability: {} (left out)", wrongEntries);
+    if (names.empty() == false)
+        LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA not for sale (EverQuest.AA.NotForSale): {}", names);
 }
 
 void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionID, int32 mapMaxExpansionID)
@@ -835,6 +869,7 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
     if (Catalog.WaitingHandMadeSlotCount != 0)
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} tree slots wait for research 36's hand-made abilities (36-X6)", Catalog.WaitingHandMadeSlotCount);
     BuildCatalogFindings();
+    LoadNotForSaleList();
     ComputeChecksums();
 
     // Rule 4 rejects only its trees (13.X); every other rule rejects the catalog (13.M4)

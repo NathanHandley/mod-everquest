@@ -236,6 +236,12 @@ struct EverQuestAACatalog
     uint32 ScriptHandledCount = 0;
     uint32 ScriptUnhandledCount = 0;
     uint32 ScriptWithheldCount = 0;
+    // T1554, EverQuest.AA.NotForSale: abilities no rank of which can be bought.  They stay live and in their trees, whoever has one keeps it, and an ability that
+    // needs one is bought without it
+    std::set<uint16> NotForSaleAAIDs;
+    bool IsNotForSale(uint16 aaID) const { return NotForSaleAAIDs.count(aaID) != 0; }
+    // The slot's prerequisite as a purchase asks for it: none (0) when it is not for sale
+    uint16 GetPrereqToBuy(EverQuestAATreeSlot const& slot) const { return IsNotForSale(slot.PrereqAAID) == true ? 0 : slot.PrereqAAID; }
     // 34-A5 group B: spell modifier carriers that reach heals only (Healing Gift, SPA 274's crit chance).  The converter gives them a family and
     // bit no spell carries; OnIsAffectedBySpellModCheck aims them
     std::unordered_set<uint32> HealOnlyModifierCarrierSpellIDs;
@@ -415,6 +421,7 @@ private:
     void LoadCatalogRows();
     void ValidateCatalog();
     void BuildCatalogFindings();
+    void LoadNotForSaleList();
     void LoadSpellGroups();
     void LoadSpellCastTimes();
     void BuildCatalogFocuses();
