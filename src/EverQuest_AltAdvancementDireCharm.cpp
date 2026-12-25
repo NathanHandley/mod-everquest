@@ -185,13 +185,21 @@ void EverQuestAAMod::LoadDireCharmRareCreatures()
     } while (result->NextRow());
 }
 
+// Azeroth's bosses by the core's marks (a dungeon's by its list of encounters), rank 3 for Midgard's MVPs and Paragon City's archvillains too, and EverQuest's
+// raid bosses and minibosses by their own table
+bool EverQuestAAMod::IsBossCreature(Creature* creature)
+{
+    return creature->isWorldBoss() == true || creature->IsDungeonBoss() == true || creature->GetCreatureTemplate()->rank == CREATURE_ELITE_WORLDBOSS
+        || EverQuest->IsEQBossTierCreature(creature) == true;
+}
+
 // Why this creature can never be charmed by the button, empty when it can
 std::string EverQuestAAMod::GetDireCharmRefusal(Creature* creature) const
 {
     CreatureTemplate const* creatureTemplate = creature->GetCreatureTemplate();
     if (IsParagonCityEntry(creature->GetEntry()) == true)
         return "Dire Charm doesn't work on anyone from Paragon City.";
-    if (creature->isWorldBoss() == true || creature->IsDungeonBoss() == true || creatureTemplate->rank == CREATURE_ELITE_WORLDBOSS || EverQuest->IsEQBossTierCreature(creature) == true)
+    if (IsBossCreature(creature) == true)
         return creature->GetName() + " is a boss, and can't be charmed.";
     if (creatureTemplate->rank == CREATURE_ELITE_RAREELITE || creatureTemplate->rank == CREATURE_ELITE_RARE
         || Catalog.DireCharmRareCreatureTemplateIDs.count(creature->GetEntry()) != 0)
