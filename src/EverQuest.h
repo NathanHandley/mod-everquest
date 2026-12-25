@@ -2179,6 +2179,7 @@ public:
     bool ConfigAAGrantReachedLevelsAtFirstLogin = true; // D1858
     bool ConfigAAResetEnable = true;                // D1861: the guildmaster's paid reset (C3)
     bool ConfigAASellUnhandledScripts = true;       // 34-A5 (D1629): 0 withholds a script ability no handler covers (latched with the catalog)
+    bool ConfigAAButtonEffectsEnable = true;        // T1554: 0 leaves the buttons of Rampage, Warcry and Escape empty (read as the spell store loads)
     uint32 ConfigMapRestrictedMapCheckIntervalInSeconds;
     bool ConfigDeathEnforceGraveyardDomain = true;
     uint32 ConfigDeathFallbackGraveyardID = 0;

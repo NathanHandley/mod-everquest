@@ -24,20 +24,27 @@
 //   64004 Shadow Exchange (active-script): trade places with a pet, and what enemies put on the player goes to it
 //   259   Area Taunt (active-script, one of TAKP's own; T1308): taunts every enemy near the player, who takes less damage for a while.  Its two spells
 //         are built with the EverQuest Taunt (SpellCombatSkills.cs)
+//   258   Rampage, 260 Warcry, 243 Escape (active; T1554): the converter gives their buttons one empty effect, which ShapeButtonSpell fills in as the spell
+//         store loads.  Escape's forgetting and hiding come after its cast (HandleEscape), Warcry's shorter health from an event on each unit it is on
 // A toggle whose rank leaves effect is taken off by RefreshAAEffects.  Everything here runs on the player's own thread
 
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest.h"
+#include "CombatManager.h"
 #include "Creature.h"
+#include "DBCStores.h"
 #include "DBCStructure.h"
+#include "EventProcessor.h"
 #include "Log.h"
 #include "MWMetaMgr.h"
 #include "Pet.h"
 #include "Player.h"
 #include "Spell.h"
+#include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "ThreatManager.h"
 #include "Unit.h"
 #include "WorldPacket.h"
 
@@ -61,6 +68,192 @@ namespace
     {
         return pet != nullptr && pet->IsCreature() == true && pet->IsAlive() == true && pet->IsInWorld() == true;
     }
+
+    // T1554: what AltAdvancementText.csv promises the players for the three buttons
+    constexpr int32 RAMPAGE_WEAPON_DAMAGE_PERCENT = 200;
+    constexpr float RAMPAGE_RADIUS_IN_YARDS = 8.0f;
+    constexpr int32 ESCAPE_DAMAGE_PERCENT = 30;
+    constexpr int32 ESCAPE_DAMAGE_DURATION_IN_MS = 6000;
+    constexpr float WARCRY_RADIUS_IN_YARDS = 30.0f;         // EverQuest's 100 units
+    struct WarcryRank
+    {
+        int32 FearImmunityInMS;
+        int32 HealthInMS;
+        int32 HealthPercent;
+    };
+    constexpr WarcryRank WARCRY_RANKS[EQ_AA_WARCRY_RANKS] = { { 10000, 10000, 10 }, { 20000, 15000, 15 }, { 30000, 20000, 20 } };
+    constexpr uint8 WARCRY_FEAR_EFFECT = 0;
+    constexpr uint8 WARCRY_HEALTH_EFFECT = 1;
+
+    constexpr uint32 SPELL_ID_ROGUE_STEALTH = 1784;                 // Every EverQuest Rogue has it
+    constexpr uint32 SPELL_IDS_DRUID_PROWL[] = { 9913, 6783, 5215 };  // Highest rank first
+
+    // The first plain row of a duration or a radius (no part by level)
+    SpellDurationEntry const* FindDuration(int32 durationInMS)
+    {
+        for (uint32 i = 0; i < sSpellDurationStore.GetNumRows(); ++i)
+            if (SpellDurationEntry const* entry = sSpellDurationStore.LookupEntry(i))
+                if (entry->Duration[0] == durationInMS && entry->Duration[1] == 0 && entry->Duration[2] == durationInMS)
+                    return entry;
+        return nullptr;
+    }
+
+    SpellRadiusEntry const* FindRadius(float radius)
+    {
+        for (uint32 i = 0; i < sSpellRadiusStore.GetNumRows(); ++i)
+            if (SpellRadiusEntry const* entry = sSpellRadiusStore.LookupEntry(i))
+                if (entry->RadiusMin == radius && entry->RadiusPerLevel == 0.0f && entry->RadiusMax == radius)
+                    return entry;
+        return nullptr;
+    }
+
+    void SetAuraEffect(SpellEffectInfo& effect, AuraType auraType, int32 amount, int32 miscValue, Targets target, SpellRadiusEntry const* radius)
+    {
+        effect.Effect = SPELL_EFFECT_APPLY_AURA;
+        effect.ApplyAuraName = auraType;
+        effect.BasePoints = amount;
+        effect.DieSides = 0;
+        effect.MiscValue = miscValue;
+        effect.TargetA = SpellImplicitTargetInfo(target);
+        effect.TargetB = SpellImplicitTargetInfo();
+        effect.RadiusEntry = radius;
+    }
+
+    // On the unit's own events, so it goes with the unit and runs on its map's thread
+    class WarcryHealthEvent : public BasicEvent
+    {
+    public:
+        explicit WarcryHealthEvent(Unit* owner) : Owner(owner) {}
+        bool Execute(uint64 /*eventTime*/, uint32 /*diff*/) override
+        {
+            uint32 nextLookInMS = 0;
+            if (EverQuestAA->UpdateWarcryHealth(Owner, nextLookInMS) == false)
+                Owner->m_Events.AddEvent(new WarcryHealthEvent(Owner), Owner->m_Events.CalculateTime(nextLookInMS));
+            return true;
+        }
+
+    private:
+        Unit* Owner;
+    };
+}
+
+// LoadCatalog has run by now (OnAfterConfigLoad), so the ranks' spell ids are known.  The core has worked out the row's sides and its target mask already, so both
+// are done again here
+void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
+{
+    if (Active == false || spellInfo == nullptr || EverQuest->ConfigAAButtonEffectsEnable == false)
+        return;
+    uint16 aaID = 0;
+    uint8 rank = 0;
+    for (std::pair<uint16, uint8> const& button : { std::pair<uint16, uint8>(EQ_AA_RAMPAGE, 1), std::pair<uint16, uint8>(EQ_AA_ESCAPE, 1),
+        std::pair<uint16, uint8>(EQ_AA_WARCRY, 1), std::pair<uint16, uint8>(EQ_AA_WARCRY, 2), std::pair<uint16, uint8>(EQ_AA_WARCRY, 3) })
+        if (EverQuestAARank const* rankRow = Catalog.GetRank(button.first, button.second))
+            if (rankRow->SpellID == spellInfo->Id)
+            {
+                aaID = button.first;
+                rank = button.second;
+                break;
+            }
+    if (aaID == 0)
+        return;
+
+    // Only the one empty effect the converter writes: a row that has a real effect is somebody's work, and it wins
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (spellInfo->Effects[i].Effect != uint32(i == 0 ? SPELL_EFFECT_DUMMY : 0))
+        {
+            LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: spell {} is not the empty row expected (effect {} is {}), so it keeps its own effects", aaID,
+                uint32(rank), spellInfo->Id, uint32(i), spellInfo->Effects[i].Effect);
+            return;
+        }
+
+    SpellDurationEntry const* duration = nullptr;
+    SpellRadiusEntry const* radius = nullptr;
+    if (aaID == EQ_AA_RAMPAGE)
+        radius = FindRadius(RAMPAGE_RADIUS_IN_YARDS);
+    else if (aaID == EQ_AA_ESCAPE)
+        duration = FindDuration(ESCAPE_DAMAGE_DURATION_IN_MS);
+    else
+    {
+        radius = FindRadius(WARCRY_RADIUS_IN_YARDS);
+        duration = FindDuration(WARCRY_RANKS[rank - 1].FearImmunityInMS);
+    }
+    if ((radius == nullptr && aaID != EQ_AA_ESCAPE) || (duration == nullptr && aaID != EQ_AA_RAMPAGE))
+    {
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: SpellRadius.dbc or SpellDuration.dbc has no row for it, so spell {} does nothing", aaID, uint32(rank),
+            spellInfo->Id);
+        return;
+    }
+
+    SpellEffectInfo& firstEffect = spellInfo->Effects[0];
+    if (aaID == EQ_AA_RAMPAGE)
+    {
+        firstEffect.Effect = SPELL_EFFECT_WEAPON_PERCENT_DAMAGE;
+        firstEffect.BasePoints = RAMPAGE_WEAPON_DAMAGE_PERCENT;
+        firstEffect.DieSides = 0;
+        firstEffect.TargetA = SpellImplicitTargetInfo(TARGET_SRC_CASTER);
+        firstEffect.TargetB = SpellImplicitTargetInfo(TARGET_UNIT_SRC_AREA_ENEMY);
+        firstEffect.RadiusEntry = radius;
+        // The converter's row has no damage class, and without one nobody could dodge, parry or be missed
+        spellInfo->DmgClass = SPELL_DAMAGE_CLASS_MELEE;
+        spellInfo->AttributesCu |= SPELL_ATTR0_CU_DIRECT_DAMAGE;
+        spellInfo->SetEffectNegative(0);
+        Catalog.RampageSpellID = spellInfo->Id;
+    }
+    else if (aaID == EQ_AA_ESCAPE)
+    {
+        SetAuraEffect(firstEffect, SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, ESCAPE_DAMAGE_PERCENT, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER, nullptr);
+        spellInfo->DurationEntry = duration;
+        Catalog.EscapeSpellID = spellInfo->Id;
+    }
+    else
+    {
+        SetAuraEffect(spellInfo->Effects[WARCRY_FEAR_EFFECT], SPELL_AURA_MECHANIC_IMMUNITY, 0, MECHANIC_FEAR, TARGET_UNIT_CASTER_AREA_PARTY, radius);
+        SetAuraEffect(spellInfo->Effects[WARCRY_HEALTH_EFFECT], SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT, WARCRY_RANKS[rank - 1].HealthPercent, 0,
+            TARGET_UNIT_CASTER_AREA_PARTY, radius);
+        spellInfo->DurationEntry = duration;
+        Catalog.WarcrySpellIDs[rank - 1] = spellInfo->Id;
+    }
+    spellInfo->_InitializeExplicitTargetMask();
+
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA button {} rank {}, spell {}: effect {} aura {} amount {} targets {}/{} radius {}; effect {} aura {} amount {}; {} ms, damage class {}, {}, target mask 0x{:X}",
+        aaID, uint32(rank), spellInfo->Id, spellInfo->Effects[0].Effect, uint32(spellInfo->Effects[0].ApplyAuraName), spellInfo->Effects[0].CalcValue(),
+        uint32(spellInfo->Effects[0].TargetA.GetTarget()), uint32(spellInfo->Effects[0].TargetB.GetTarget()), radius != nullptr ? radius->RadiusMax : 0.0f,
+        spellInfo->Effects[1].Effect, uint32(spellInfo->Effects[1].ApplyAuraName), spellInfo->Effects[1].CalcValue(), spellInfo->GetDuration(), spellInfo->DmgClass,
+        spellInfo->IsPositive() == true ? "helpful" : "harmful", spellInfo->GetExplicitTargetMask());
+}
+
+void EverQuestAAMod::HandleWarcryAuraApply(Unit* unit, Aura const* aura) const
+{
+    if (Active == false || unit == nullptr || aura == nullptr)
+        return;
+    uint32 const* spellIDsEnd = Catalog.WarcrySpellIDs + EQ_AA_WARCRY_RANKS;
+    if (aura->GetId() == 0 || std::find(Catalog.WarcrySpellIDs, spellIDsEnd, aura->GetId()) == spellIDsEnd)
+        return;
+    // Not in here: the aura is still being put on.  This also comes for a refreshed aura and for one loaded at login
+    unit->m_Events.AddEvent(new WarcryHealthEvent(unit), unit->m_Events.CalculateTime(1));
+}
+
+bool EverQuestAAMod::UpdateWarcryHealth(Unit* unit, uint32& nextLookInMS) const
+{
+    nextLookInMS = 0;
+    bool hasStronger = false;
+    for (int32 i = EQ_AA_WARCRY_RANKS - 1; i >= 0; --i)
+    {
+        Aura* aura = Catalog.WarcrySpellIDs[i] != 0 ? unit->GetAura(Catalog.WarcrySpellIDs[i]) : nullptr;
+        AuraEffect* healthEffect = aura != nullptr ? aura->GetEffect(WARCRY_HEALTH_EFFECT) : nullptr;
+        if (healthEffect == nullptr || healthEffect->GetAmount() == 0)
+            continue;
+        int32 timeLeftInMS = WARCRY_RANKS[i].HealthInMS - (aura->GetMaxDuration() - aura->GetDuration());
+        if (hasStronger == true || timeLeftInMS <= 0)
+        {
+            healthEffect->ChangeAmount(0);
+            continue;
+        }
+        hasStronger = true;
+        if (WARCRY_RANKS[i].HealthInMS < WARCRY_RANKS[i].FearImmunityInMS)
+            nextLookInMS = uint32(timeLeftInMS);
+    }
+    return nextLookInMS == 0;
 }
 
 bool EverQuestAAMod::HandleSystemConfigRow(std::string const& key, std::string const& value)
@@ -346,7 +539,8 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
 
 void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
-    if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID))
+    if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID &&
+        spellID != Catalog.EscapeSpellID))
         return;
     if (IsAASpellGranted(player, spellID) == false)
         return;
@@ -356,6 +550,12 @@ void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
     {
         player->CastSpell(player, AreaTauntGuardSpellID, true);
         player->CastSpell(player, AreaTauntSpellID, true);
+        return;
+    }
+
+    if (spellID == Catalog.EscapeSpellID)
+    {
+        HandleEscape(player);
         return;
     }
 
@@ -385,4 +585,54 @@ void EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 
     pet->NearTeleportTo(playerX, playerY, playerZ, playerOrientation);
     player->NearTeleportTo(petX, petY, petZ, petOrientation);
+}
+
+// T1554, Escape: every creature forgets the player, in a dungeon too, and a player who is out of combat then is hidden.  Only the player: pets, henchmen and the
+// group stay in their fight, and a creature that has one of them left turns to it and keeps the player in combat.  Other players forget nothing
+void EverQuestAAMod::HandleEscape(Player* player)
+{
+    if (player == nullptr || player->IsInWorld() == false || player->IsAlive() == false)
+        return;
+    // The next swing would bring the player right back
+    player->AttackStop();
+    player->SendAttackSwingCancelAttack();
+
+    // Looked up again each time: a creature that goes home ends other fights too
+    std::vector<ObjectGuid> foeGUIDs;
+    for (auto const& referencePair : player->GetCombatManager().GetPvECombatRefs())
+        foeGUIDs.push_back(referencePair.first);
+    for (ObjectGuid const& foeGUID : foeGUIDs)
+    {
+        auto const& references = player->GetCombatManager().GetPvECombatRefs();
+        auto referenceIt = references.find(foeGUID);
+        if (referenceIt == references.end())
+            continue;
+        Unit* foe = referenceIt->second->GetOther(player);
+        bool hasOtherTarget = false;
+        for (ThreatReference const* threatReference : foe->GetThreatMgr().GetUnsortedThreatList())
+            if (threatReference->GetVictim() != player && threatReference->IsAvailable() == true)
+            {
+                hasOtherTarget = true;
+                break;
+            }
+        if (hasOtherTarget == true)
+            foe->GetThreatMgr().ClearThreat(player);
+        else
+            referenceIt->second->EndCombat();
+    }
+
+    if (player->IsAlive() == false || player->IsInCombat() == true || player->HasStealthAura() == true)
+        return;
+    // Stealth is a form of its own.  In one that would not let it be cast (cat, bear) it stays off, so Escape never ends or mixes forms; a cat has Prowl instead
+    SpellInfo const* stealthInfo = sSpellMgr->GetSpellInfo(SPELL_ID_ROGUE_STEALTH);
+    ShapeshiftForm form = player->GetShapeshiftForm();
+    if (stealthInfo != nullptr && stealthInfo->CheckShapeshift(form) == SPELL_CAST_OK)
+        player->CastSpell(player, SPELL_ID_ROGUE_STEALTH, true);
+    else if (form == FORM_CAT)
+        for (uint32 prowlSpellID : SPELL_IDS_DRUID_PROWL)
+            if (player->HasActiveSpell(prowlSpellID) == true)
+            {
+                player->CastSpell(player, prowlSpellID, true);
+                break;
+            }
 }

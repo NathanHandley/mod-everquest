@@ -51,6 +51,9 @@ public:
         if (spell == nullptr)
             return;
 
+        // T1554: the ability point buttons Rampage, Warcry and Escape get their effects.  First, so what follows sees the finished row
+        EverQuestAA->ShapeButtonSpell(spell);
+
         // 34-A5 group C (Chaotic Stab): Piercing Backstab's "from behind" is the module's to check (OnSpellCheckCast), so the AA can lift it.  The
         // system configs (its ids) load at OnAfterConfigLoad, before this.  T1310: the Ability Link still has to know the side, for its apparition
         if (EverQuest->IsPiercingBackstabSpell(spell->Id) == true)

@@ -346,6 +346,9 @@ public:
         // Damage over time stacks per caster, but the rest of what those spells do only counts once
         EverQuest->EnforcePerCasterDoTCopyRulesOnAuraApply(unit, aura);
 
+        // T1554: Warcry's extra health ends before its fear immunity
+        EverQuestAA->HandleWarcryAuraApply(unit, aura);
+
         // ModFaction (Alliance line) auras landing on creatures grant the caster a temporary reputation bonus with the creature's faction
         if (unit->IsCreature() == true)
             EverQuest->HandleModFactionAuraApplyOnCreature(unit->ToCreature(), aura);

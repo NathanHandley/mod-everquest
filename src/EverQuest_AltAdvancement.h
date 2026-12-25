@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+class Aura;
 class Creature;
 class Player;
 class Spell;
@@ -67,6 +68,10 @@ struct MWProgressionSummary;
 #define EQ_AA_HAND_BUILT_INTENSIFIED_SKYFALL 64003                      // of its own: the carrier pass puts its two auras on)
 #define EQ_AA_HAND_BUILT_SHADOW_EXCHANGE    64004
 #define EQ_AA_AREA_TAUNT                    259                         // T1308: a TAKP ability with no effect row, whose button casts two spells
+#define EQ_AA_RAMPAGE                       258                         // T1554: three abilities whose button is one spell with an empty effect, which
+#define EQ_AA_WARCRY                        260                         // this module fills in as the spell store loads
+#define EQ_AA_ESCAPE                        243
+#define EQ_AA_WARCRY_RANKS                  3
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -242,6 +247,10 @@ struct EverQuestAACatalog
     uint32 IntensifiedSkyfallSpellID = 0;
     uint32 ShadowExchangeSpellID = 0;
     uint32 AreaTauntButtonSpellID = 0;  // T1308: Area Taunt's button; 0 also when one of the two spells it casts is missing
+    // T1554: the buttons whose empty spell row was filled in (ShapeButtonSpell, as the spell store loads).  0: no such rank, or its row was left alone
+    uint32 RampageSpellID = 0;
+    uint32 EscapeSpellID = 0;
+    uint32 WarcrySpellIDs[EQ_AA_WARCRY_RANKS] = { };
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -394,6 +403,7 @@ private:
     void ResolveHandBuiltSpells();
     bool IsAASpellGranted(Player* player, uint32 spellID);
     void HandleRangersFocusOff(Player* player);
+    void HandleEscape(Player* player);
     Unit* GetShadowExchangePet(Player* player, bool& isOutOfRange);
     void MoveEnemyAurasToPet(Player* player, Unit* pet);
     // C5: one class's 0x578 block (and what the summary reads); false when the class has no trees
@@ -544,6 +554,13 @@ public:
     }
     // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
     bool IsHandBuiltExemptSpell(uint32 spellID) const;
+    // T1554: OnLoadSpellCustomAttr (after LoadCatalog): gives the empty spell rows of Rampage, Warcry and Escape their effects.  The client's rows stay as
+    // they are, so their names and icons do too.  EverQuest.AA.ButtonEffectsEnable 0 leaves them empty
+    void ShapeButtonSpell(SpellInfo* spellInfo);
+    // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
+    void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;
+    // True when the unit is done with (its last Warcry's health is off, or runs as long as the aura), else the time until the next look
+    bool UpdateWarcryHealth(Unit* unit, uint32& nextLookInMS) const;
     // OnSpellCheckCast: an active-toggle spell cast while its aura is up turns it off, and Shadow Exchange needs a pet in reach.  True when refused (res set)
     bool HandleHandBuiltCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
     // OnSpellCast, after the cast went through: Shadow Exchange's swap, and Area Taunt's two spells

@@ -981,6 +981,11 @@ EverQuest.ShowClassMessageOnLogin = True
 #       already holds are kept and do nothing, and no points are refunded.  Read at startup only.
 #	Default: True
 #
+# 	EverQuest.AA.ButtonEffectsEnable
+#		Rampage, Warcry and Escape do what their text says.  False leaves their buttons without an
+#       effect, as before T1554: they only start their cooldown.  Read at startup only.
+#	Default: True
+#
 ###################################################################################################
 
 EverQuest.AA.Enable = True
@@ -991,6 +996,7 @@ EverQuest.AA.BonusSharePercent = 100
 EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
 EverQuest.AA.ResetEnable = True
 EverQuest.AA.SellUnhandledScripts = True
+EverQuest.AA.ButtonEffectsEnable = True
 
 ###################################################################################################
 #

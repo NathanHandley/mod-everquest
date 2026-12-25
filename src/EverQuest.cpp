@@ -439,6 +439,7 @@ void EverQuestMod::LoadConfigurationFile()
     ConfigAAGrantReachedLevelsAtFirstLogin = sConfigMgr->GetOption<bool>("EverQuest.AA.GrantReachedLevelsAtFirstLogin", true);
     ConfigAAResetEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ResetEnable", true);
     ConfigAASellUnhandledScripts = sConfigMgr->GetOption<bool>("EverQuest.AA.SellUnhandledScripts", true);
+    ConfigAAButtonEffectsEnable = sConfigMgr->GetOption<bool>("EverQuest.AA.ButtonEffectsEnable", true);
 
     // Death
     ConfigDeathEnforceGraveyardDomain = sConfigMgr->GetOption<bool>("EverQuest.Death.EnforceGraveyardDomain", true);
