@@ -85,6 +85,11 @@ struct MWProgressionSummary;
 #define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
 #define EQ_AA_FRENZIED_BURNOUT              167
+#define EQ_AA_ELEMENTAL_FORM_FIRE           168
+#define EQ_AA_ELEMENTAL_FORM_WATER          171
+#define EQ_AA_ELEMENTAL_FORM_EARTH          174
+#define EQ_AA_ELEMENTAL_FORM_AIR            177
+#define EQ_AA_ELEMENTAL_FORM_RANKS          3
 #define EQ_AA_PARAGON_OF_SPIRIT             291
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
@@ -277,6 +282,7 @@ struct EverQuestAACatalog
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
     uint32 ShapedButtonCount = 0;
+    std::vector<uint32> ElementalFormSpellIDs;
     std::unordered_set<uint32> FixedDurationSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
@@ -593,6 +599,7 @@ public:
     // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the same for buttons that have EverQuest's old effects, and what their rows can't say
     void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
     void ResolveRepairedButtons();
+    void HandleRepairedButtonCast(Player* player, uint32 spellID);
     uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;

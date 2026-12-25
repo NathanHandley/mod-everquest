@@ -44,6 +44,9 @@
 
 namespace
 {
+    constexpr int32 SPELL_SCHOOL_MASK_EVERY_MAGIC = SPELL_SCHOOL_MASK_ALL & ~SPELL_SCHOOL_MASK_NORMAL;
+    constexpr int32 RATING_MASK_DODGE = 1 << CR_DODGE;
+
     struct OldEffect
     {
         uint32 Effect;
@@ -155,6 +158,46 @@ namespace
             { { SPELL_EFFECT_RESURRECT_NEW, 0, 2200, 0 } },
             { SetTo(SPELL_EFFECT_RESURRECT, 100, 0, Targets(0)), SetTo(SPELL_EFFECT_ENERGIZE_PCT, 40, POWER_MANA, TARGET_UNIT_CASTER) });
 
+        // The four elemental forms.  Effect 0 is the form itself (EverQuest_IllusionSpellScript puts the look on with it)
+        constexpr OldEffect FORM = { SPELL_EFFECT_DUMMY, 0, 0, EQ_SPELLDUMMYTYPE_ILLUSIONPARENT };
+        constexpr int32 OLD_FIRE_SHIELD[] = { 9, 17, 29 };
+        constexpr int32 OLD_FIRE_INTELLECT[] = { 10, 15, 20 };
+        constexpr int32 OLD_FIRE_SPELL_HIT[] = { 1, 3, 5 };
+        constexpr int32 FIRE_SPELL_DAMAGE[] = { 6, 11, 16 };
+        constexpr int32 OLD_EARTH_HEALTH[] = { 50, 100, 200 };
+        constexpr int32 OLD_EARTH_STAMINA[] = { 10, 15, 20 };
+        constexpr int32 EARTH_HEALTH[] = { 2, 4, 6 };
+        constexpr int32 EARTH_ARMOR[] = { 10, 20, 30 };
+        constexpr int32 OLD_AIR_RESISTANCE[] = { 10, 15, 25 };
+        constexpr int32 AIR_DODGE_RATING[] = { 15, 30, 45 };
+        constexpr int32 AIR_SPEED = 10;
+        for (uint8 i = 0; i < EQ_AA_ELEMENTAL_FORM_RANKS; ++i)
+        {
+            uint8 rank = i + 1;
+            add(EQ_AA_ELEMENTAL_FORM_FIRE, rank,
+                { FORM, { AURA, SPELL_AURA_DAMAGE_SHIELD, OLD_FIRE_SHIELD[i], 0 }, { AURA, SPELL_AURA_MOD_STAT, OLD_FIRE_INTELLECT[i], STAT_INTELLECT },
+                    { AURA, SPELL_AURA_MOD_SPELL_HIT_CHANCE, OLD_FIRE_SPELL_HIT[i], 0 } },
+                { Keep(),
+                    Keep(), // An extra, the damage shield: NewEffect() takes it out
+                    SetToAura(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, FIRE_SPELL_DAMAGE[i], SPELL_SCHOOL_MASK_EVERY_MAGIC, TARGET_UNIT_CASTER) });
+
+            add(EQ_AA_ELEMENTAL_FORM_EARTH, rank,
+                { FORM, { SPELL_EFFECT_HEAL, 0, OLD_EARTH_HEALTH[i], 0 }, { AURA, SPELL_AURA_230, OLD_EARTH_HEALTH[i], 0 },
+                    { AURA, SPELL_AURA_MOD_STAT, OLD_EARTH_STAMINA[i], STAT_STAMINA } },
+                { Keep(),
+                    SetToAura(SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT, EARTH_HEALTH[i], 0, TARGET_UNIT_CASTER),
+                    SetToAura(SPELL_AURA_MOD_RESISTANCE_PCT, EARTH_ARMOR[i], SPELL_SCHOOL_MASK_NORMAL, TARGET_UNIT_CASTER) });
+
+            add(EQ_AA_ELEMENTAL_FORM_AIR, rank,
+                { FORM, { AURA, SPELL_AURA_FEATHER_FALL, 0, 0 }, { AURA, SPELL_AURA_WATER_WALK, 0, 0 }, { AURA, SPELL_AURA_HOVER, 0, 57 },
+                    { AURA, SPELL_AURA_MOD_INVISIBILITY_DETECT, 1000, 0 }, { AURA, SPELL_AURA_MOD_RESISTANCE, OLD_AIR_RESISTANCE[i], 124 } },
+                { Keep(),
+                    Keep(), Keep(), Keep(), // An extra, levitation: NewEffect() three times takes it out
+                    Keep(),                 // An extra, seeing the invisible: NewEffect() takes it out
+                    SetToAura(SPELL_AURA_MOD_INCREASE_SPEED, AIR_SPEED, 0, TARGET_UNIT_CASTER),
+                    SetToAura(SPELL_AURA_MOD_RATING, AIR_DODGE_RATING[i], RATING_MASK_DODGE, TARGET_UNIT_CASTER) });
+        }
+
         return shapes;
     }
 
@@ -203,6 +246,11 @@ namespace
         effect.TriggerSpell = 0;
         effect.SpellClassMask = flag96();
         effect.MaxLevel = 0;
+    }
+
+    bool IsElementalForm(uint16 aaID)
+    {
+        return aaID == EQ_AA_ELEMENTAL_FORM_FIRE || aaID == EQ_AA_ELEMENTAL_FORM_WATER || aaID == EQ_AA_ELEMENTAL_FORM_EARTH || aaID == EQ_AA_ELEMENTAL_FORM_AIR;
     }
 
 }
@@ -260,6 +308,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
     if (shape->IsDurationFixed == true)
         Catalog.FixedDurationSpellIDs.insert(spellInfo->Id);
 
+    if (IsElementalForm(shape->AAID) == true)
+        Catalog.ElementalFormSpellIDs.push_back(spellInfo->Id);
     if (shape->AAID == EQ_AA_DIVINE_RESURRECTION)
         spellInfo->AttributesEx4 |= SPELL_ATTR4_NOT_IN_ARENA_OR_RATED_BATTLEGROUND;    // As Rebirth
     spellInfo->_InitializeExplicitTargetMask();
@@ -277,6 +327,23 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
 void EverQuestAAMod::ResolveRepairedButtons()
 {
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
+}
+
+// OnSpellCast, through HandleHandBuiltCast
+void EverQuestAAMod::HandleRepairedButtonCast(Player* player, uint32 spellID)
+{
+    if (std::find(Catalog.ElementalFormSpellIDs.begin(), Catalog.ElementalFormSpellIDs.end(), spellID) == Catalog.ElementalFormSpellIDs.end())
+        return;
+    // One elemental form at a time, and only one rank of it.  Its look is a spell of its own
+    for (uint32 formSpellID : Catalog.ElementalFormSpellIDs)
+    {
+        if (formSpellID == spellID)
+            continue;
+        EverQuestSpell const& formData = EverQuest->GetSpellDataForSpellID(formSpellID);
+        for (uint32 auraSpellID : { formSpellID, formData.MaleFormSpellID, formData.FemaleFormSpellID })
+            if (auraSpellID != 0)
+                player->RemoveAurasDueToSpell(auraSpellID);
+    }
 }
 
 // OnCalcMaxDuration: how much longer a player's spell lasts, in percent

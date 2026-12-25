@@ -564,6 +564,8 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
 
 bool EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
+    if (Active == true && player != nullptr && spellID != 0)
+        HandleRepairedButtonCast(player, spellID);
     if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID &&
         spellID != Catalog.EscapeSpellID && spellID != Catalog.DireCharmButtonSpellID))
         return true;
