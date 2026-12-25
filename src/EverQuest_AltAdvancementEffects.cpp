@@ -325,9 +325,20 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             }
             continue;
         }
+        // Return Kick's parry effect is there only with Return Kick: the core lets whoever has such an effect parry, even with an amount of 0, and Double
+        // Riposte's owners use the same carrier.  So the carrier goes on anew when that changes
+        bool const isReturnKickCarrier = Catalog.ReturnKickCarrierSpellID != 0 && carrierID == Catalog.ReturnKickCarrierSpellID;
+        if (aura != nullptr && isReturnKickCarrier == true && (aura->GetEffect(EFFECT_1) != nullptr) != (parryPercent != 0))
+        {
+            player->RemoveAura(aura);
+            aura = nullptr;
+        }
         if (aura == nullptr)
         {
-            aura = player->AddAura(carrierID, player);
+            if (isReturnKickCarrier == true)
+                aura = player->AddAura(sSpellMgr->GetSpellInfo(carrierID), parryPercent != 0 ? (1 << EFFECT_0) | (1 << EFFECT_1) : 1 << EFFECT_0, player);
+            else
+                aura = player->AddAura(carrierID, player);
             if (aura == nullptr)
             {
                 LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): carrier {} could not be put on (amount {})", player->GetName(), player->GetGUID().GetCounter(),
@@ -345,7 +356,7 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             effect->ChangeAmount(amount);
             ++carrierChanges;
         }
-        AuraEffect* parryEffect = carrierID == Catalog.ReturnKickCarrierSpellID ? aura->GetEffect(EFFECT_1) : nullptr;
+        AuraEffect* parryEffect = isReturnKickCarrier == true ? aura->GetEffect(EFFECT_1) : nullptr;
         if (parryEffect == nullptr)
             continue;
         parryEffect->SetCanBeRecalculated(false);
