@@ -20,6 +20,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -52,6 +53,12 @@ class EverQuest_ManaGainSpellPowerSpellScript : public SpellScript
 
     void AddSpellPowerToManaGain(SpellEffIndex /*effIndex*/)
     {
+        // T1627: the ability Cannibalization gives a share of the caster's mana, and spell power adds nothing to it
+        if (GetCaster() != nullptr && EverQuestAA->IsCannibalizationSpell(GetSpellInfo()->Id) == true)
+        {
+            SetEffectValue(EverQuestAA->GetCannibalizationManaGain(GetCaster()));
+            return;
+        }
         int32 bonus = EverQuest_GetManaGainSpellPowerBonus(GetCaster(), GetSpellInfo()->Id);
         if (bonus <= 0)
             return;

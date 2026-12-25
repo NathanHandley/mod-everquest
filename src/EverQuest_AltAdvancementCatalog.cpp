@@ -934,6 +934,7 @@ void EverQuestAAMod::ResolveCatalogSpells()
     if (Active == false)
         return;
     ResolveFleshQuestItems();   // T1555
+    ResolveRepairedButtons();   // T1627
     std::map<uint32, std::pair<uint16, uint8>> activeSpells;    // A live active rank's spell -> its first (aa_id, rank), for the teacher scan
     for (auto const& rankPair : Catalog.Ranks)
     {

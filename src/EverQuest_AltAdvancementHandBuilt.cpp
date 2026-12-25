@@ -147,6 +147,7 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
 {
     if (Active == false || spellInfo == nullptr || EverQuest->ConfigAAButtonEffectsEnable == false)
         return;
+    ShapeRepairedButtonSpell(spellInfo);    // T1627: buttons with EverQuest's old effects
     uint16 aaID = 0;
     uint8 rank = 0;
     for (std::pair<uint16, uint8> const& button : { std::pair<uint16, uint8>(EQ_AA_RAMPAGE, 1), std::pair<uint16, uint8>(EQ_AA_ESCAPE, 1),
@@ -395,6 +396,9 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
         return false;
     uint32 spellID = spell->GetSpellInfo()->Id;
 
+    if (HandleRepairedButtonCheckCast(player, spellID, res) == true)
+        return true;
+
     if (Catalog.ToggleSpellIDs.count(spellID) != 0 && spell->IsTriggered() == false)
     {
         // Cast while it is up: taken off right here, and the cast is refused without a message.  The core asks this before its cooldown test, so a toggle can
@@ -576,6 +580,8 @@ void EverQuestAAMod::MoveEnemyAurasToPet(Player* player, Unit* pet)
 
 bool EverQuestAAMod::HandleHandBuiltCast(Player* player, uint32 spellID)
 {
+    if (Active == true && player != nullptr && spellID != 0)
+        HandleRepairedButtonCast(player, spellID);
     if (Active == false || player == nullptr || spellID == 0 || (spellID != Catalog.ShadowExchangeSpellID && spellID != Catalog.AreaTauntButtonSpellID &&
         spellID != Catalog.EscapeSpellID && spellID != Catalog.DireCharmButtonSpellID && spellID != Catalog.ActOfValorSpellID))
         return true;

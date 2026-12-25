@@ -546,6 +546,9 @@ public:
 
         uint32 spellID = spellInfo->Id;
 
+        // T1627: Spell Casting Reinforcement's few percent on a heal over time, spread over its ticks
+        damage = EverQuestAA->GetHealOverTimeTick(target, attacker, damage, spellInfo);
+
         // Research 36-X3: a channel's ticks are paid the Elemental Balance price of its cast
         EverQuestMeta->ModifyPeriodicDamage(target, attacker, damage, spellInfo);
         EverQuestMetaKeys::ModifyPeriodicDamage(target, attacker, damage, spellInfo);

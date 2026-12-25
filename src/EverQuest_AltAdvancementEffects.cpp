@@ -87,9 +87,12 @@ namespace
 
     // D1627: per carrier, the sum over the ranks that count (CollectRanksForEffects) of their aura effect values (each rank row holds its own
     // total, so ranks below it are not added)
-    void CollectCarrierAmounts(EverQuestAACatalog const& catalog, std::vector<std::pair<uint16, uint8>> const& ranksForEffects, std::map<uint32, int32>& amounts)
+    // T1627: Return Kick's parry is a percent and has its own effect on the carrier, whose first one is a rating (Double Riposte's)
+    void CollectCarrierAmounts(EverQuestAACatalog const& catalog, std::vector<std::pair<uint16, uint8>> const& ranksForEffects, std::map<uint32, int32>& amounts,
+        int32& returnKickParryPercent)
     {
         amounts.clear();
+        returnKickParryPercent = 0;
         for (auto const& effectivePair : ranksForEffects)
         {
             EverQuestAAAbility const* ability = catalog.GetAbility(effectivePair.first);
@@ -101,6 +104,11 @@ namespace
                 EverQuestAAEffect const& effect = effectIt->second;
                 if (effect.Kind != EQ_AA_EFFECT_KIND_AURA || effect.Carrier == 0 || catalog.CarrierSpellIDs.count(effect.Carrier) == 0)
                     continue;
+                if (effect.AAID == EQ_AA_RETURN_KICK && effect.Carrier == catalog.ReturnKickCarrierSpellID)
+                {
+                    returnKickParryPercent += effect.Value;
+                    continue;
+                }
                 int64 sum = int64(amounts[effect.Carrier]) + int64(effect.Value);
                 amounts[effect.Carrier] = int32(std::clamp<int64>(sum, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
             }
@@ -299,14 +307,16 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
     // The aura there: its amount changed on effect 0; absent: added once, then the amount; a sum of 0: taken off.  The custom amount is kept
     // from the core's recalculation
     std::map<uint32, int32> amounts;
-    CollectCarrierAmounts(Catalog, ranksForEffects, amounts);
+    int32 returnKickParryPercent = 0;
+    CollectCarrierAmounts(Catalog, ranksForEffects, amounts, returnKickParryPercent);
     uint32 carrierChanges = 0;
     for (uint32 carrierID : Catalog.CarrierSpellIDs)
     {
         auto amountIt = amounts.find(carrierID);
         int32 amount = amountIt != amounts.end() ? amountIt->second : 0;
         Aura* aura = player->GetAura(carrierID, player->GetGUID());
-        if (amount == 0)
+        int32 parryPercent = carrierID == Catalog.ReturnKickCarrierSpellID ? returnKickParryPercent : 0;
+        if (amount == 0 && parryPercent == 0)
         {
             if (aura != nullptr)
             {
@@ -315,13 +325,24 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
             }
             continue;
         }
+        // Return Kick's parry effect is there only with Return Kick: the core lets whoever has such an effect parry, even with an amount of 0, and Double
+        // Riposte's owners use the same carrier.  So the carrier goes on anew when that changes
+        bool const isReturnKickCarrier = Catalog.ReturnKickCarrierSpellID != 0 && carrierID == Catalog.ReturnKickCarrierSpellID;
+        if (aura != nullptr && isReturnKickCarrier == true && (aura->GetEffect(EFFECT_1) != nullptr) != (parryPercent != 0))
+        {
+            player->RemoveAura(aura);
+            aura = nullptr;
+        }
         if (aura == nullptr)
         {
-            aura = player->AddAura(carrierID, player);
+            if (isReturnKickCarrier == true)
+                aura = player->AddAura(sSpellMgr->GetSpellInfo(carrierID), parryPercent != 0 ? (1 << EFFECT_0) | (1 << EFFECT_1) : 1 << EFFECT_0, player);
+            else
+                aura = player->AddAura(carrierID, player);
             if (aura == nullptr)
             {
                 LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}): carrier {} could not be put on (amount {})", player->GetName(), player->GetGUID().GetCounter(),
-                    carrierID, amount);
+                    carrierID, amount != 0 ? amount : parryPercent);
                 continue;
             }
             ++carrierChanges;
@@ -333,6 +354,15 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         if (effect->GetAmount() != amount)
         {
             effect->ChangeAmount(amount);
+            ++carrierChanges;
+        }
+        AuraEffect* parryEffect = isReturnKickCarrier == true ? aura->GetEffect(EFFECT_1) : nullptr;
+        if (parryEffect == nullptr)
+            continue;
+        parryEffect->SetCanBeRecalculated(false);
+        if (parryEffect->GetAmount() != parryPercent)
+        {
+            parryEffect->ChangeAmount(parryPercent);
             ++carrierChanges;
         }
     }
@@ -416,6 +446,9 @@ void EverQuestAAMod::BuildEffectStateLines(Player* player, std::vector<std::stri
         Aura* aura = player->GetAura(carrierID, player->GetGUID());
         AuraEffect* effect = aura != nullptr ? aura->GetEffect(EFFECT_0) : nullptr;
         carrierText += aura == nullptr ? fmt::format(" {}=none", carrierID) : fmt::format(" {}={}", carrierID, effect != nullptr ? effect->GetAmount() : 0);
+        AuraEffect* parryEffect = aura != nullptr && carrierID == Catalog.ReturnKickCarrierSpellID ? aura->GetEffect(EFFECT_1) : nullptr;
+        if (parryEffect != nullptr)
+            carrierText += fmt::format(" (Return Kick +{}% parry)", parryEffect->GetAmount());
     }
     lines.push_back(fmt::format("carriers on the character:{}", carrierText.empty() == true ? std::string(" none") : carrierText));
 }

@@ -84,6 +84,24 @@ struct MWProgressionSummary;
 #define EQ_AA_PET_DISCIPLINE                288                         // T1555: "/pet hold", a passive ability that allows a command
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
+// T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
+#define EQ_AA_SPELL_CASTING_REINFORCEMENT   86
+#define EQ_AA_SPELL_CASTING_REINFORCEMENT_MASTERY 266
+#define EQ_AA_DIVINE_RESURRECTION           129
+#define EQ_AA_CELESTIAL_REGENERATION        131
+#define EQ_AA_CANNIBALIZATION               146
+#define EQ_AA_IMPROVED_FAMILIAR             155
+#define EQ_AA_FRENZIED_BURNOUT              167
+#define EQ_AA_ELEMENTAL_FORM_FIRE           168
+#define EQ_AA_ELEMENTAL_FORM_WATER          171
+#define EQ_AA_ELEMENTAL_FORM_EARTH          174
+#define EQ_AA_ELEMENTAL_FORM_AIR            177
+#define EQ_AA_ELEMENTAL_FORM_RANKS          3
+#define EQ_AA_DIVINE_STUN                   188
+#define EQ_AA_PURIFY_BODY                   233
+#define EQ_AA_RETURN_KICK                   240
+#define EQ_AA_FRENZY_OF_SPIRIT              290
+#define EQ_AA_PARAGON_OF_SPIRIT             291
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -278,6 +296,17 @@ struct EverQuestAACatalog
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
+    // T1627: the buttons whose spell row was repaired (0 or not listed: no such rank, or its row was left alone), and the heals over time Reinforcement treats apart
+    uint32 ShapedButtonCount = 0;
+    uint32 JamFestSongCount = 0;
+    uint32 CannibalizationSpellID = 0;
+    uint32 PurifyBodySpellID = 0;
+    uint32 DivineStunSpellID = 0;
+    uint32 ReturnKickCarrierSpellID = 0;
+    std::vector<uint32> ElementalFormSpellIDs;
+    std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
+    std::unordered_set<uint32> FixedDurationSpellIDs;
+    std::unordered_set<uint32> HealOverTimeSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -592,6 +621,19 @@ public:
     // T1554: OnLoadSpellCustomAttr (after LoadCatalog): gives the empty spell rows of Rampage, Warcry and Escape their effects.  The client's rows stay as
     // they are, so their names and icons do too.  EverQuest.AA.ButtonEffectsEnable 0 leaves them empty
     void ShapeButtonSpell(SpellInfo* spellInfo);
+    // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the same for buttons that have EverQuest's old effects, and what their rows can't say
+    void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
+    void ResolveRepairedButtons();
+    void HandleRepairedButtonCast(Player* player, uint32 spellID);
+    bool HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const;
+    void RemoveHarmfulEffects(Player* player);
+    bool IsCannibalizationSpell(uint32 spellID) const;
+    int32 GetCannibalizationHealthCost(Unit const* caster) const;
+    int32 GetCannibalizationManaGain(Unit const* caster) const;
+    int32 GetButtonManaPerTick(Player const* player) const;
+    int32 GetJamFestHastePercent(Unit* caster);
+    uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
+    uint32 GetHealOverTimeTick(Unit* target, Unit* caster, uint32 heal, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;
     // True when the unit is done with (its last Warcry's health is off, or runs as long as the aura), else the time until the next look

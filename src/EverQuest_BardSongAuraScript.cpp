@@ -266,8 +266,18 @@ class EverQuest_BardSongAuraScript: public AuraScript
         }
     }
 
+    // T1627, Jam Fest: a song's second and third effect (ShapeRepairedButtonSpell) are its bard's own attack speed
+    void AddJamFestHaste(AuraEffect const* aurEff, int32& amount, bool& /*canBeRecalculated*/)
+    {
+        if (EverQuest->IsEnabled == false || aurEff == nullptr)
+            return;
+        if (aurEff->GetAuraType() == SPELL_AURA_MOD_MELEE_HASTE || aurEff->GetAuraType() == SPELL_AURA_MOD_RANGED_HASTE)
+            amount = EverQuestAA->GetJamFestHastePercent(GetCaster());
+    }
+
     void Register() override
     {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(EverQuest_BardSongAuraScript::AddJamFestHaste, EFFECT_ALL, SPELL_AURA_ANY);
         OnEffectPeriodic += AuraEffectPeriodicFn(EverQuest_BardSongAuraScript::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
     }
 };
