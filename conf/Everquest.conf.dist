@@ -978,8 +978,8 @@ EverQuest.ShowClassMessageOnLogin = True
 #		The numbers of alternate abilities that can not be bought ("... is not yet available."), split
 #       by spaces.  Whoever has one keeps it and nothing is reset, and an ability that needs one can
 #       be bought without it.  A number leaves the list when its ability works.  Read at startup only.
-#       128 Mass Group Buff, 145 Dire Charm, 186 Flesh to Bone, 187 Call to Corpse: no effect yet.
-#	Default: "128 145 186 187" ("" sells everything)
+#       Empty sells everything, as Nathan chose for abilities that have no effect yet.
+#	Default: ""
 #
 # 	EverQuest.AA.SellUnhandledScripts
 #		A script ability (one whose effect is module code) some effect of which has no handler yet
@@ -1002,7 +1002,7 @@ EverQuest.AA.MaxUnspentPoints = 0
 EverQuest.AA.BonusSharePercent = 100
 EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
 EverQuest.AA.ResetEnable = True
-EverQuest.AA.NotForSale = "128 145 186 187"
+EverQuest.AA.NotForSale = ""
 EverQuest.AA.SellUnhandledScripts = True
 EverQuest.AA.ButtonEffectsEnable = True
 
