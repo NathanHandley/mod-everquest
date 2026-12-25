@@ -904,6 +904,7 @@ void EverQuestMod::ApplyExpLossForSpiritReleaseForPlayer(Player* player)
     {
         // Reduce experience within the current level
         player->SetUInt32Value(PLAYER_XP, curLevelEXP - expToLose);
+        EverQuestAA->MarkAAStateChanged(player);    // T1536: a bar parked at the LevelCap is full no more, and no level change tells the client
         ChatHandler(player->GetSession()).PSendSysMessage("You lost|cffFF0000 {} |rexperience for releasing your spirit!", expToLose);
     }
     else
@@ -1035,6 +1036,7 @@ void EverQuestMod::RestoreDeathExpLossOnResurrectForPlayer(Player* player)
     if (newLevel != startingLevel)
         player->GiveLevel(newLevel);
     player->SetUInt32Value(PLAYER_XP, newExperience);
+    EverQuestAA->MarkAAStateChanged(player);    // T1536: the bar can be parked at the LevelCap again
 
     if (player->GetSession() == nullptr)
         return;
@@ -1346,6 +1348,11 @@ void EverQuestMod::ProcessLevelCapStateForPlayer(Player* player)
         uint32 nextLevelExp = player->GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
         if (nextLevelExp > 0)
             player->SetUInt32Value(PLAYER_XP, nextLevelExp - 1);
+
+        // T1536: once per fill (GiveXP stops before the level up while the bar reports the cap).  An anchor's bar never reports it, so it is parked at
+        // every kill: nothing changed for the client then
+        if (IsPlayerReportingLevelCap(player) == true)
+            EverQuestAA->MarkAAStateChanged(player);
     }
 }
 

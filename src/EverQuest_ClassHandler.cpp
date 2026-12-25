@@ -885,6 +885,8 @@ uint32 EverQuestMod::SpendBonusPoolOnPrimaryForPlayer(Player* player, std::strin
     player->SendLogXPGain(spend, nullptr, 0);
     player->SetUInt32Value(PLAYER_XP, newXP);
     player->MarkProgressionSummaryDirty();
+    if (IsPlayerReportingLevelCap(player) == true)
+        EverQuestAA->MarkAAStateChanged(player);    // T1536: this spend parked the bar at the LevelCap
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
     trans->Append("UPDATE `mod_everquest_character_settings` SET `secondaryExpPool` = `secondaryExpPool` - {} WHERE `guid` = {} AND `secondaryExpPool` >= {}",
         spend, guid, spend);
