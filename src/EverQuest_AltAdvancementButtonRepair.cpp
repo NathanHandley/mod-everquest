@@ -329,8 +329,17 @@ namespace
         return aaID == EQ_AA_ELEMENTAL_FORM_FIRE || aaID == EQ_AA_ELEMENTAL_FORM_WATER || aaID == EQ_AA_ELEMENTAL_FORM_EARTH || aaID == EQ_AA_ELEMENTAL_FORM_AIR;
     }
 
-    // What Purify Body takes off.  A curse, disease, poison or magic always goes.  Anything else goes only when an enemy put it on: what a friend's or the player's
-    // own spell leaves behind (Weakened Soul, Recently Bandaged) stays, and so do a boss's own marks, what outlasts death (resurrection sickness), fear and charm
+    bool HasPositiveEffect(SpellInfo const* spellInfo)
+    {
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+            if (spellInfo->Effects[i].Effect != 0 && spellInfo->IsPositiveEffect(i) == true)
+                return true;
+        return false;
+    }
+
+    // What Purify Body takes off.  A curse, disease, poison or magic goes, unless it is the player's own or a friend's spell that also helps (the Necromancer's Lich
+    // spells cost health, the tree forms root).  Anything else goes only when an enemy put it on: what a friend's or the player's own spell leaves behind (Weakened
+    // Soul, Recently Bandaged) stays, and so do a boss's own marks, what outlasts death (resurrection sickness), fear and charm
     bool IsRemovedByPurifyBody(Player* player, Aura const* aura, EverQuestAACatalog const& catalog)
     {
         SpellInfo const* spellInfo = aura->GetSpellInfo();
@@ -342,16 +351,17 @@ namespace
             return false;
         if (spellInfo->HasAura(SPELL_AURA_MOD_FEAR) == true || spellInfo->HasAura(SPELL_AURA_MOD_CHARM) == true || spellInfo->HasAura(SPELL_AURA_AOE_CHARM) == true)
             return false;
+        Unit* caster = aura->GetCaster();
+        bool const isFromFriend = caster != nullptr ? caster == player || caster->IsFriendlyTo(player) == true : aura->GetCasterGUID().IsPlayer();
+        if (isFromFriend == true && HasPositiveEffect(spellInfo) == true)
+            return false;
         if (spellInfo->Dispel == DISPEL_MAGIC || spellInfo->Dispel == DISPEL_CURSE || spellInfo->Dispel == DISPEL_DISEASE || spellInfo->Dispel == DISPEL_POISON)
             return true;
         if (spellInfo->HasAttribute(SPELL_ATTR0_NO_IMMUNITIES) == true || aura->IsPermanent() == true || spellInfo->HasAreaAuraEffect() == true)
             return false;
-        Unit* caster = aura->GetCaster();
-        if (caster == nullptr)
-            return aura->GetCasterGUID().IsPlayer() == false;
-        if (caster == player || caster->IsFriendlyTo(player) == true)
+        if (isFromFriend == true)
             return false;
-        Creature const* creature = caster->ToCreature();
+        Creature const* creature = caster != nullptr ? caster->ToCreature() : nullptr;
         return creature == nullptr || (creature->isWorldBoss() == false && creature->IsDungeonBoss() == false);
     }
 }
@@ -455,6 +465,11 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
 // ResolveCatalogSpells, with the spell store and spell_linked_spell loaded
 void EverQuestAAMod::ResolveRepairedButtons()
 {
+    // Without the repaired buttons, a heal over time keeps its old rule too
+    Catalog.HealOverTimeSpellIDs.clear();
+    if (EverQuest->ConfigAAButtonEffectsEnable == false)
+        return;
+
     // Divine Stun: the stun is the spell its button chains
     if (Catalog.DivineStunSpellID != 0)
     {
@@ -474,7 +489,6 @@ void EverQuestAAMod::ResolveRepairedButtons()
 
     // The heals over time: a spell that heals in steps for a minute at most, learned by a class (an ability's button and its old copies have learn level 1)
     // or given back by a drain a class learns.  No bard song, no ability
-    Catalog.HealOverTimeSpellIDs.clear();
     std::unordered_set<uint32> recourseSpellIDs;
     for (auto const& dataPair : EverQuest->SpellDataBySpellID)
         if (dataPair.second.RecourseSpellID != 0 && dataPair.second.LearnLevel > 1)
