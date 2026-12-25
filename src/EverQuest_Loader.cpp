@@ -46,6 +46,12 @@ static int32 ModifyEverQuestSpellPowerCost(Spell const* spell, int32 powerCost)
     return std::max<int32>(0, powerCost - savedMana);
 }
 
+// T1555: the EverQuest AA Endless Quiver
+static bool IsEverQuestAmmoKept(Player* player, uint32 ammoItemID)
+{
+    return EverQuest->IsEnabled == true && EverQuestAA->IsArrowKept(player, ammoItemID);
+}
+
 // T1555: the EverQuest AA Acrobatics
 static uint32 ModifyEverQuestFallDamage(Player* player, uint32 damage)
 {
@@ -296,6 +302,7 @@ void Addmod_everquestScripts()
     EverQuestMovementHooks::SpellBaseMana = GetEverQuestSpellBaseMana;
     EverQuestMovementHooks::DamageInterruptExempt = IsEverQuestDamageInterruptExempt;
     EverQuestMovementHooks::FallDamageModifier = ModifyEverQuestFallDamage;
+    EverQuestMovementHooks::AmmoKept = IsEverQuestAmmoKept;
     MWLinkPartnerHooks::InstantInMelee = IsEverQuestLinkSpellInstantInMelee;
     MWLinkPartnerHooks::InMelee = IsInEverQuestLinkSpellMelee;
     MWLinkPartnerHooks::Went = HandleEverQuestLinkSpellWent;

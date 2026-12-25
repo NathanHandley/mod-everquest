@@ -27,6 +27,7 @@
 #include "Item.h"
 #include "Log.h"
 #include "MWAbilityLink.h"
+#include "ObjectMgr.h"
 #include "Pet.h"
 #include "Player.h"
 #include "Spell.h"
@@ -89,6 +90,7 @@ bool EverQuestAAMod::IsMeleeScriptSPA(uint16 spa)
         case EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY:
         case EQ_AA_SPA_SCRIPT_BANDAGE_WOUND:
         case EQ_AA_SPA_SCRIPT_FIRST_AID:            // group E
+        case EQ_AA_SPA_SCRIPT_ENDLESS_QUIVER:       // T1555
         case EQ_AA_SPA_SCRIPT_MW_LAY_ON_HANDS:      // T1555
         case EQ_AA_SPA_SCRIPT_MW_PET_COMPONENTS:    // T1555
         case EQ_AA_SPA_SCRIPT_MW_PET_DAMAGE:        // T1555
@@ -373,4 +375,17 @@ uint32 EverQuestAAMod::GetElementalPactDamage(Unit* attacker, uint32 damage)
     if (percent <= 0)
         return damage;
     return uint32(std::min<uint64>(uint64(damage) * uint64(100 + percent) / 100, uint64(std::numeric_limits<int32>::max())));
+}
+
+// Endless Quiver (AA 205, SPA 251, T1555): a shot leaves the arrow in the bags.  Arrows only, no bullets, and the client wants one there to shoot at all.
+// The 15% faster shots of its text come later
+bool EverQuestAAMod::IsArrowKept(Player* player, uint32 ammoItemID)
+{
+    if (Active == false || player == nullptr)
+        return false;
+    ItemTemplate const* ammoTemplate = sObjectMgr->GetItemTemplate(ammoItemID);
+    if (ammoTemplate == nullptr || ammoTemplate->Class != ITEM_CLASS_PROJECTILE || ammoTemplate->SubClass != ITEM_SUBCLASS_ARROW)
+        return false;
+    int32 percent = GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_ENDLESS_QUIVER);
+    return percent > 0 && (percent >= 100 || roll_chance_i(percent) == true);
 }
