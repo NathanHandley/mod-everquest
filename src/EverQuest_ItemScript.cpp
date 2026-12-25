@@ -22,6 +22,7 @@
 #include "SpellScript.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -94,9 +95,36 @@ class EverQuest_SlotshiftTransformSpellScript : public SpellScript
     }
 };
 
+// T1555, Flesh to Bone (EverQuest AA 186) targets an item in the bags the same way, and turns the whole stack into Bone Chips
+class EverQuest_FleshToBoneSpellScript : public SpellScript
+{
+    PrepareSpellScript(EverQuest_FleshToBoneSpellScript);
+
+    SpellCastResult CheckCast()
+    {
+        Player* player = GetCaster() != nullptr ? GetCaster()->ToPlayer() : nullptr;
+        if (EverQuest->IsEnabled == false || player == nullptr)
+            return SPELL_FAILED_SPELL_UNAVAILABLE;
+        return EverQuestAA->CheckFleshToBone(player, GetExplTargetItem(), GetSpellInfo()->Id, GetSpell()->IsMWDryCheck() == false);
+    }
+
+    void HandleFleshToBone(SpellEffIndex /*effIndex*/)
+    {
+        if (Player* player = GetCaster() != nullptr ? GetCaster()->ToPlayer() : nullptr)
+            EverQuestAA->HandleFleshToBone(player, GetExplTargetItem(), GetSpell());
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(EverQuest_FleshToBoneSpellScript::CheckCast);
+        OnEffectHit += SpellEffectFn(EverQuest_FleshToBoneSpellScript::HandleFleshToBone, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
 void AddEverQuestItemScripts()
 {
     new EverQuest_ItemScript();
     new EverQuest_AllItemScript();
     RegisterSpellScript(EverQuest_SlotshiftTransformSpellScript);
+    RegisterSpellScript(EverQuest_FleshToBoneSpellScript);
 }

@@ -41,6 +41,7 @@
 class Aura;
 class Creature;
 class Player;
+class Item;
 class Spell;
 class SpellInfo;
 enum WeaponAttackType : uint8;
@@ -270,6 +271,9 @@ struct EverQuestAACatalog
     uint32 WarcrySpellIDs[EQ_AA_WARCRY_RANKS] = { };
     uint32 MassGroupBuffSpellID = 0;    // T1555
     uint32 ActOfValorSpellID = 0;       // T1555
+    // T1555, Flesh to Bone: mod_everquest_aa_flesh_item (optional: absent, the ability refuses every item), and those of its items a quest asks for or gives (OnStartup)
+    std::unordered_set<uint32> FleshItemTemplateIDs;
+    std::unordered_set<uint32> FleshQuestItemTemplateIDs;
     // T1555, Dire Charm: its button (0: no such rank, or a charm is missing), the charms of Enchanter, Druid and Necromancer, and EverQuest's rare creatures
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
@@ -617,6 +621,12 @@ public:
     Player* GetActOfValorTarget(Player* player, SpellCastResult& res) const;
     bool HandleActOfValorCheckCast(Player* player, SpellCastResult& res);
     bool HandleActOfValorCast(Player* player);
+    // T1555, Flesh to Bone (EverQuest_AltAdvancementFleshToBone.cpp).  The button is the spell script EverQuest_FleshToBoneSpellScript's
+    void LoadFleshItems();
+    void ResolveFleshQuestItems();
+    std::string GetFleshToBoneRefusal(Player* player, Item* item) const;
+    SpellCastResult CheckFleshToBone(Player* player, Item* item, uint32 spellID, bool sendRefusal);
+    void HandleFleshToBone(Player* player, Item* item, Spell* spell);
     void EndPetHold(Player* player, bool isLogout);
     bool IsDireCharmSpell(uint32 spellID) const // One of the charms, not the button
     {

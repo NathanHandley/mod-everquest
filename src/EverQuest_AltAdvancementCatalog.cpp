@@ -865,6 +865,7 @@ void EverQuestAAMod::LoadCatalog(bool enableAtStartup, int32 configMaxExpansionI
     // 34-A4: the focus blocks of the live focus abilities (the spell groups first; their table is optional)
     LoadSpellGroups();
     LoadSpellCastTimes();   // D28
+    LoadFleshItems();   // T1555
     BuildCatalogFocuses();
     if (Catalog.WaitingHandMadeSlotCount != 0)
         LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} tree slots wait for research 36's hand-made abilities (36-X6)", Catalog.WaitingHandMadeSlotCount);
@@ -932,6 +933,7 @@ void EverQuestAAMod::ResolveCatalogSpells()
     ResolveHandBuiltSpells();   // 36-X6
     if (Active == false)
         return;
+    ResolveFleshQuestItems();   // T1555
     std::map<uint32, std::pair<uint16, uint8>> activeSpells;    // A live active rank's spell -> its first (aa_id, rank), for the teacher scan
     for (auto const& rankPair : Catalog.Ranks)
     {
