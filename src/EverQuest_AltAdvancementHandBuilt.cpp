@@ -396,7 +396,7 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
         return false;
     uint32 spellID = spell->GetSpellInfo()->Id;
 
-    if (HandleRepairedButtonCheckCast(player, spellID, res) == true)
+    if (HandleRepairedButtonCheckCast(player, spell, res) == true)
         return true;
 
     if (Catalog.ToggleSpellIDs.count(spellID) != 0 && spell->IsTriggered() == false)

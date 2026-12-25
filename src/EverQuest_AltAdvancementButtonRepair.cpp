@@ -19,15 +19,18 @@
 //   - Rows: as the spell store loads, each spell's effects are replaced (BUTTON_SHAPES).  Only when the row still holds exactly the old effects named there:
 //     any other row is somebody's work, so it is reported and stays.  The client's rows stay as they are
 //   - Code for what a row can't say: mana by hundredths of a percent, one elemental form at a time, Cannibalization's shares, Purify Body's cleansing, Jam Fest's
-//     attack speed on the songs themselves
+//     attack speed on the songs themselves, the two burns' cost and damage, and the level up to which four crowd controls work
 //   - Spell Casting Reinforcement on heals over time: 3, 6 and 10 % (Nathan's page), with the healing spread over the whole ticks
 // Everything here is worked out at startup and only read afterwards, or runs on the player's own thread
 
 #include "EverQuest_AltAdvancement.h"
 #include "EverQuest.h"
+#include "Chat.h"
 #include "Creature.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
+#include "DataMap.h"
+#include "GameTime.h"
 #include "Log.h"
 #include "MWMetaMgr.h"
 #include "Player.h"
@@ -39,6 +42,7 @@
 #include "Unit.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -53,6 +57,20 @@ namespace
     constexpr int32 JAM_FEST_HASTE_PERCENT_PER_RANK = 2;
     constexpr int32 JAM_FEST_RANKS = 3;
     constexpr uint32 DIVINE_STUN_MAX_CREATURE_LEVEL = 70;
+
+    // Mana Burn and Life Burn (Nathan, 2026-12-25)
+    constexpr int32 OLD_BURN_DAMAGE = 88;
+    constexpr int32 LIFE_BURN_HEALTH_LEFT_PERCENT = 20;
+    constexpr int32 BURN_PLAYER_HEALTH_PERCENT = 35;                // The most one burn takes from a player or a player's pet, of the full health
+    constexpr uint64 BURN_PLAYER_MARK_IN_MS = 60000;                // and how long neither burn affects that target again
+    constexpr char const* BURN_MARK_CUSTOMDATA = "EQBurnMark";
+
+    // On the player or pet a burn hit, whoever's burn it was.  Only touched on that unit's own map thread
+    class BurnMarkState : public DataMap::Base
+    {
+    public:
+        uint64 EndsAtGameTimeMS = 0;
+    };
 
     constexpr uint32 HEAL_OVER_TIME_MAX_DURATION_IN_MS = 60000;     // Longer ones are regeneration buffs
     constexpr uint32 REINFORCEMENT_HEAL_OVER_TIME_PERCENT[] = { 3, 6, 10 };
@@ -260,6 +278,10 @@ namespace
             shape.IsDurationFixed = true;
         }
 
+        // Mana Burn and Life Burn keep their hit, whose amount HandleBurnDamage sets at the cast.  Life Burn's damage over time goes
+        add(EQ_AA_MANA_BURN, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, OLD_BURN_DAMAGE, 0 } }, { Keep() });
+        add(EQ_AA_LIFE_BURN, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, OLD_BURN_DAMAGE, 0 }, { AURA, SPELL_AURA_PERIODIC_DAMAGE, 825, 0 } }, { Keep() });
+
         // Cannibalization keeps its row: its two scripts ask GetCannibalizationHealthCost and GetCannibalizationManaGain for the amounts
         add(EQ_AA_CANNIBALIZATION, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, 2047, 0 }, { SPELL_EFFECT_ENERGIZE, 0, 1066, POWER_MANA } }, { Keep(), Keep() });
 
@@ -451,6 +473,14 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         Catalog.DivineStunSpellID = spellInfo->Id;
     if (shape->AAID == EQ_AA_RETURN_KICK)
         Catalog.ReturnKickCarrierSpellID = spellInfo->Id;
+    if (shape->AAID == EQ_AA_MANA_BURN || shape->AAID == EQ_AA_LIFE_BURN)
+    {
+        // They grow with the caster's mana or health already: no critical hit, no spell power, no talent, no worn focus
+        spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
+        spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
+        spellData.DamageIsFixed = true;
+        (shape->AAID == EQ_AA_MANA_BURN ? Catalog.ManaBurnSpellID : Catalog.LifeBurnSpellID) = spellInfo->Id;
+    }
     spellInfo->_InitializeExplicitTargetMask();
     ++Catalog.ShapedButtonCount;
 
@@ -467,6 +497,7 @@ void EverQuestAAMod::ResolveRepairedButtons()
 {
     // Without the repaired buttons, a heal over time keeps its old rule too
     Catalog.HealOverTimeSpellIDs.clear();
+    Catalog.OwnLevelLimitSpellIDs.clear();
     if (EverQuest->ConfigAAButtonEffectsEnable == false)
         return;
 
@@ -486,6 +517,13 @@ void EverQuestAAMod::ResolveRepairedButtons()
         if (isRaised == false)
             LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Divine Stun, spell {}, chains no stun, so its level limit stays as it is", Catalog.DivineStunSpellID);
     }
+
+    // Four crowd controls that stopped at creature level 52 or 55.  Their old limits still hold for a player's pet
+    // (EverQuestMod::IsSpellBlockedByMaxCreatureTargetLevel)
+    for (uint16 aaID : { EQ_AA_TURN_UNDEAD, EQ_AA_TURN_SUMMONED, EQ_AA_DEAD_MESMERIZATION, EQ_AA_FEARSTORM })
+        for (auto rankIt = Catalog.Ranks.lower_bound(std::make_pair(aaID, uint8(0))); rankIt != Catalog.Ranks.end() && rankIt->first.first == aaID; ++rankIt)
+            if (rankIt->second.SpellID != 0)
+                Catalog.OwnLevelLimitSpellIDs.insert(rankIt->second.SpellID);
 
     // The heals over time: a spell that heals in steps for a minute at most, learned by a class (an ability's button and its old copies have learn level 1)
     // or given back by a drain a class learns.  No bard song, no ability
@@ -519,6 +557,7 @@ void EverQuestAAMod::ResolveRepairedButtons()
 
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Jam Fest gives attack speed with {} songs", Catalog.JamFestSongCount);
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} spells work on creatures up to the caster's own level, and on no boss", Catalog.OwnLevelLimitSpellIDs.size());
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Spell Casting Reinforcement treats {} spells as heals over time", Catalog.HealOverTimeSpellIDs.size());
 }
 
@@ -559,14 +598,91 @@ void EverQuestAAMod::RemoveHarmfulEffects(Player* player)
 }
 
 // OnSpellCheckCast, through HandleHandBuiltCheckCast: Cannibalization never kills, and does nothing for a character without mana
-bool EverQuestAAMod::HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const
+bool EverQuestAAMod::HandleRepairedButtonCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const
 {
+    uint32 const spellID = spell->GetSpellInfo()->Id;
+    if (IsBurnSpell(spellID) == true)
+        return HandleBurnCheckCast(player, spell, res);
     if (Catalog.CannibalizationSpellID == 0 || spellID != Catalog.CannibalizationSpellID)
         return false;
     if (player->GetMaxPower(POWER_MANA) != 0 && player->HasActivePowerType(POWER_MANA) == true && player->GetHealth() > player->CountPctFromMaxHealth(CANNIBALIZATION_HEALTH_PERCENT))
         return false;
     res = SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
     return true;
+}
+
+bool EverQuestAAMod::IsBurnSpell(uint32 spellID) const
+{
+    return spellID != 0 && (spellID == Catalog.ManaBurnSpellID || spellID == Catalog.LifeBurnSpellID);
+}
+
+// True when refused (res set), which costs no mana, no health and no reuse time.  The core asks at the start and at the end of the cast
+bool EverQuestAAMod::HandleBurnCheckCast(Player* player, Spell const* spell, SpellCastResult& res) const
+{
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    if (spellInfo->Id == Catalog.ManaBurnSpellID && player->GetPower(POWER_MANA) == 0)
+    {
+        res = SPELL_FAILED_NO_POWER;
+        return true;
+    }
+    Unit* target = spell->m_targets.GetUnitTarget();
+    if (target == nullptr)
+        return false;
+    if (target->IsImmunedToDamageOrSchool(spellInfo->GetSchoolMask()) == true)
+    {
+        res = SPELL_FAILED_IMMUNE;
+        return true;
+    }
+    uint64 const nowInMS = uint64(GameTime::GetGameTimeMS().count());
+    BurnMarkState const* mark = target->CustomData.Get<BurnMarkState>(BURN_MARK_CUSTOMDATA);
+    if (mark == nullptr || mark->EndsAtGameTimeMS <= nowInMS)
+        return false;
+    if (spell->IsMWDryCheck() == false)
+        ChatHandler(player->GetSession()).SendSysMessage(fmt::format("{} was hit by a Mana Burn or Life Burn a short time ago. Neither has an effect there for another {} seconds.",
+            target->GetName(), (mark->EndsAtGameTimeMS - nowInMS + 999) / 1000));
+    res = SPELL_FAILED_CUSTOM_ERROR; // Custom id 0: no text of the client's own; the chat line says why
+    return true;
+}
+
+// OnSpellCheckCast, once nothing refuses the cast.  The core's last check comes right before the cost and the hit, so the damage is set here; OnSpellCast is only
+// called after the hit.  Mana Burn deals the caster's mana and Life Burn the caster's health; a player or a player's pet loses 35 % of full health at most, before
+// anything that lowers damage
+void EverQuestAAMod::HandleBurnDamage(Player* player, Spell* spell)
+{
+    if (Active == false || spell->IsMWDryCheck() == true || IsBurnSpell(spell->GetSpellInfo()->Id) == false)
+        return;
+    uint32 damage = spell->GetSpellInfo()->Id == Catalog.ManaBurnSpellID ? player->GetPower(POWER_MANA) : player->GetHealth();
+    Unit* target = spell->m_targets.GetUnitTarget();
+    if (target != nullptr && target->IsControlledByPlayer() == true)
+        damage = std::min<uint32>(damage, target->CountPctFromMaxHealth(BURN_PLAYER_HEALTH_PERCENT));
+    damage = std::min<uint32>(damage, uint32(std::numeric_limits<int32>::max()));
+    GetPlayerState(player)->BurnDamage = damage;
+    spell->SetSpellValue(SPELLVALUE_BASE_POINT0, int32(damage));
+}
+
+// OnSpellCast, after the hit.  Mana Burn takes all the mana; Life Burn leaves 20 % of full health, or what there is if that is less.  A player or a player's pet
+// is safe from both burns for a minute
+void EverQuestAAMod::HandleBurnCast(Player* player, Spell* spell)
+{
+    if (Active == false || spell == nullptr || spell->GetSpellInfo() == nullptr || IsBurnSpell(spell->GetSpellInfo()->Id) == false)
+        return;
+    if (Unit* target = spell->m_targets.GetUnitTarget())
+        if (target->IsControlledByPlayer() == true)
+            target->CustomData.GetDefault<BurnMarkState>(BURN_MARK_CUSTOMDATA)->EndsAtGameTimeMS = uint64(GameTime::GetGameTimeMS().count()) + BURN_PLAYER_MARK_IN_MS;
+    if (player->IsAlive() == false)
+        return;
+    if (spell->GetSpellInfo()->Id == Catalog.ManaBurnSpellID)
+        player->SetPower(POWER_MANA, 0);
+    else
+        player->SetHealth(std::min<uint32>(player->GetHealth(), std::max<uint32>(player->CountPctFromMaxHealth(LIFE_BURN_HEALTH_LEFT_PERCENT), 1)));
+}
+
+// What the target has on it can lower a burn's damage, but never raise it
+void EverQuestAAMod::ApplyBurnDamageLimit(Unit* attacker, int32& damage, SpellInfo const* spellInfo)
+{
+    if (Active == false || attacker == nullptr || spellInfo == nullptr || attacker->IsPlayer() == false || IsBurnSpell(spellInfo->Id) == false)
+        return;
+    damage = std::min<int32>(damage, int32(GetPlayerState(attacker->ToPlayer())->BurnDamage));
 }
 
 bool EverQuestAAMod::IsCannibalizationSpell(uint32 spellID) const

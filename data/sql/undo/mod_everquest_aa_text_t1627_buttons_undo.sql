@@ -7,4 +7,11 @@ UPDATE `mod_everquest_aa_text` SET `description` = 'Removes all negative effects
 UPDATE `mod_everquest_aa_text` SET `description` = 'Reduces the reuse time of your Feign Death by 1/3/5 seconds.' WHERE `aa_id` = 237;
 UPDATE `mod_everquest_aa_text` SET `description` = 'Increases the duration of your beneficial spells by 50%, and the duration of your heal-over-time spells by a further 10%.' WHERE `aa_id` = 266;
 UPDATE `mod_everquest_aa_text` SET `description` = 'Sends you into a frenzy, increasing your attack speed by 30% and your damage by 10% for 45 seconds. Reuse: 3 minutes.' WHERE `aa_id` = 290;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear and damage over time spell against undead. Each rank increases the damage. Reuse: 1 minute.' WHERE `aa_id` = 133;
+UPDATE `mod_everquest_aa_text` SET `description` = 'Deals unresistable damage based on your current mana. Reuse: 3 minutes.' WHERE `aa_id` = 154;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear and damage over time spell against summoned creatures. Reuse: 1 minute.' WHERE `aa_id` = 181;
+UPDATE `mod_everquest_aa_text` SET `description` = 'Deals unresistable damage equal to your current health, draining your own life, and leaves a life bond that damages you over time. Reuse: 2 minutes.' WHERE `aa_id` = 183;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area mesmerize that is hard to resist, against undead. Reuse: 1 minute.' WHERE `aa_id` = 184;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear that is hard to resist. Reuse: 2 minutes.' WHERE `aa_id` = 185;
+UPDATE `mod_everquest_aa_text` SET `description` = 'This ability will give you increased healing ability per bandage by 10, 25, and 50 percent.' WHERE `aa_id` = 263;
 DELETE FROM `updates` WHERE `name` = 'mod_everquest_aa_text_t1627_buttons.sql';

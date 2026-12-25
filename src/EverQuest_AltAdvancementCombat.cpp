@@ -283,7 +283,8 @@ bool EverQuestAAMod::RollSuperiorMend(Player* player, uint32 spellID)
 
 // Bandage Wound (SPA 282, D32 "Damage won't interrupt"): the core asks, on damage only, for each aura damage would remove and for the channel it
 // would interrupt.  A bandage (MECHANIC_BANDAGE: the First Aid bandages, aura and channel) on a player who has the AA is kept.  Moving and every
-// other interrupt are the core's as before, and Recently Bandaged and the heal amount are unchanged.  Every rank gives the same (the Integrator)
+// other interrupt are the core's as before, and Recently Bandaged is unchanged.  Every rank gives the same here (the Integrator), and more healing by rank
+// below (Nathan, 2026-12-25, T1627)
 bool EverQuestAAMod::IsBandageDamageExempt(Unit const* unit, SpellInfo const* spellInfo)
 {
     if (Active == false || unit == nullptr || spellInfo == nullptr || unit->IsPlayer() == false || spellInfo->Mechanic != MECHANIC_BANDAGE)
@@ -297,13 +298,15 @@ bool EverQuestAAMod::IsBandageDamageExempt(Unit const* unit, SpellInfo const* sp
 
 // Group E: First Aid (SPA 269, D29) raises a WoW bandage's heal by its percent.  The core hands the caster to ModifyHealReceived as the healer on
 // a periodic heal tick (AuraEffect::HandlePeriodicHealAurasTick, after the healing bonuses and the crit), so the bandager's value counts, as EQ's
-// bind wound cap is the binder's, whoever is bandaged
+// bind wound cap is the binder's, whoever is bandaged.  Bandage Wound's 10, 25 or 50 % (T1627) are added to it, not multiplied
 void EverQuestAAMod::ApplyAAFirstAid(Unit* healer, uint32& heal, SpellInfo const* spellInfo)
 {
     if (Active == false || healer == nullptr || spellInfo == nullptr || heal == 0 || healer->IsPlayer() == false || spellInfo->Mechanic != MECHANIC_BANDAGE)
         return;
     Player* player = healer->ToPlayer();
     int32 percent = GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_FIRST_AID);
+    if (EverQuest->ConfigAAButtonEffectsEnable == true)
+        percent += GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_BANDAGE_WOUND);
     if (percent <= 0)
         return;
     uint32 before = heal;

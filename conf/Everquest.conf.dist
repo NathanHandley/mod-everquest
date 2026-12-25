@@ -989,8 +989,10 @@ EverQuest.ShowClassMessageOnLogin = True
 #	Default: True
 #
 # 	EverQuest.AA.ButtonEffectsEnable
-#		Rampage, Warcry and Escape do what their text says.  False leaves their buttons without an
-#       effect, as before T1554: they only start their cooldown.  Read at startup only.
+#		Rampage, Warcry and Escape do what their text says, and so do the abilities repaired with
+#       T1627 (the elemental forms, Mana Burn, Life Burn, Turn Undead, Bandage Wound and others).
+#       False leaves the first three without an effect and the others with their old one.  Read at
+#       startup only.
 #	Default: True
 #
 ###################################################################################################

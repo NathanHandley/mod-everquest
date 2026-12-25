@@ -1,5 +1,6 @@
--- MergedWorlds 2026-12-25, T1627: six abilities whose text changes with the repair of the buttons: Spell Casting Reinforcement (86) and its Mastery (266),
--- Jam Fest (225), Purify Body (233), Rapid Feign (237; only its text was wrong) and Frenzy of Spirit (290).
+-- MergedWorlds 2026-12-25, T1627: the abilities whose text changes with the repair of the buttons: Spell Casting Reinforcement (86) and its Mastery (266),
+-- Jam Fest (225), Purify Body (233), Rapid Feign (237; only its text was wrong), Frenzy of Spirit (290),
+-- Turn Undead (133), Mana Burn (154), Turn Summoned (181), Life Burn (183), Dead Mesmerization (184), Fearstorm (185) and Bandage Wound (263).
 -- The text is the one the game's window and the website show.  No tree changes, so nobody's abilities are reset.  The file may run twice, and changes
 -- nothing on data converted with the new text.
 -- The way back: data/sql/undo/mod_everquest_aa_text_t1627_buttons_undo.sql, by hand only.
@@ -9,3 +10,10 @@ UPDATE `mod_everquest_aa_text` SET `description` = 'Removes all negative effects
 UPDATE `mod_everquest_aa_text` SET `description` = 'Reduces the reuse time of your Feign Death by 10/25/50%.' WHERE `aa_id` = 237;
 UPDATE `mod_everquest_aa_text` SET `description` = 'Increases the duration of your beneficial spells by 50%. Your heal-over-time spells last 10% longer in all and heal that much more.' WHERE `aa_id` = 266;
 UPDATE `mod_everquest_aa_text` SET `description` = 'Sends you into a frenzy, increasing your damage by 10% and your attack speed by 25% for 45 seconds, on top of other haste. Only the strongest such bonus counts, so a bard song that gives one does not add to it. Reuse: 3 minutes.' WHERE `aa_id` = 290;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear and damage over time spell against undead creatures up to your own level. It does not work on bosses. Each rank increases the damage. Reuse: 1 minute.' WHERE `aa_id` = 133;
+UPDATE `mod_everquest_aa_text` SET `description` = 'Burns all your mana and deals that much unresistable damage. Against players and their pets the damage is limited to 35% of the target''s full health, but all your mana is still used, and for one minute afterwards neither Mana Burn nor Life Burn works on that target. It cannot be a critical hit and does not grow with spell power. Reuse: 3 minutes.' WHERE `aa_id` = 154;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear and damage over time spell against summoned creatures up to your own level. It does not work on bosses. Reuse: 1 minute.' WHERE `aa_id` = 181;
+UPDATE `mod_everquest_aa_text` SET `description` = 'Deals unresistable damage equal to your current health and leaves you with 20% of your full health. You then feign death and slowly recover some health. Against players and their pets the damage is limited to 35% of the target''s full health, but you still lose the health, and for one minute afterwards neither Mana Burn nor Life Burn works on that target. It cannot be a critical hit and does not grow with spell power. Reuse: 2 minutes.' WHERE `aa_id` = 183;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area mesmerize that is hard to resist, against undead creatures up to your own level. It does not work on bosses. Reuse: 1 minute.' WHERE `aa_id` = 184;
+UPDATE `mod_everquest_aa_text` SET `description` = 'An area fear that is hard to resist, against creatures up to your own level. It does not work on bosses. Reuse: 2 minutes.' WHERE `aa_id` = 185;
+UPDATE `mod_everquest_aa_text` SET `description` = 'Damage no longer interrupts your bandaging, and your bandages heal 10/25/50% more, on yourself and on others. This is added to the bonus of First Aid.' WHERE `aa_id` = 263;
