@@ -16,6 +16,7 @@
 
 #include "ByteBuffer.h"
 #include "CharmInfo.h"
+#include "MWMetaPetKeys.h"
 #include "ObjectAccessor.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -236,7 +237,9 @@ static bool HandlePetActionPacketReceive(WorldSession* session, WorldPacket cons
         return true;
     if (player->IsValidAttackTarget(target) == false)
         return false;
-    EverQuestAA->EndPetHold(player); // Before the order itself: the pets fight on with the stance they had
+    // Before the order itself: the pets fight on with the stance they had.  Not when the core refuses the order (Meta's Focused Commander)
+    if (MWMetaPetKeys::IgnoresCommands(player) == false)
+        EverQuestAA->EndPetHold(player);
     return true;
 }
 
