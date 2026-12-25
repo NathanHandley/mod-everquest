@@ -70,6 +70,33 @@ uint8 EverQuestAAMod::GetBuyingSlotForEQClass(Player* player, uint8 eqClass)
     return MAX_MW_CLASS_SLOTS;
 }
 
+uint32 EverQuestAAMod::GetAccountKey(uint8 slot, uint8 eqClass)
+{
+    return slot == MW_CLASS_SLOT_BONUS ? EQ_AA_BONUS_ACCOUNT_OFFSET + uint32(eqClass) : uint32(eqClass);
+}
+
+uint32 EverQuestAAMod::GetAccountKeyForEQClass(Player* player, uint8 eqClass)
+{
+    bool isBonus = eqClass != 0 && GetSlotEQClass(player, MW_CLASS_SLOT_BONUS) == eqClass;
+    return GetAccountKey(isBonus == true ? uint8(MW_CLASS_SLOT_BONUS) : uint8(MW_CLASS_SLOT_PRIMARY), eqClass);
+}
+
+uint32 EverQuestAAMod::GetAccountKeyForGMNumber(Player* player, uint8 number, uint8& eqClass)
+{
+    if (number > EQ_AA_GM_OWN_ACCOUNT_OFFSET && number <= EQ_AA_GM_OWN_ACCOUNT_OFFSET + EQ_AA_HIGHEST_EQCLASS)
+    {
+        eqClass = uint8(number - EQ_AA_GM_OWN_ACCOUNT_OFFSET);
+        return GetAccountKey(MW_CLASS_SLOT_PRIMARY, eqClass);
+    }
+    if (number > EQ_AA_BONUS_ACCOUNT_OFFSET && number <= EQ_AA_BONUS_ACCOUNT_OFFSET + EQ_AA_HIGHEST_EQCLASS)
+    {
+        eqClass = uint8(number - EQ_AA_BONUS_ACCOUNT_OFFSET);
+        return GetAccountKey(MW_CLASS_SLOT_BONUS, eqClass);
+    }
+    eqClass = number;
+    return GetAccountKeyForEQClass(player, eqClass);
+}
+
 uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<EverQuestAARankRequest> const& ranks, bool force, std::string& message)
 {
     if (Active == false || player == nullptr)
@@ -91,7 +118,7 @@ uint8 EverQuestAAMod::ApplyAARankSet(Player* player, uint8 eqClass, std::vector<
     uint8 slot = GetBuyingSlotForEQClass(player, eqClass);
     SyncAALevelPoints(player, "buy");
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKeyForEQClass(player, eqClass));     // T1532
     bool hasRecord = state->Loaded == true && classIt != state->Classes.end();
 
     // D1981's staged order (review L1): the per-rank tests (live with a slot, next rank, tier, prerequisite, points) first, then alive and out
@@ -285,7 +312,7 @@ void EverQuestAAMod::ComputeClassRanksInEffect(Player* player, std::map<uint8, s
         uint8 eqClass = GetSlotEQClass(player, slot);
         if (eqClass == 0 || player->IsClassLent(slot) == true)
             continue;
-        auto classIt = state->Classes.find(uint32(eqClass));
+        auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));     // T1532
         if (classIt == state->Classes.end())
             continue;
         std::map<uint16, uint8> liveRanks;
@@ -327,7 +354,7 @@ void EverQuestAAMod::SendHeldRankLines(Player* player)
         uint8 eqClass = GetSlotEQClass(player, slot);
         if (eqClass == 0 || player->IsClassLent(slot) == true)
             continue;
-        auto classIt = state->Classes.find(uint32(eqClass));
+        auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));     // T1532
         if (classIt == state->Classes.end())
             continue;
         std::map<uint16, uint8> liveRanks;
@@ -353,7 +380,7 @@ void EverQuestAAMod::GMLearn(Player* player, uint8 eqClass, uint16 aaID, uint8 t
     }
     uint8 held = 0;
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKeyForEQClass(player, eqClass));     // T1532: as the buy below
     if (classIt != state->Classes.end())
         held = GetHeldRank(classIt->second.Ranks, aaID);
     std::vector<EverQuestAARankRequest> request;

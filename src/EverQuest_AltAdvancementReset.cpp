@@ -163,7 +163,7 @@ bool EverQuestAAMod::CanOfferPaidReset(Player* player, uint8 eqClass, std::strin
     if (GetBuyingSlotForEQClass(player, eqClass) == MAX_MW_CLASS_SLOTS)
         return refuse(fmt::format("Your {} is not seated as your Primary, Secondary or Bonus class.", GetEQClassStringFromID(eqClass)));
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKeyForEQClass(player, eqClass));     // T1532: the seated account
     if (state->Loaded == false || classIt == state->Classes.end() || classIt->second.Ranks.empty() == true)
         return refuse(fmt::format("Your {} has no alternate abilities to forget.", GetEQClassStringFromID(eqClass)));
     return true;
@@ -183,9 +183,9 @@ bool EverQuestAAMod::AddPaidResetGossipItem(Player* player, Creature* creature)
     if (eqClass == 0 || CanOfferPaidReset(player, eqClass) == false)
         return false;
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    EverQuestAAClassState const& classState = state->Classes.find(uint32(eqClass))->second;
+    EverQuestAAClassState const& classState = state->Classes.find(GetAccountKeyForEQClass(player, eqClass))->second;
     uint32 price = GetPaidResetPrice(classState);
-    state->ShownResetEQClass = eqClass;
+    state->ShownResetClassKey = uint8(classState.ClassKey);
     state->ShownResetPrice = price;
     AddGossipItemFor(player, GOSSIP_ICON_TRAINER, EQ_AA_TEXT_GOSSIP_ITEM, EQ_AA_GOSSIP_SENDER_RESET, uint32(eqClass),
         fmt::format(EQ_AA_TEXT_GOSSIP_POPUP, GetEQClassStringFromID(eqClass), classState.Ranks.size()), price, false);
@@ -209,11 +209,11 @@ void EverQuestAAMod::PerformPaidReset(Player* player, Creature* creature, uint8 
         return;
     }
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    EverQuestAAClassState& classState = state->Classes.find(uint32(eqClass))->second;
+    EverQuestAAClassState& classState = state->Classes.find(GetAccountKeyForEQClass(player, eqClass))->second;
     uint32 price = GetPaidResetPrice(classState);
     // Review L4: charge exactly the price the menu showed.  If it changed since (a GM's .eqaa resetprice, a .reload, a month boundary), refuse
     // and show the menu again with the price as it is now
-    if (state->ShownResetEQClass != eqClass || state->ShownResetPrice != price)
+    if (state->ShownResetClassKey != classState.ClassKey || state->ShownResetPrice != price)
     {
         ChatHandler(player->GetSession()).SendSysMessage("The price to forget your alternate abilities has changed. Please look at it again.");
         if (creature != nullptr)
@@ -224,7 +224,7 @@ void EverQuestAAMod::PerformPaidReset(Player* player, Creature* creature, uint8 
         }
         return;
     }
-    state->ShownResetEQClass = 0;
+    state->ShownResetClassKey = 0;
     state->ShownResetPrice = 0;
     if (player->HasEnoughMoney(price) == false)
     {
@@ -258,8 +258,10 @@ void EverQuestAAMod::PerformPaidReset(Player* player, Creature* creature, uint8 
 }
 
 // .eqaa reset <eqclass>: free (D1863); the price track is untouched
-void EverQuestAAMod::GMResetRanks(Player* player, uint8 eqClass, std::vector<std::string>& lines)
+void EverQuestAAMod::GMResetRanks(Player* player, uint8 number, std::vector<std::string>& lines)
 {
+    uint8 eqClass = 0;
+    uint32 classKey = GetAccountKeyForGMNumber(player, number, eqClass);
     if (Active == false)
     {
         lines.push_back("EverQuest AA is off: " + OffReason);
@@ -267,14 +269,14 @@ void EverQuestAAMod::GMResetRanks(Player* player, uint8 eqClass, std::vector<std
     }
     if (eqClass < 1 || eqClass > EQ_AA_HIGHEST_EQCLASS)   // Review L2: TreeVersionByClass has 16 entries
     {
-        lines.push_back(fmt::format("{} is not an EverQuest class number (1-{})", uint32(eqClass), uint32(EQ_AA_HIGHEST_EQCLASS)));
+        lines.push_back(fmt::format("{} is not an EverQuest class number (1-{})", uint32(number), uint32(EQ_AA_HIGHEST_EQCLASS)));
         return;
     }
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(classKey);
     if (state->Loaded == false || classIt == state->Classes.end())
     {
-        lines.push_back(fmt::format("{} has no AA row for EverQuest class {}", player->GetName(), uint32(eqClass)));
+        lines.push_back(fmt::format("{} has no AA row for EverQuest class {}", player->GetName(), uint32(number)));
         return;
     }
     EverQuestAAClassState& classState = classIt->second;
@@ -296,8 +298,10 @@ void EverQuestAAMod::GMResetRanks(Player* player, uint8 eqClass, std::vector<std
 }
 
 // .eqaa resetprice <eqclass> [cost time]: the next paid reset's price; with both arguments the stored pair is set first (P18)
-void EverQuestAAMod::GMResetPrice(Player* player, uint8 eqClass, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines)
+void EverQuestAAMod::GMResetPrice(Player* player, uint8 number, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines)
 {
+    uint8 eqClass = 0;
+    uint32 classKey = GetAccountKeyForGMNumber(player, number, eqClass);
     if (Active == false)
     {
         lines.push_back("EverQuest AA is off: " + OffReason);
@@ -305,14 +309,14 @@ void EverQuestAAMod::GMResetPrice(Player* player, uint8 eqClass, Optional<uint32
     }
     if (eqClass < 1 || eqClass > EQ_AA_HIGHEST_EQCLASS)   // Review L2: TreeVersionByClass has 16 entries
     {
-        lines.push_back(fmt::format("{} is not an EverQuest class number (1-{})", uint32(eqClass), uint32(EQ_AA_HIGHEST_EQCLASS)));
+        lines.push_back(fmt::format("{} is not an EverQuest class number (1-{})", uint32(number), uint32(EQ_AA_HIGHEST_EQCLASS)));
         return;
     }
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(classKey);
     if (state->Loaded == false || classIt == state->Classes.end())
     {
-        lines.push_back(fmt::format("{} has no AA row for EverQuest class {}", player->GetName(), uint32(eqClass)));
+        lines.push_back(fmt::format("{} has no AA row for EverQuest class {}", player->GetName(), uint32(number)));
         return;
     }
     EverQuestAAClassState& classState = classIt->second;

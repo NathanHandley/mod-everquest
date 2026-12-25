@@ -50,6 +50,8 @@ struct MWProgressionSummary;
 #define EQ_AA_LOG_CATEGORY                  "module.everquest.aa"       // SHARED's reserved name; falls back to "module" (P-D14)
 #define EQ_PLAYER_CUSTOMDATA_AA             "EQAltAdvancement"
 #define EQ_AA_HIGHEST_EQCLASS               15                          // EverQuest classes 1-15 (EQ_EQCLASS_HIGHEST_ID)
+#define EQ_AA_BONUS_ACCOUNT_OFFSET          100                         // T1532: class_key 101-115: the class's account as the Bonus (100 + class id)
+#define EQ_AA_GM_OWN_ACCOUNT_OFFSET         200                         // T1532: 201-215 in a GM's .eqaa: the class's own account, wherever it is seated
 #define EQ_AA_TREES_PER_CLASS               3                           // 0x578 carries spentTree1..3 (spec 10.1)
 #define EQ_AA_MAX_COLUMNS                   4                           // Validator rule 2 (TalentFrameBase.lua:3-5)
 #define EQ_AA_MAX_TIERS                     15
@@ -263,7 +265,8 @@ struct EverQuestAARankRow
     uint32 TakenAt = 0;
 };
 
-// One class record's AA state (mod_everquest_character_aa) and its ranks in seq order
+// One AA account (mod_everquest_character_aa) and its ranks in seq order.  T1532: a class has up to two, its own (ClassKey 1-15, the class id) and the one
+// it plays with as the Bonus (101-115).  EQClass is the class id in both
 struct EverQuestAAClassState
 {
     uint32 ClassKey = 0;
@@ -296,7 +299,7 @@ public:
     bool ClientAsked = false;                       // 13.M6: the client sent a 0x57A this session (C5 pushes nothing before)
     bool CapLineShown = false;                      // D1971: the unspent-cap line, once a login (C2)
     bool HeldLineShown = false;                     // D1982: the "held until" lines, once a login (C3)
-    uint8 ShownResetEQClass = 0;                    // Review L4: the paid reset last put in a gossip menu (0 none) and the price it showed;
+    uint8 ShownResetClassKey = 0;                   // Review L4: the account whose paid reset was last put in a gossip menu (0 none) and its price;
     uint32 ShownResetPrice = 0;                     // the select charges exactly that, or refuses and shows the menu again
     std::map<uint32, EverQuestAAClassState> Classes; // By class_key
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
@@ -467,10 +470,19 @@ public:
     // OnPlayerSave, before the character's save: every state earned this session is marked dirty again (L6)
     void MarkChangedStatesDirty(Player* player);
     // GM .eqaa grant and xp: lines for the GM
-    void GMGrantPoints(Player* player, uint8 eqClass, int32 points, std::vector<std::string>& lines);
+    void GMGrantPoints(Player* player, uint8 number, int32 points, std::vector<std::string>& lines);
     void GMCreditExperience(Player* player, uint8 eqClass, uint32 amount, std::vector<std::string>& lines);
     // The EverQuest class in a slot when it is a Norrath class (0: none)
     static uint8 GetSlotEQClass(Player* player, uint8 slot);
+    // T1532: the only places that say which account belongs to a seat.  The Bonus's is apart from the same class's own (Primary, Secondary, not seated)
+    static uint32 GetAccountKey(uint8 slot, uint8 eqClass);
+    static bool IsBonusAccountKey(uint32 classKey) { return classKey > EQ_AA_BONUS_ACCOUNT_OFFSET; }
+    // The account of the seat the class is in now, its own when it has none
+    static uint32 GetAccountKeyForEQClass(Player* player, uint8 eqClass);
+    // A GM's .eqaa number: 1-15 the seated account, 101-115 the Bonus's, 201-215 the class's own.  eqClass gets the class id
+    static uint32 GetAccountKeyForGMNumber(Player* player, uint8 number, uint8& eqClass);
+    // T1532, at the login's load: an account that was only ever earned in as the Bonus, under the class's own key, becomes the Bonus's account, once
+    void MoveBonusEarningsToBonusAccount(Player* player, EverQuestAAPlayerState* state);
 
     // Buying (C3, EverQuest_AltAdvancementBuy.cpp; D1981, D1982, D1620a).  The world thread (.eqaa, and 0x57B in C5)
     // The slot (Primary, Secondary or Bonus; not lent) the EverQuest class is seated in, else MAX_MW_CLASS_SLOTS
@@ -503,8 +515,8 @@ public:
     // The select (world thread): every test again, the money before anything is cleared, then one transaction (ranks, state row, gold)
     void PerformPaidReset(Player* player, Creature* creature, uint8 eqClass);
     // .eqaa reset <eqclass> (free, D1863) and .eqaa resetprice <eqclass> [cost time] (P18)
-    void GMResetRanks(Player* player, uint8 eqClass, std::vector<std::string>& lines);
-    void GMResetPrice(Player* player, uint8 eqClass, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines);
+    void GMResetRanks(Player* player, uint8 number, std::vector<std::string>& lines);
+    void GMResetPrice(Player* player, uint8 number, Optional<uint32> cost, Optional<uint32> resetTime, std::vector<std::string>& lines);
     // .eqaa learn <eqclass> <aa> [rank] [force]: the ranks from the next one up to rank (default the next) as one set
     void GMLearn(Player* player, uint8 eqClass, uint16 aaID, uint8 toRank, bool force, std::vector<std::string>& lines);
 

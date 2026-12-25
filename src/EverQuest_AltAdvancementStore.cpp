@@ -129,6 +129,44 @@ void EverQuestAAMod::LoadPlayerState(Player* player)
     if (orphanRankCount != 0)
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) has {} rank rows with no state row; they are left as they are", player->GetName(), playerGUID, orphanRankCount);
     state->Loaded = true;
+    MoveBonusEarningsToBonusAccount(player, state);
+}
+
+// T1532 (Nathan, 2026-12-24): a Bonus has an account of its own.  Before that it earned and bought in the class's own one.  AA experience is earned only at the
+// top, so an account that never got a point for a level of its own (level_seen 1, no level points) can only have been earned in as the Bonus: it becomes the
+// Bonus's, and the class's own starts empty.  An account with points of its own levels cannot be split (a rank does not say which point paid for it) and
+// stays whole with the class; so does one with a GM's points beside a class record.  Once: afterwards the Bonus's account exists.  Everything in one transaction
+void EverQuestAAMod::MoveBonusEarningsToBonusAccount(Player* player, EverQuestAAPlayerState* state)
+{
+    uint32 playerGUID = player->GetGUID().GetCounter();
+    for (uint8 eqClass = 1; eqClass <= EQ_AA_HIGHEST_EQCLASS; ++eqClass)
+    {
+        uint32 ownKey = GetAccountKey(MW_CLASS_SLOT_PRIMARY, eqClass);
+        uint32 bonusKey = GetAccountKey(MW_CLASS_SLOT_BONUS, eqClass);
+        auto ownIt = state->Classes.find(ownKey);
+        if (ownIt == state->Classes.end() || state->Classes.count(bonusKey) != 0)
+            continue;
+        EverQuestAAClassState const& own = ownIt->second;
+        if (own.LevelSeen > 1 || own.LevelPoints != 0)
+            continue;
+        if (own.AAPoints == 0 && own.AAXP == 0 && own.GMPoints == 0 && own.Ranks.empty() == true)
+            continue;
+        if (own.GMPoints != 0 && player->GetClassRecord(MW_WORLD_NORRATH, eqClass) != nullptr)
+            continue;
+        EverQuestAAClassState bonus = own;
+        bonus.ClassKey = bonusKey;
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        trans->Append("DELETE FROM `mod_everquest_character_aa_rank` WHERE `guid` = {} AND `class_key` IN ({}, {})", playerGUID, ownKey, bonusKey);
+        trans->Append("DELETE FROM `mod_everquest_character_aa` WHERE `guid` = {} AND `class_key` = {}", playerGUID, ownKey);
+        AppendClassStateUpsert(trans, playerGUID, bonus);
+        for (EverQuestAARankRow const& rankRow : bonus.Ranks)
+            AppendRankUpsert(trans, playerGUID, bonusKey, rankRow);
+        CharacterDatabase.CommitTransaction(trans);
+        LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): earned only as the Bonus: account {} is now {} ({} AA points, aa_xp {}, {} ranks)", player->GetName(),
+            playerGUID, GetEQClassStringFromID(eqClass), uint32(eqClass), ownKey, bonusKey, bonus.AAPoints, bonus.AAXP, bonus.Ranks.size());
+        state->Classes.erase(ownIt);
+        state->Classes.emplace(bonusKey, bonus);
+    }
 }
 
 void EverQuestAAMod::AppendClassStateUpsert(CharacterDatabaseTransaction trans, uint32 playerGUID, EverQuestAAClassState const& state)
@@ -219,37 +257,49 @@ void EverQuestAAMod::BuildStateLines(Player* player, std::vector<std::string>& l
         std::string levelText = record != nullptr ? fmt::format("record level {} peak {}", uint32(record->level), uint32(record->peakLevel)) : std::string("no class record");
         if (coreSlot < MAX_MW_CLASS_SLOTS)
             levelText += fmt::format(", played level {} (real {})", uint32(player->GetClassSpellGateLevel(coreSlot)), uint32(player->GetClassRealLevel(coreSlot)));
-        lines.push_back(fmt::format("{} ({}), class_key {}: {}; {}; {}", GetEQClassStringFromID(eqClass), uint32(eqClass), uint32(eqClass), GetAAWireSlotText(wireSlot), levelText,
+        lines.push_back(fmt::format("{} ({}), class_key {}: {}; {}; {}", GetEQClassStringFromID(eqClass), uint32(eqClass), GetAccountKeyForEQClass(player, eqClass), GetAAWireSlotText(wireSlot), levelText,
             EverQuestAA->GetCatalog().HasTrees(eqClass) == true ? fmt::format("treeVersion now {:08X}", EverQuestAA->GetCatalog().TreeVersionByClass[eqClass]) : std::string("no trees")));
 
-        // The class key of an EverQuest class is its class id (MWClasses.h, research 34 9.1)
-        auto classIt = state->Classes.find(uint32(eqClass));
-        if (classIt == state->Classes.end())
+        // T1532: the account in use (the seat's, else the class's own), then the class's other one when there is one
+        uint32 seatedKey = GetAccountKeyForEQClass(player, eqClass);
+        uint32 otherKey = GetAccountKey(IsBonusAccountKey(seatedKey) == true ? uint8(MW_CLASS_SLOT_PRIMARY) : uint8(MW_CLASS_SLOT_BONUS), eqClass);
+        for (uint32 classKey : { seatedKey, otherKey })
         {
-            lines.push_back("  no AA row yet (the first level-point sync makes it)");
-            continue;
-        }
-        EverQuestAAClassState const& classState = classIt->second;
-        lines.push_back(fmt::format("  level_seen {}, points: level {} + aa {} + gm {} - ranks {} = unspent {}; aa_xp {}; flags {}{}",
-            uint32(classState.LevelSeen), uint32(classState.LevelPoints), classState.AAPoints, classState.GMPoints, classState.Ranks.size(), classState.GetUnspentPoints(),
-            classState.AAXP, classState.Flags, classState.Dirty == true ? " (not saved yet)" : ""));
-        lines.push_back(fmt::format("  paid resets {} (last cost {} copper at {}); catalog_version {:08X}, tree_version {:08X}", uint32(classState.ResetCount), classState.ResetCost,
-            classState.ResetTime, classState.CatalogVersion, classState.TreeVersion));
-        // C3 (D1982): the ranks in effect in the class's slot (none when it is not seated as the Primary, the Secondary or the Bonus)
-        uint8 buyingSlot = GetBuyingSlotForEQClass(player, eqClass);
-        std::map<uint16, uint8> liveRanks;
-        uint16 budget = 0;
-        ComputeRanksInEffect(player, classState, buyingSlot, liveRanks, budget);
-        std::string liveText;
-        for (auto const& livePair : liveRanks)
-            liveText += fmt::format(" {}:{}", livePair.first, uint32(livePair.second));
-        lines.push_back(fmt::format("  in effect (budget {}):{}", buyingSlot == MAX_MW_CLASS_SLOTS ? std::string("not seated") :
-            (budget == EQ_AA_BUDGET_ALL ? std::string("all") : std::to_string(budget)), liveText.empty() == true ? std::string(" none") : liveText));
-        for (EverQuestAARankRow const& rankRow : classState.Ranks)
-        {
-            EverQuestAAAbility const* ability = EverQuestAA->GetCatalog().GetAbility(rankRow.AAID);
-            lines.push_back(fmt::format("  seq {}: {} ({}) rank {}, taken at level {}", rankRow.Seq, rankRow.AAID,
-                ability != nullptr && ability->HasText == true ? ability->Name : std::string("not in the catalog"), uint32(rankRow.Rank), uint32(rankRow.LevelTaken)));
+            if (classKey == otherKey)
+            {
+                if (state->Classes.count(otherKey) == 0)
+                    continue;
+                lines.push_back(fmt::format("{} ({}), class_key {}: {}", GetEQClassStringFromID(eqClass), uint32(eqClass), otherKey,
+                    IsBonusAccountKey(otherKey) == true ? "its account as the Bonus, not in use" : "the class's own account, not in use"));
+            }
+            auto classIt = state->Classes.find(classKey);
+            if (classIt == state->Classes.end())
+            {
+                lines.push_back("  no AA row yet (the first level-point sync makes it)");
+                continue;
+            }
+            EverQuestAAClassState const& classState = classIt->second;
+            lines.push_back(fmt::format("  level_seen {}, points: level {} + aa {} + gm {} - ranks {} = unspent {}; aa_xp {}; flags {}{}",
+                uint32(classState.LevelSeen), uint32(classState.LevelPoints), classState.AAPoints, classState.GMPoints, classState.Ranks.size(), classState.GetUnspentPoints(),
+                classState.AAXP, classState.Flags, classState.Dirty == true ? " (not saved yet)" : ""));
+            lines.push_back(fmt::format("  paid resets {} (last cost {} copper at {}); catalog_version {:08X}, tree_version {:08X}", uint32(classState.ResetCount), classState.ResetCost,
+                classState.ResetTime, classState.CatalogVersion, classState.TreeVersion));
+            // C3 (D1982): the ranks in effect in the class's slot (none when it is not seated as the Primary, the Secondary or the Bonus)
+            uint8 buyingSlot = classKey == seatedKey ? GetBuyingSlotForEQClass(player, eqClass) : uint8(MAX_MW_CLASS_SLOTS);
+            std::map<uint16, uint8> liveRanks;
+            uint16 budget = 0;
+            ComputeRanksInEffect(player, classState, buyingSlot, liveRanks, budget);
+            std::string liveText;
+            for (auto const& livePair : liveRanks)
+                liveText += fmt::format(" {}:{}", livePair.first, uint32(livePair.second));
+            lines.push_back(fmt::format("  in effect (budget {}):{}", buyingSlot == MAX_MW_CLASS_SLOTS ? std::string("not seated") :
+                (budget == EQ_AA_BUDGET_ALL ? std::string("all") : std::to_string(budget)), liveText.empty() == true ? std::string(" none") : liveText));
+            for (EverQuestAARankRow const& rankRow : classState.Ranks)
+            {
+                EverQuestAAAbility const* ability = EverQuestAA->GetCatalog().GetAbility(rankRow.AAID);
+                lines.push_back(fmt::format("  seq {}: {} ({}) rank {}, taken at level {}", rankRow.Seq, rankRow.AAID,
+                    ability != nullptr && ability->HasText == true ? ability->Name : std::string("not in the catalog"), uint32(rankRow.Rank), uint32(rankRow.LevelTaken)));
+            }
         }
     }
     // C4 (13.H3, D1627): the active spells and the carriers on the character

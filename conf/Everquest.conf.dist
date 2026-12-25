@@ -961,7 +961,8 @@ EverQuest.ShowClassMessageOnLogin = True
 # 	EverQuest.AA.BonusSharePercent
 #		The Bonus class's share of the character's experience gains, as AA experience once its played
 #       level is at its class's top, of each award the Primary takes while it is at its own top (0 to 100).
-#	Default: 50
+#       100 earns like a Primary.
+#	Default: 100
 #
 # 	EverQuest.AA.GrantReachedLevelsAtFirstLogin
 #		A class record's first AA sync grants one point for each level it already reached above 1.
@@ -986,7 +987,7 @@ EverQuest.AA.Enable = True
 EverQuest.AA.MaxExpansionID = -2
 EverQuest.AA.ExperiencePerPointRate = 1.0
 EverQuest.AA.MaxUnspentPoints = 0
-EverQuest.AA.BonusSharePercent = 50
+EverQuest.AA.BonusSharePercent = 100
 EverQuest.AA.GrantReachedLevelsAtFirstLogin = True
 EverQuest.AA.ResetEnable = True
 EverQuest.AA.SellUnhandledScripts = True

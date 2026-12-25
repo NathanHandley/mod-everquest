@@ -88,16 +88,17 @@ uint8 EverQuestAAMod::GetSlotEQClass(Player* player, uint8 slot)
     return uint8(active.cls.id);
 }
 
-// D1853 / D1858 / D1999, with the C2 review's H2.  Each EverQuest class record the character holds (seated or dormant, D1625) and the seated
+// D1853 / D1858, with the C2 review's H2, and T1532.  Each EverQuest class record the character holds (seated or dormant, D1625) and the seated
 // EverQuest classes, each with trees in the catalog.  Only real levels count, never a record's peak: an apprentice tether raises the Primary's
 // peak (Player::UpdateClassSetLevels), and a character saved while tethered holds the borrowed level in its record.  So a seated Primary or
-// Secondary counts its slot's real level only (current between saves, P-D6), and a dormant record its saved level.  The Bonus has no level of its own:
-// it counts its class's record like a dormant class, level 1 without one, never the Primary's level it plays at (Nathan's O-210: "Gets points only
-// when it reaches the levels itself"; D1999 as first written counted the Primary's).  T1380: a Bonus whose pre-rewrite profile is still to be brought over
-// reached that profile's level itself, so it counts that level at once, not only after it was taken up as the Primary or the Secondary (the import then
-// gives its record the same level, which pays nothing more).  level_seen is the levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a
-// point back and a level gained again never pays twice.  Nothing runs while the player holds any mentorship role (13.H2) or inside the class
-// switch's reload (L4: the slot would hold the incoming class at the outgoing level)
+// Secondary counts its slot's real level only (current between saves, P-D6), and a dormant record its saved level: the class's own account.
+// T1532 (Nathan, 2026-12-24: "Bonus class version has the same AA points to spend as if it was leveled to that level", "Bonus class level is in Primary
+// context only"; that replaces T1379): the Bonus counts the Primary's real level, held to its own class's top, in an account of its own (GetAccountKey).  The
+// two never meet: the Bonus's level pays nothing into the class's own account, nor its record's into the Bonus's, and one call can pay both.  A pre-rewrite
+// profile (T1380) is the class's own: its record has that level once the class is taken up, and pays then.  level_seen is each account's
+// levels-already-paid high-water mark: only a rise above it pays, a level lost never takes a point back and a level gained again never pays twice.
+// Nothing runs while the player holds any mentorship role (13.H2) or inside the class switch's reload (L4: the slot would hold the incoming class at the
+// outgoing level)
 uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
 {
     if (Active == false || player == nullptr || player->GetClassSet().loaded == false || player->IsProfileSwapReloading() == true)
@@ -108,25 +109,26 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
     if (state->Loaded == false)
         return 0;
 
-    std::map<uint8, uint8> levelByClass;
-    std::set<uint8> seatedClasses;
+    std::map<uint32, uint8> levelByAccount;     // By class_key
+    std::set<uint32> seatedAccounts;
     std::set<uint8> slotLevelClasses;   // Seated as the Primary or the Secondary: the slot's real level stands in for the record
     for (uint8 slot = MW_CLASS_SLOT_PRIMARY; slot < MAX_MW_CLASS_SLOTS; ++slot)
     {
         uint8 eqClass = GetSlotEQClass(player, slot);
         if (eqClass == 0 || Catalog.HasTrees(eqClass) == false || player->IsClassLent(slot) == true)
             continue;
-        uint8 slotLevel = 1;    // The Bonus: its record below raises it to the levels the class has reached itself
+        uint8 slotLevel = 1;
         if (slot != MW_CLASS_SLOT_BONUS)
         {
             slotLevel = player->GetClassRealLevel(slot);
             slotLevelClasses.insert(eqClass);
         }
-        else if (EverQuestOldClassProfile const* oldProfile = EverQuest->GetWaitingOldClassProfile(player, eqClass))
-            slotLevel = oldProfile->Level;      // T1380
-        uint8& level = levelByClass[eqClass];
+        else
+            slotLevel = std::min<uint8>(player->GetClassRealLevel(MW_CLASS_SLOT_PRIMARY), Player::GetClassMaxLevel(player->GetClassSet().slots[slot].cls));    // T1532
+        uint32 classKey = GetAccountKey(slot, eqClass);
+        uint8& level = levelByAccount[classKey];
         level = std::max(level, slotLevel);
-        seatedClasses.insert(eqClass);
+        seatedAccounts.insert(classKey);
     }
     for (MWClassRecordRow const& row : player->GetClassSet().records)
     {
@@ -134,35 +136,39 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
             continue;
         if (slotLevelClasses.count(uint8(row.classId)) != 0)
             continue;
-        uint8& level = levelByClass[uint8(row.classId)];
+        uint8& level = levelByAccount[GetAccountKey(MW_CLASS_SLOT_PRIMARY, uint8(row.classId))];     // The class's own account, also while it is the Bonus
         level = std::max<uint8>(level, row.level);
     }
 
     uint32 paidTotal = 0;
     uint32 playerGUID = player->GetGUID().GetCounter();
-    for (auto const& levelPair : levelByClass)
+    for (auto const& levelPair : levelByAccount)
     {
-        uint8 eqClass = levelPair.first;
+        uint32 classKey = levelPair.first;
+        bool isBonusAccount = IsBonusAccountKey(classKey);
+        uint8 eqClass = uint8(isBonusAccount == true ? classKey - EQ_AA_BONUS_ACCOUNT_OFFSET : classKey);
+        // The Bonus's levels are always paid: it plays at them, whenever it was first seated
+        bool grantReached = isBonusAccount == true || EverQuest->ConfigAAGrantReachedLevelsAtFirstLogin == true;
         uint8 level = std::max<uint8>(levelPair.second, 1);
-        auto classIt = state->Classes.find(uint32(eqClass));
+        auto classIt = state->Classes.find(classKey);
         uint32 paid = 0;
         if (classIt == state->Classes.end())
         {
             // The record's first sync (D1858, L7): made once, written at once whether it pays or not
             EverQuestAAClassState classState;
-            classState.ClassKey = uint32(eqClass);
+            classState.ClassKey = classKey;
             classState.EQClass = eqClass;
             classState.LevelSeen = level;
-            classState.LevelPoints = EverQuest->ConfigAAGrantReachedLevelsAtFirstLogin == true ? uint16(level - 1) : 0;
+            classState.LevelPoints = grantReached == true ? uint16(level - 1) : 0;
             classState.CatalogVersion = Catalog.CatalogVersion;
             classState.TreeVersion = Catalog.TreeVersionByClass[eqClass];
             classState.Flags = EQ_AA_CLASS_FLAG_FIRST_GRANT_DONE;
             paid = classState.LevelPoints;
-            classIt = state->Classes.emplace(uint32(eqClass), classState).first;
+            classIt = state->Classes.emplace(classKey, classState).first;
             WriteClassStateNow(player, classIt->second);
             LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): first sync ({}): level {}, {} level points granted{}", player->GetName(), playerGUID,
-                GetEQClassStringFromID(eqClass), uint32(eqClass), why, uint32(level), paid,
-                EverQuest->ConfigAAGrantReachedLevelsAtFirstLogin == true ? "" : " (GrantReachedLevelsAtFirstLogin is off: only later levels pay)");
+                GetEQClassStringFromID(eqClass), classKey, why, uint32(level), paid,
+                grantReached == true ? "" : " (GrantReachedLevelsAtFirstLogin is off: only later levels pay)");
         }
         else if (level > classIt->second.LevelSeen)
         {
@@ -173,14 +179,14 @@ uint32 EverQuestAAMod::SyncAALevelPoints(Player* player, char const* why)
             classState.LevelSeen = level;
             WriteClassStateNow(player, classState);
             LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): level {} -> {} ({}): {} level points paid, {} in all", player->GetName(), playerGUID,
-                GetEQClassStringFromID(eqClass), uint32(eqClass), uint32(oldSeen), uint32(level), why, paid, uint32(classState.LevelPoints));
+                GetEQClassStringFromID(eqClass), classKey, uint32(oldSeen), uint32(level), why, paid, uint32(classState.LevelPoints));
         }
         if (paid == 0)
             continue;
         paidTotal += paid;
         player->MarkProgressionSummaryDirty();
         MarkAAStateChanged(player);     // C5
-        if (seatedClasses.count(eqClass) != 0)
+        if (seatedAccounts.count(classKey) != 0)
             SendPointLine(player, paid, classIt->second.GetUnspentPoints());
     }
     return paidTotal;
@@ -306,7 +312,7 @@ bool EverQuestAAMod::WillCreditAA(Player* player, uint8 slot, Unit* victim, std:
         return refuse("the experience table has no row for its last level");
     if (EverQuest->ConfigAAMaxUnspentPoints > 0)
     {
-        auto classIt = state->Classes.find(uint32(eqClass));
+        auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));     // T1532
         if (classIt != state->Classes.end() && classIt->second.GetUnspentPoints() >= int64(EverQuest->ConfigAAMaxUnspentPoints))
         {
             if (announceCap == true && state->CapLineShown == false && CanSendPlayerLine(player) == true)
@@ -329,12 +335,12 @@ uint32 EverQuestAAMod::CreditAAExperience(Player* player, uint8 slot, uint32 amo
     if (eqClass == 0 || price == 0)
         return 0;
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));     // T1532
     if (classIt == state->Classes.end())
     {
         // A class seated since the last sync (the sync points run first; this is the safety net): its row is made first
         SyncAALevelPoints(player, why);
-        classIt = state->Classes.find(uint32(eqClass));
+        classIt = state->Classes.find(GetAccountKey(slot, eqClass));
         if (classIt == state->Classes.end())
             return 0;
     }
@@ -357,7 +363,7 @@ uint32 EverQuestAAMod::CreditAAExperience(Player* player, uint8 slot, uint32 amo
     if (paid > 0)
     {
         LOG_INFO(EQ_AA_LOG_CATEGORY, "EverQuest AA: player {} ({}) {} ({}): {} experience ({}) paid {} AA points ({} in all, aa_xp {} of {})", player->GetName(),
-            player->GetGUID().GetCounter(), GetEQClassStringFromID(eqClass), uint32(eqClass), amount, why, uint32(paid), classState.AAPoints, classState.AAXP, price);
+            player->GetGUID().GetCounter(), GetEQClassStringFromID(eqClass), classState.ClassKey, amount, why, uint32(paid), classState.AAPoints, classState.AAXP, price);
         SendPointLine(player, uint32(paid), classState.GetUnspentPoints());
     }
     return uint32(paid);
@@ -373,7 +379,7 @@ void EverQuestAAMod::AppendSlotClassStateWrite(Player* player, uint8 slot, Chara
     EverQuestAAPlayerState* state = player->CustomData.Get<EverQuestAAPlayerState>(EQ_PLAYER_CUSTOMDATA_AA);
     if (eqClass == 0 || state == nullptr || state->Loaded == false)
         return;
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));     // T1532
     if (classIt == state->Classes.end())
         return;
     AppendClassStateUpsert(trans, player->GetGUID().GetCounter(), classIt->second);
@@ -411,7 +417,7 @@ void EverQuestAAMod::MarkChangedStatesDirty(Player* player)
 }
 
 // .eqaa grant <eqclass> <points>: into gm_points (negative takes away), written at once
-void EverQuestAAMod::GMGrantPoints(Player* player, uint8 eqClass, int32 points, std::vector<std::string>& lines)
+void EverQuestAAMod::GMGrantPoints(Player* player, uint8 number, int32 points, std::vector<std::string>& lines)
 {
     if (Active == false)
     {
@@ -420,10 +426,11 @@ void EverQuestAAMod::GMGrantPoints(Player* player, uint8 eqClass, int32 points, 
     }
     SyncAALevelPoints(player, ".eqaa grant");
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    uint8 eqClass = 0;
+    auto classIt = state->Classes.find(GetAccountKeyForGMNumber(player, number, eqClass));     // T1532
     if (classIt == state->Classes.end())
     {
-        lines.push_back(fmt::format("{} has no AA row for EverQuest class {} (no record or seat of that class, or the class has no trees)", player->GetName(), uint32(eqClass)));
+        lines.push_back(fmt::format("{} has no AA row for EverQuest class {} (no record or seat of that class, or the class has no trees)", player->GetName(), uint32(number)));
         return;
     }
     EverQuestAAClassState& classState = classIt->second;
@@ -468,7 +475,7 @@ void EverQuestAAMod::GMCreditExperience(Player* player, uint8 eqClass, uint32 am
     uint32 paid = CreditAAExperience(player, slot, amount, ".eqaa xp");
     // L2: find, never operator[] (which would insert a blank state that later code would sync and write)
     EverQuestAAPlayerState* state = GetPlayerState(player);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKey(slot, eqClass));
     if (classIt == state->Classes.end())
     {
         lines.push_back(fmt::format("{} {}: no AA row, nothing credited", player->GetName(), GetEQClassStringFromID(eqClass)));

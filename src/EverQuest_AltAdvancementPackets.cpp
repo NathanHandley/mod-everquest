@@ -104,7 +104,8 @@ namespace
         return held;
     }
 
-    // The EverQuest classes a state lists, each once: the seated ones in slot order, then every AA row and every dormant record, by class
+    // The EverQuest classes a state lists, each once: the seated ones in slot order, then every AA row and every dormant record, by class.  T1532: a Bonus's
+    // account is listed only while the class is the Bonus (the seats above); its block is the seated account's
     std::vector<uint8> ListAAStateClasses(Player* player, EverQuestAAPlayerState const* state, EverQuestAACatalog const& catalog)
     {
         std::vector<uint8> listed;
@@ -117,7 +118,7 @@ namespace
             add(EverQuestAAMod::GetSlotEQClass(player, slot));
         std::set<uint8> rest;
         for (auto const& classPair : state->Classes)
-            if (classPair.second.EQClass >= 1 && classPair.second.EQClass <= EQ_AA_HIGHEST_EQCLASS)
+            if (EverQuestAAMod::IsBonusAccountKey(classPair.first) == false && classPair.second.EQClass >= 1 && classPair.second.EQClass <= EQ_AA_HIGHEST_EQCLASS)
                 rest.insert(classPair.second.EQClass);
         for (MWClassRecordRow const& row : player->GetClassSet().records)
             if (row.world == MW_WORLD_NORRATH && row.classId >= 1 && row.classId <= EQ_AA_HIGHEST_EQCLASS)
@@ -200,7 +201,7 @@ bool EverQuestAAMod::AppendStateClassBlock(Player* player, EverQuestAAPlayerStat
         return false;
     uint8 coreSlot = MAX_MW_CLASS_SLOTS;
     uint8 wireSlot = GetAAStateWireSlot(player, eqClass, coreSlot);
-    auto classIt = state->Classes.find(uint32(eqClass));
+    auto classIt = state->Classes.find(GetAccountKeyForEQClass(player, eqClass));     // T1532: the seated account, else the class's own
     EverQuestAAClassState const* classState = classIt != state->Classes.end() ? &classIt->second : nullptr;
     static std::vector<EverQuestAARankRow> const noRanks;
     std::vector<EverQuestAARankRow> const& rows = classState != nullptr ? classState->Ranks : noRanks;
@@ -248,7 +249,7 @@ bool EverQuestAAMod::AppendStateClassBlock(Player* player, EverQuestAAPlayerStat
     }
 
     PutU16(out, eqClass);
-    PutU32(out, uint32(eqClass));   // The class key of an EverQuest class is its class id (research 34 9.1)
+    PutU32(out, uint32(eqClass));   // The class key of an EverQuest class is its class id (research 34 9.1), for a Bonus's account too: the page finds its row by it
     PutU8(out, wireSlot);
     PutU8(out, playedLevel);
     PutU8(out, classFlags);
