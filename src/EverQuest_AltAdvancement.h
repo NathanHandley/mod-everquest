@@ -617,6 +617,11 @@ public:
     void OnDragonPunchLanded(Player* player, Unit* target);
     bool CheckAACombatSkillCast(Player* player, Spell const* spell, SpellCastResult& res);
     void OnAACombatSkillCast(Player* player, Spell const* spell, SpellInfo const* spellInfo);
+    // T1555 (EverQuest_AltAdvancementCombat.cpp): Improved Lay on Hands' heal and reuse, Elemental Pact's components and pet damage
+    void ApplyAALayOnHandsHeal(Unit* caster, Unit* target, uint32& heal, SpellInfo const* spellInfo);
+    void ApplyAALayOnHandsReuse(Player* player, SpellInfo const* spellInfo);
+    bool IsPetComponentKept(Player* player, SpellInfo const* spellInfo);
+    uint32 GetElementalPactDamage(Unit* attacker, uint32 damage);
     bool RollSuperiorMend(Player* player, uint32 spellID);
     bool IsBandageDamageExempt(Unit const* unit, SpellInfo const* spellInfo);
     // 34-A5 group E (ModifyHealReceived): First Aid raises a bandage's heal tick by the bandager's value (D29)
@@ -680,6 +685,10 @@ public:
 #define EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY         301     // % ranged damage (Archery Mastery)
 #define EQ_AA_SPA_SCRIPT_BANDAGE_WOUND           282     // damage does not end the player's bandage (Bandage Wound, D32; every rank the same)
 #define EQ_AA_SPA_SCRIPT_FIRST_AID               269     // 34-A5 group E: the player's bandages heal value % more (First Aid, D29)
+// T1555: numbers from 1001 are MergedWorlds' own, for effects EverQuest has no number for.  EverQuest's own stay far below
+#define EQ_AA_SPA_SCRIPT_MW_LAY_ON_HANDS         1001    // Lay on Hands heals for the target's most health too, and its reuse is value seconds at most (Improved Lay on Hands)
+#define EQ_AA_SPA_SCRIPT_MW_PET_COMPONENTS       1002    // a Magician's pet spells keep their components (Elemental Pact)
+#define EQ_AA_SPA_SCRIPT_MW_PET_DAMAGE           1003    // a Magician's pet deals value % more damage (Elemental Pact)
 
 #define EverQuestAA EverQuestAAMod::instance()
 

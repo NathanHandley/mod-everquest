@@ -27,9 +27,11 @@
 #include "Item.h"
 #include "Log.h"
 #include "MWAbilityLink.h"
+#include "Pet.h"
 #include "Player.h"
 #include "Spell.h"
 #include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "WorldPacket.h"
 
 #include <algorithm>
@@ -64,6 +66,12 @@ namespace
     {
         return item != nullptr && item->GetTemplate() != nullptr && item->GetTemplate()->InventoryType == INVTYPE_2HWEAPON;
     }
+
+    // Every rank of the Paladin's Lay on Hands (633 and up), which the EverQuest Paladin learns too
+    bool IsLayOnHands(SpellInfo const* spellInfo)
+    {
+        return spellInfo->SpellFamilyName == SPELLFAMILY_PALADIN && spellInfo->HasEffect(SPELL_EFFECT_HEAL_MAX_HEALTH) == true;
+    }
 }
 
 bool EverQuestAAMod::IsMeleeScriptSPA(uint16 spa)
@@ -81,6 +89,9 @@ bool EverQuestAAMod::IsMeleeScriptSPA(uint16 spa)
         case EQ_AA_SPA_SCRIPT_ARCHERY_MASTERY:
         case EQ_AA_SPA_SCRIPT_BANDAGE_WOUND:
         case EQ_AA_SPA_SCRIPT_FIRST_AID:            // group E
+        case EQ_AA_SPA_SCRIPT_MW_LAY_ON_HANDS:      // T1555
+        case EQ_AA_SPA_SCRIPT_MW_PET_COMPONENTS:    // T1555
+        case EQ_AA_SPA_SCRIPT_MW_PET_DAMAGE:        // T1555
             return true;
         default:
             return false;
@@ -298,4 +309,68 @@ void EverQuestAAMod::ApplyAAFirstAid(Unit* healer, uint32& heal, SpellInfo const
     ++state->FirstAidTicks;
     state->LastFirstAidHealBefore = before;
     state->LastFirstAidHealAfter = heal;
+}
+
+// Improved Lay on Hands (AA 189, T1555), its heal: the core heals for the caster's most health, the ability's text promises the target's, and the larger one
+// counts, so it never heals less than without.  The heal is raised in proportion, which keeps whatever lowers or raises the target's healing
+void EverQuestAAMod::ApplyAALayOnHandsHeal(Unit* caster, Unit* target, uint32& heal, SpellInfo const* spellInfo)
+{
+    if (Active == false || caster == nullptr || target == nullptr || spellInfo == nullptr || heal == 0 || caster->IsPlayer() == false || IsLayOnHands(spellInfo) == false)
+        return;
+    if (caster->GetMaxHealth() == 0 || target->GetMaxHealth() <= caster->GetMaxHealth())
+        return;
+    if (GetPlayerScriptValue(caster->ToPlayer(), EQ_AA_SPA_SCRIPT_MW_LAY_ON_HANDS) <= 0)
+        return;
+    heal = uint32(std::min<uint64>(uint64(heal) * target->GetMaxHealth() / caster->GetMaxHealth(), std::numeric_limits<uint32>::max()));
+}
+
+// Its reuse (OnSpellCast, after the core started the cooldown): value seconds at most.  Every rank shares the reuse, so each one's is cut, and one that is
+// already shorter stays.  The shortened time is the one the core saves, so it also holds after a login
+void EverQuestAAMod::ApplyAALayOnHandsReuse(Player* player, SpellInfo const* spellInfo)
+{
+    if (Active == false || player == nullptr || spellInfo == nullptr || IsLayOnHands(spellInfo) == false)
+        return;
+    int32 seconds = GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_MW_LAY_ON_HANDS);
+    if (seconds <= 0)
+        return;
+    uint32 mostMS = uint32(seconds) * IN_MILLISECONDS;
+    for (uint32 rankSpellID = sSpellMgr->GetFirstSpellInChain(spellInfo->Id); rankSpellID != 0; rankSpellID = sSpellMgr->GetNextSpellInChain(rankSpellID))
+    {
+        uint32 delay = player->GetSpellCooldownDelay(rankSpellID);
+        if (delay > mostMS)
+            player->ModifySpellCooldown(rankSpellID, -int32(delay - mostMS));
+    }
+}
+
+// Elemental Pact (AA 182, T1555), the components: a Magician's pet spell keeps them.  The core still wants them in the bags for the cast
+bool EverQuestAAMod::IsPetComponentKept(Player* player, SpellInfo const* spellInfo)
+{
+    if (Active == false || player == nullptr || spellInfo == nullptr || spellInfo->HasEffect(SPELL_EFFECT_SUMMON_PET) == false)
+        return false;
+    if (GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_MW_PET_COMPONENTS) <= 0)
+        return false;
+    for (uint8 effectIndex = 0; effectIndex < MAX_SPELL_EFFECTS; ++effectIndex)
+    {
+        if (spellInfo->Effects[effectIndex].Effect != SPELL_EFFECT_SUMMON_PET)
+            continue;
+        uint8 world = MW_CLASS_WORLD_NONE;
+        uint32 key = 0;
+        Pet::ResolveMWClassOwner(player, spellInfo->Id, uint32(spellInfo->Effects[effectIndex].MiscValue), SUMMON_PET, world, key);
+        return world == MW_WORLD_NORRATH && key == EQ_EQCLASS_MAGICIAN;
+    }
+    return false;
+}
+
+// Its damage: what a Magician's pet does to others, in melee and with its spells, is value % higher.  No other class's pet of the same player gains
+uint32 EverQuestAAMod::GetElementalPactDamage(Unit* attacker, uint32 damage)
+{
+    if (Active == false || attacker == nullptr || damage == 0)
+        return damage;
+    Pet* pet = attacker->ToPet();
+    if (pet == nullptr || pet->GetMWClassWorld() != MW_WORLD_NORRATH || pet->GetMWClassKey() != EQ_EQCLASS_MAGICIAN || pet->GetOwner() == nullptr)
+        return damage;
+    int32 percent = GetPlayerScriptValue(pet->GetOwner(), EQ_AA_SPA_SCRIPT_MW_PET_DAMAGE);
+    if (percent <= 0)
+        return damage;
+    return uint32(std::min<uint64>(uint64(damage) * uint64(100 + percent) / 100, uint64(std::numeric_limits<int32>::max())));
 }

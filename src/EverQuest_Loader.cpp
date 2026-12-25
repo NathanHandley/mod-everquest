@@ -68,6 +68,9 @@ static uint32 SaveEverQuestSpellReagents(Spell const* spell, uint32 itemID, uint
 {
     if (EverQuest->IsEnabled == false || itemCount == 0 || spell->GetCaster() == nullptr || spell->GetCaster()->IsPlayer() == false)
         return 0;
+    // T1555: Elemental Pact keeps all of a Magician's pet components, whatever a focus may keep
+    if (EverQuestAA->IsPetComponentKept(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo()) == true)
+        return itemCount;
     if (EverQuest->IsReagentExemptFromConservation(itemID) == true)
         return 0;
     uint32 focusPercent = EverQuest->GetItemFocusPercentForPlayer(spell->GetCaster()->ToPlayer(), EQ_ITEM_FOCUS_TYPE_REAGENT, spell->GetSpellInfo());

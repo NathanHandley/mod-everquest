@@ -617,6 +617,10 @@ public:
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuestAA->OnAACombatSkillCast(caster->ToPlayer(), spell, spellInfo);
 
+        // T1555: Improved Lay on Hands cuts that spell's reuse
+        if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
+            EverQuestAA->ApplyAALayOnHandsReuse(caster->ToPlayer(), spellInfo);
+
         // T1392: a taunt puts the player's other classes' taunts on its cooldown
         if (caster != nullptr && caster->IsPlayer() == true && spellInfo != nullptr)
             EverQuest->ShareTauntCooldownOnSpellCast(caster->ToPlayer(), spellInfo);

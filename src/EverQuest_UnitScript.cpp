@@ -551,7 +551,7 @@ public:
         {
             int32 focusedDamage = int32(damage);
             EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, focusedDamage);
-            damage = uint32(focusedDamage);
+            damage = EverQuestAA->GetElementalPactDamage(attacker, uint32(focusedDamage));  // T1555: a Magician's pet
         }
 
         // Per creature hand tuned spell damage (bosses mostly).  This hook also carries periodic heal ticks, which must not scale, so the spell has to be a periodic damage one landing on a non-friendly target
@@ -639,6 +639,8 @@ public:
 
         // 34-A5 group E: First Aid on a bandage's tick, the bandager's value (the core hands the caster over as 'healer' on a periodic heal)
         EverQuestAA->ApplyAAFirstAid(healer, heal, spellInfo);
+        // T1555: Improved Lay on Hands (a direct heal, so the caster is 'target' and the healed one is 'healer', as below)
+        EverQuestAA->ApplyAALayOnHandsHeal(target, healer, heal, spellInfo);
 
         // A worn focus adds to the healer's own direct heals.  The core passes the caster as 'target' on a direct heal (Unit::HealBySpell)
         if (CanHealSpellTakeItemFocus(spellInfo) == true)
@@ -803,6 +805,9 @@ public:
 
         // EverQuest AA (34-A5 group C): Archery Mastery on a ranged attack, Chaotic Stab's Backstab bonus
         EverQuestAA->ApplyAASpellDamageScripts(target, attacker, damage, spellInfo);
+        // T1555: Elemental Pact on a Magician's pet
+        if (damage > 0)
+            damage = int32(EverQuestAA->GetElementalPactDamage(attacker, uint32(damage)));
         // Research 36-X3: Elemental Balance's payout, and Continued Suffering for a physical single-target ability or a ranged autoattack
         EverQuestMeta->ModifyDirectSpellDamage(target, attacker, damage, spellInfo);
         EverQuestMetaKeys::ModifySpellDamage(target, attacker, damage, spellInfo);
@@ -875,6 +880,8 @@ public:
 
         // EverQuest AA (34-A5 group C): Finishing Blow and Flurry on a player's swing
         EverQuestAA->ApplyAAMeleeScripts(attacker, target, swingAttackType, damage);
+        // T1555: Elemental Pact on a Magician's pet
+        damage = EverQuestAA->GetElementalPactDamage(attacker, damage);
         EverQuestMetaKeys::ModifyMeleeDamage(target, attacker, damage);
     }
 
