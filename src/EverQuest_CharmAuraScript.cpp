@@ -22,10 +22,13 @@
 
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "MotionMaster.h"
 #include "EverQuest.h"
 #include "EverQuest_AltAdvancement.h"
 
 using namespace std;
+
+#define DIRE_CHARM_WALK_HOME_YARDS 200.0f
 
 class EverQuest_CharmAuraScript: public AuraScript
 {
@@ -46,8 +49,28 @@ class EverQuest_CharmAuraScript: public AuraScript
             caster->GetCombatManager().RevalidateCombat();
     }
 
-    // T1555, Dire Charm: a creature that is let go far from its place and fights nobody (its charmer died, or let it go) walks back to it.  One that fights
-    // goes home when the fight ends, as always.  A moment later, as the core gives it back its own AI first
+    // T1555, Dire Charm: a creature that is let go goes back to its place, when it fights nobody (any more).  Its charmer may have led it across the
+    // whole map, so from far away it is put there instead of running all the way, out of everyone's reach
+    static void SendHome(Creature* creature)
+    {
+        if (creature->IsInWorld() == false || creature->IsAlive() == false || creature->IsCharmed() == true || creature->AI() == nullptr)
+            return;
+        if (creature->IsInCombat() == true && creature->IsInEvadeMode() == false)
+        {
+            creature->m_Events.AddEventAtOffset([creature]() { SendHome(creature); }, 2s);
+            return;
+        }
+        Position const home = creature->GetHomePosition();
+        bool const isFar = creature->GetExactDist(&home) > DIRE_CHARM_WALK_HOME_YARDS;
+        if (isFar == true)
+            creature->NearTeleportTo(home.GetPositionX(), home.GetPositionY(), home.GetPositionZ(), home.GetOrientation());
+        if (creature->IsInEvadeMode() == false)
+            creature->AI()->EnterEvadeMode();
+        else if (isFar == true)
+            creature->GetMotionMaster()->MoveTargetedHome();    // The way it had begun was from the old place
+    }
+
+    // A moment later, as the core gives it back its own AI first
     void HandleAfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (EverQuest->IsEnabled == false || EverQuestAA->IsDireCharmSpell(GetId()) == false)
@@ -55,12 +78,7 @@ class EverQuest_CharmAuraScript: public AuraScript
         Creature* creature = GetTarget() != nullptr ? GetTarget()->ToCreature() : nullptr;
         if (creature == nullptr || creature->IsInWorld() == false || creature->IsAlive() == false)
             return;
-        creature->m_Events.AddEventAtOffset([creature]()
-        {
-            if (creature->IsInWorld() == true && creature->IsAlive() == true && creature->IsCharmed() == false && creature->IsInCombat() == false
-                && creature->IsInEvadeMode() == false && creature->AI() != nullptr)
-                creature->AI()->EnterEvadeMode();
-        }, 1s);
+        creature->m_Events.AddEventAtOffset([creature]() { SendHome(creature); }, 1s);
     }
 
     void Register() override

@@ -20,10 +20,10 @@
 //
 // Nathan's rules (DIRECTION.md, 2026-12-25): never on rare creatures, quest givers, traders or guards.  What marks them:
 //   boss         the core's isWorldBoss (type flag) and IsDungeonBoss (the core sets it from instance_encounters, so a dungeon's bosses count whatever their
-//                rank is), rank 3 (Midgard's MVPs have it too), EverQuest's raid bosses and
-//                minibosses (DifficultyType)
-//   rare         rank 2 (rare elite) or 4 (rare), Midgard's bosses below the MVPs among them.  EverQuest's data marks none, so there: a spawn limit of 1, or a name of which no more than
-//                DIRE_CHARM_RARE_MAX_ALIVE are alive in the whole world as a rule (LoadDireCharmRareCreatures)
+//                rank is), rank 3 (Midgard's MVPs have it too), EverQuest's raid bosses and minibosses (DifficultyType)
+//   rare         rank 2 (rare elite) or 4 (rare), Midgard's bosses below the MVPs among them.  EverQuest's data marks none, so there: a name of which no
+//                more than DIRE_CHARM_RARE_MAX_ALIVE are alive in the whole world as a rule, or a spawn limit of 1 on a creature with a name of its own
+//                ("a skeleton" has one too, in some zone) (LoadDireCharmRareCreatures)
 //   quest giver  the quest giver flag, on the creature or its template.  Midgard's people have no such flag, only that one can talk to them, so
 //                there the gossip flag counts
 //   trader       every service flag (DIRE_CHARM_SERVICE_FLAGS): vendors, trainers, repair, flight masters, innkeepers, bankers, auctioneers and so on
@@ -64,6 +64,8 @@ namespace
     constexpr uint32 DIRE_CHARM_SERVICE_FLAGS = 0x00FFFFF0; // UNIT_NPC_FLAG_TRAINER up to UNIT_NPC_FLAG_GUILD_BANKER; not gossip alone
     constexpr uint32 DIRE_CHARM_CONVERTED_ENTRY_MIN = 100000; // Midgard's creatures begin here; all of Azeroth's are below
     constexpr uint32 DIRE_CHARM_PARAGON_ENTRY_MIN = 200000;
+    constexpr uint32 DIRE_CHARM_NAXXRAMAS40_ENTRY_MIN = 250000; // Azeroth's, in the middle of them: Naxxramas for 40 players
+    constexpr uint32 DIRE_CHARM_NAXXRAMAS40_ENTRY_MAX = 250999;
     constexpr TriggerCastFlags DIRE_CHARM_CHECK_FLAGS = TriggerCastFlags(TRIGGERED_FULL_MASK & ~TRIGGERED_DONT_REPORT_CAST_ERROR);
 
     struct DireCharmClass
@@ -78,6 +80,11 @@ namespace
     {
         return eqClass == EQ_EQCLASS_ENCHANTER || (eqClass == EQ_EQCLASS_DRUID && creatureType == CREATURE_TYPE_BEAST)
             || (eqClass == EQ_EQCLASS_NECROMANCER && creatureType == CREATURE_TYPE_UNDEAD);
+    }
+
+    bool IsParagonCityEntry(uint32 entry)
+    {
+        return entry >= DIRE_CHARM_PARAGON_ENTRY_MIN && (entry < DIRE_CHARM_NAXXRAMAS40_ENTRY_MIN || entry > DIRE_CHARM_NAXXRAMAS40_ENTRY_MAX);
     }
 
     // Midgard's one script runs all its ordinary foes; any other is a creature's own
@@ -161,7 +168,7 @@ bool EverQuestAAMod::ResolveDireCharmSpells()
 void EverQuestAAMod::LoadDireCharmRareCreatures()
 {
     Catalog.DireCharmRareCreatureTemplateIDs.clear();
-    QueryResult result = WorldDatabase.Query("SELECT t.`entry`, IF(m.`SpawnLimit` = 1, 1, 0), CAST(n.`alive` AS DOUBLE) FROM `creature_template` t "
+    QueryResult result = WorldDatabase.Query("SELECT t.`entry`, IF(m.`SpawnLimit` = 1 AND t.`name` NOT REGEXP '^(a|an|the) ', 1, 0), CAST(n.`alive` AS DOUBLE) FROM `creature_template` t "
         "JOIN `mod_everquest_creature` m ON m.`CreatureTemplateID` = t.`entry` "
         "JOIN (SELECT LOWER(t2.`name`) `name`, SUM(IF(pc.`guid` IS NULL, 1, IF(pc.`chance` > 0, pc.`chance` / 100, 1 / z.`places`))) `alive` "
             "FROM `creature` c JOIN `creature_template` t2 ON t2.`entry` = c.`id` JOIN `mod_everquest_creature` m2 ON m2.`CreatureTemplateID` = c.`id` "
@@ -182,7 +189,7 @@ void EverQuestAAMod::LoadDireCharmRareCreatures()
 std::string EverQuestAAMod::GetDireCharmRefusal(Creature* creature) const
 {
     CreatureTemplate const* creatureTemplate = creature->GetCreatureTemplate();
-    if (creature->GetEntry() >= DIRE_CHARM_PARAGON_ENTRY_MIN)
+    if (IsParagonCityEntry(creature->GetEntry()) == true)
         return "Dire Charm doesn't work on anyone from Paragon City.";
     if (creature->isWorldBoss() == true || creature->IsDungeonBoss() == true || creatureTemplate->rank == CREATURE_ELITE_WORLDBOSS || EverQuest->IsEQBossTierCreature(creature) == true)
         return creature->GetName() + " is a boss, and can't be charmed.";
@@ -317,6 +324,6 @@ bool EverQuestAAMod::HandleDireCharmCast(Player* player)
     bool const isHeld = target != nullptr && target->GetCharmerGUID() == player->GetGUID();
     LOG_DEBUG(EQ_AA_LOG_CATEGORY, "Dire Charm: {} casts {} on {}: {}", player->GetName(), charmSpellID, targetGUID.ToString(), isHeld == true ? "held" : "not held");
     if (isHeld == false)
-        ChatHandler(player->GetSession()).SendSysMessage("Your target resisted Dire Charm.");
+        ChatHandler(player->GetSession()).SendSysMessage("Dire Charm did not take hold.");
     return isHeld;
 }
