@@ -81,6 +81,8 @@ struct MWProgressionSummary;
 #define EQ_AA_POISON_MASTERY_FASTER_PERCENT 25                          // per rank, off the time to put one on
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
+// T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
+#define EQ_AA_FRENZIED_BURNOUT              167
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
 #define EQ_AA_STATE_VERSION                 2                           // C5: 0x578 version 2 ends with the 12-byte apply echo (34A3-SHARED-TEXT.md)
@@ -271,6 +273,8 @@ struct EverQuestAACatalog
     uint32 DireCharmButtonSpellID = 0;
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
+    uint32 ShapedButtonCount = 0;
+    std::unordered_set<uint32> FixedDurationSpellIDs;
 
     static bool IsHandMadeAAID(uint16 aaID) { return aaID >= EQ_AA_HAND_MADE_ID_MIN && aaID <= EQ_AA_HAND_MADE_ID_MAX; }
 
@@ -583,6 +587,10 @@ public:
     // T1554: OnLoadSpellCustomAttr (after LoadCatalog): gives the empty spell rows of Rampage, Warcry and Escape their effects.  The client's rows stay as
     // they are, so their names and icons do too.  EverQuest.AA.ButtonEffectsEnable 0 leaves them empty
     void ShapeButtonSpell(SpellInfo* spellInfo);
+    // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the same for buttons that have EverQuest's old effects, and what their rows can't say
+    void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
+    void ResolveRepairedButtons();
+    uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;
     // True when the unit is done with (its last Warcry's health is off, or runs as long as the aura), else the time until the next look

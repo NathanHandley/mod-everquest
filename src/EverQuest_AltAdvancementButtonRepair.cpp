@@ -1,0 +1,264 @@
+//  Author: Nathan Handley (nathanhandley@protonmail.com)
+//  Copyright (c) 2025 Nathan Handley
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU Affero General Public License as published by the
+//  Free Software Foundation; either version 3 of the License, or (at your
+//  option) any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.See the GNU Affero General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License
+//  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// MergedWorlds EverQuest AA, T1627: the buttons whose spell is still a plain copy of EverQuest's, with amounts from level 60, get what AltAdvancementText.csv promises.
+// Three parts:
+//   - Rows: as the spell store loads, each spell's effects are replaced (BUTTON_SHAPES).  Only when the row still holds exactly the old effects named there:
+//     any other row is somebody's work, so it is reported and stays.  The client's rows stay as they are
+//   - Code for what a row can't say: mana by hundredths of a percent, one elemental form at a time, Cannibalization's shares, Purify Body's cleansing, Jam Fest's
+//     attack speed on the songs themselves
+//   - Spell Casting Reinforcement on heals over time: 3, 6 and 10 % (Nathan's page), with the healing spread over the whole ticks
+// Everything here is worked out at startup and only read afterwards, or runs on the player's own thread
+
+#include "EverQuest_AltAdvancement.h"
+#include "EverQuest.h"
+#include "Creature.h"
+#include "DBCStores.h"
+#include "DBCStructure.h"
+#include "Log.h"
+#include "MWMetaMgr.h"
+#include "Player.h"
+#include "Spell.h"
+#include "SpellAuraEffects.h"
+#include "SpellAuras.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
+#include "Unit.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+namespace
+{
+    struct OldEffect
+    {
+        uint32 Effect;
+        uint32 Aura;
+        int32 Amount;
+        int32 MiscValue;
+    };
+
+    enum NewEffectKind : uint8
+    {
+        NEW_EFFECT_NONE,
+        NEW_EFFECT_KEEP,    // The old effect of this slot stays
+        NEW_EFFECT_SET
+    };
+
+    struct NewEffect
+    {
+        NewEffectKind Kind = NEW_EFFECT_NONE;
+        uint32 Effect = 0;
+        AuraType Aura = SPELL_AURA_NONE;
+        int32 Amount = 0;
+        int32 MiscValue = 0;
+        Targets Target = Targets(0);
+        uint32 PeriodInMS = 0;
+    };
+
+    NewEffect Keep()
+    {
+        NewEffect effect;
+        effect.Kind = NEW_EFFECT_KEEP;
+        return effect;
+    }
+
+    NewEffect SetTo(SpellEffects effectName, int32 amount, int32 miscValue, Targets target)
+    {
+        NewEffect effect;
+        effect.Kind = NEW_EFFECT_SET;
+        effect.Effect = effectName;
+        effect.Amount = amount;
+        effect.MiscValue = miscValue;
+        effect.Target = target;
+        return effect;
+    }
+
+    NewEffect SetToAura(AuraType auraType, int32 amount, int32 miscValue, Targets target, uint32 periodInMS = 0)
+    {
+        NewEffect effect = SetTo(SPELL_EFFECT_APPLY_AURA, amount, miscValue, target);
+        effect.Aura = auraType;
+        effect.PeriodInMS = periodInMS;
+        return effect;
+    }
+
+    struct ButtonShape
+    {
+        uint16 AAID = 0;
+        uint8 Rank = 0;
+        std::vector<OldEffect> OldEffects;
+        std::vector<NewEffect> NewEffects;
+        uint32 DurationInMS = 0;            // 0: as it is
+        bool IsDurationFixed = false;       // Nothing makes it last longer (Spell Casting Reinforcement, a worn focus)
+    };
+
+    std::vector<ButtonShape> BuildButtonShapes()
+    {
+        std::vector<ButtonShape> shapes;
+        auto add = [&shapes](uint16 aaID, uint8 rank, std::vector<OldEffect> oldEffects, std::vector<NewEffect> newEffects) -> ButtonShape&
+        {
+            ButtonShape shape;
+            shape.AAID = aaID;
+            shape.Rank = rank;
+            shape.OldEffects = std::move(oldEffects);
+            shape.NewEffects = std::move(newEffects);
+            shapes.push_back(std::move(shape));
+            return shapes.back();
+        };
+        constexpr uint32 AURA = SPELL_EFFECT_APPLY_AURA;
+
+        // Frenzied Burnout: the pet deals 60 % more damage
+        {
+            ButtonShape& shape = add(EQ_AA_FRENZIED_BURNOUT, 1,
+                { { AURA, SPELL_AURA_MOD_ATTACK_POWER, 584, 0 }, { AURA, SPELL_AURA_MOD_RANGED_ATTACK_POWER, 584, 0 }, { AURA, SPELL_AURA_MOD_RESISTANCE, 2581, SPELL_SCHOOL_MASK_NORMAL },
+                    { AURA, SPELL_AURA_MOD_STAT, 20, STAT_STRENGTH } },
+                { SetToAura(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, 60, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_PET) });
+            shape.DurationInMS = 60000;
+            shape.IsDurationFixed = true;
+        }
+
+        return shapes;
+    }
+
+    std::vector<ButtonShape> const& GetButtonShapes()
+    {
+        static std::vector<ButtonShape> const shapes = BuildButtonShapes();
+        return shapes;
+    }
+
+    // The spell of a shape: its rank's button, or Return Kick's passive
+    uint32 GetShapeSpellID(EverQuestAACatalog const& catalog, ButtonShape const& shape)
+    {
+        EverQuestAARank const* rankRow = catalog.GetRank(shape.AAID, shape.Rank);
+        return rankRow != nullptr ? rankRow->SpellID : 0;
+    }
+
+    SpellDurationEntry const* FindPlainDuration(uint32 durationInMS)
+    {
+        for (uint32 i = 0; i < sSpellDurationStore.GetNumRows(); ++i)
+            if (SpellDurationEntry const* entry = sSpellDurationStore.LookupEntry(i))
+                if (entry->Duration[0] == int32(durationInMS) && entry->Duration[1] == 0 && entry->Duration[2] == int32(durationInMS))
+                    return entry;
+        return nullptr;
+    }
+
+    void WriteEffect(SpellEffectInfo& effect, NewEffect const& newEffect, SpellRadiusEntry const* radius)
+    {
+        effect.Effect = newEffect.Effect;
+        effect.ApplyAuraName = newEffect.Aura;
+        effect.Amplitude = newEffect.PeriodInMS;
+        effect.DieSides = 0;
+        effect.RealPointsPerLevel = 0.0f;
+        effect.BasePoints = newEffect.Amount;
+        effect.PointsPerComboPoint = 0.0f;
+        effect.ValueMultiplier = 0.0f;
+        effect.DamageMultiplier = 1.0f;
+        effect.BonusMultiplier = 0.0f;
+        effect.MiscValue = newEffect.MiscValue;
+        effect.MiscValueB = 0;
+        effect.Mechanic = MECHANIC_NONE;
+        effect.TargetA = SpellImplicitTargetInfo(newEffect.Target);
+        effect.TargetB = SpellImplicitTargetInfo();
+        effect.RadiusEntry = newEffect.Target == TARGET_UNIT_CASTER_AREA_PARTY ? radius : nullptr;
+        effect.ChainTarget = 0;
+        effect.ItemType = 0;
+        effect.TriggerSpell = 0;
+        effect.SpellClassMask = flag96();
+        effect.MaxLevel = 0;
+    }
+
+}
+
+// ShapeButtonSpell, for every spell as the store loads.  LoadSpellData and LoadCatalog have both run
+void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
+{
+    ButtonShape const* shape = nullptr;
+    for (ButtonShape const& candidate : GetButtonShapes())
+        if (GetShapeSpellID(Catalog, candidate) == spellInfo->Id)
+        {
+            shape = &candidate;
+            break;
+        }
+    if (shape == nullptr)
+        return;
+
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[i];
+        OldEffect const expected = i < shape->OldEffects.size() ? shape->OldEffects[i] : OldEffect{ 0, 0, 0, 0 };
+        if (effect.Effect == expected.Effect && (effect.Effect == 0 || (uint32(effect.ApplyAuraName) == expected.Aura && effect.BasePoints + effect.DieSides == expected.Amount &&
+            effect.MiscValue == expected.MiscValue)))
+            continue;
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: spell {} is not the row expected (effect {} is {}, aura {}, amount {}, misc {}), so it keeps its own effects",
+            shape->AAID, uint32(shape->Rank), spellInfo->Id, uint32(i), effect.Effect, uint32(effect.ApplyAuraName), effect.BasePoints + effect.DieSides, effect.MiscValue);
+        return;
+    }
+    SpellDurationEntry const* duration = shape->DurationInMS != 0 ? FindPlainDuration(shape->DurationInMS) : nullptr;
+    if (shape->DurationInMS != 0 && duration == nullptr)
+    {
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: ability {} rank {}: SpellDuration.dbc has no row of {} ms, so spell {} keeps its own effects", shape->AAID, uint32(shape->Rank),
+            shape->DurationInMS, spellInfo->Id);
+        return;
+    }
+
+    SpellRadiusEntry const* radius = spellInfo->Effects[0].RadiusEntry;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        NewEffect const newEffect = i < shape->NewEffects.size() ? shape->NewEffects[i] : NewEffect();
+        if (newEffect.Kind != NEW_EFFECT_KEEP)
+            WriteEffect(spellInfo->Effects[i], newEffect, radius);
+        if (newEffect.Kind == NEW_EFFECT_SET && newEffect.Target == TARGET_UNIT_TARGET_ENEMY)
+            spellInfo->SetEffectNegative(i);
+    }
+    EverQuestSpell& spellData = EverQuest->SpellDataBySpellID[spellInfo->Id];
+    if (duration != nullptr)
+    {
+        // The module's own duration is what counts for an EverQuest spell, the core's is only the fallback
+        spellInfo->DurationEntry = duration;
+        spellData.AuraDurationBaseInMS = shape->DurationInMS;
+        spellData.AuraDurationAddPerLevelInMS = 0;
+        spellData.AuraDurationMaxInMS = shape->DurationInMS;
+    }
+    if (shape->IsDurationFixed == true)
+        Catalog.FixedDurationSpellIDs.insert(spellInfo->Id);
+
+    spellInfo->_InitializeExplicitTargetMask();
+    ++Catalog.ShapedButtonCount;
+
+    std::string effectText;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (spellInfo->Effects[i].Effect != 0)
+            effectText += fmt::format(" [{} aura {} amount {} misc {} target {}]", spellInfo->Effects[i].Effect, uint32(spellInfo->Effects[i].ApplyAuraName),
+                spellInfo->Effects[i].BasePoints + spellInfo->Effects[i].DieSides, spellInfo->Effects[i].MiscValue, uint32(spellInfo->Effects[i].TargetA.GetTarget()));
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA button {} rank {}, spell {}:{} {} ms", shape->AAID, uint32(shape->Rank), spellInfo->Id, effectText, spellData.AuraDurationMaxInMS);
+}
+
+// ResolveCatalogSpells, with the spell store and spell_linked_spell loaded
+void EverQuestAAMod::ResolveRepairedButtons()
+{
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
+}
+
+// OnCalcMaxDuration: how much longer a player's spell lasts, in percent
+uint32 EverQuestAAMod::GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo)
+{
+    if (Active == true && Catalog.FixedDurationSpellIDs.count(spellInfo->Id) != 0)
+        return 0;
+    EverQuestMod::FocusBreakdown breakdown;
+    EverQuest->GetFocusBreakdownForPlayer(player, EQ_ITEM_FOCUS_TYPE_DURATION, spellInfo, breakdown);
+    return breakdown.Percent;
+}

@@ -484,7 +484,7 @@ public:
         // the EQ duration
         if (maxDuration > 0 && aura->GetCaster() != nullptr && aura->GetCaster()->IsPlayer() == true && IsIntensifyingSpell(aura->GetId()) == false)
         {
-            uint32 focusPercent = EverQuest->GetItemFocusPercentForPlayer(aura->GetCaster()->ToPlayer(), EQ_ITEM_FOCUS_TYPE_DURATION, aura->GetSpellInfo());
+            uint32 focusPercent = EverQuestAA->GetDurationFocusPercent(aura->GetCaster()->ToPlayer(), aura->GetSpellInfo());
             if (focusPercent != 0)
                 maxDuration += int32(float(maxDuration) * float(focusPercent) / 100.0f);
         }

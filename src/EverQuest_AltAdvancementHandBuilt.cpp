@@ -145,6 +145,7 @@ void EverQuestAAMod::ShapeButtonSpell(SpellInfo* spellInfo)
 {
     if (Active == false || spellInfo == nullptr || EverQuest->ConfigAAButtonEffectsEnable == false)
         return;
+    ShapeRepairedButtonSpell(spellInfo);    // T1627: buttons with EverQuest's old effects
     uint16 aaID = 0;
     uint8 rank = 0;
     for (std::pair<uint16, uint8> const& button : { std::pair<uint16, uint8>(EQ_AA_RAMPAGE, 1), std::pair<uint16, uint8>(EQ_AA_ESCAPE, 1),
