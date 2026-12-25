@@ -47,6 +47,8 @@ namespace
     constexpr int32 SPELL_SCHOOL_MASK_EVERY_MAGIC = SPELL_SCHOOL_MASK_ALL & ~SPELL_SCHOOL_MASK_NORMAL;
     constexpr int32 RATING_MASK_DODGE = 1 << CR_DODGE;
 
+    constexpr uint32 DIVINE_STUN_MAX_CREATURE_LEVEL = 70;
+
     struct OldEffect
     {
         uint32 Effect;
@@ -216,6 +218,16 @@ namespace
                 SetToAura(SPELL_AURA_MOD_INVISIBILITY_DETECT, 1001, 0, TARGET_UNIT_CASTER) })
             .ManaPerTickInHundredths = 20;
 
+        // Divine Stun: the stun itself is a spell of its own that this one chains (ResolveRepairedButtons raises its level limit)
+        {
+            ButtonShape& shape = add(EQ_AA_DIVINE_STUN, 1,
+                { { AURA, SPELL_AURA_DUMMY, 0, 0 } },
+                { Keep(), SetToAura(SPELL_AURA_MOD_MELEE_HASTE, -20, 0, TARGET_UNIT_TARGET_ENEMY),
+                    SetToAura(SPELL_AURA_MOD_RANGED_HASTE, -20, 0, TARGET_UNIT_TARGET_ENEMY) });
+            shape.DurationInMS = 10000;
+            shape.IsDurationFixed = true;
+        }
+
         return shapes;
     }
 
@@ -332,6 +344,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         Catalog.ElementalFormSpellIDs.push_back(spellInfo->Id);
     if (shape->AAID == EQ_AA_DIVINE_RESURRECTION)
         spellInfo->AttributesEx4 |= SPELL_ATTR4_NOT_IN_ARENA_OR_RATED_BATTLEGROUND;    // As Rebirth
+    if (shape->AAID == EQ_AA_DIVINE_STUN)
+        Catalog.DivineStunSpellID = spellInfo->Id;
     spellInfo->_InitializeExplicitTargetMask();
     ++Catalog.ShapedButtonCount;
 
@@ -346,6 +360,23 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
 // ResolveCatalogSpells, with the spell store and spell_linked_spell loaded
 void EverQuestAAMod::ResolveRepairedButtons()
 {
+    // Divine Stun: the stun is the spell its button chains
+    if (Catalog.DivineStunSpellID != 0)
+    {
+        bool isRaised = false;
+        if (std::vector<int32> const* linkedSpellIDs = sSpellMgr->GetSpellLinked(int32(Catalog.DivineStunSpellID) + SPELL_LINK_HIT))
+            for (int32 linkedSpellID : *linkedSpellIDs)
+            {
+                SpellInfo const* linkedInfo = linkedSpellID > 0 ? sSpellMgr->GetSpellInfo(uint32(linkedSpellID)) : nullptr;
+                if (linkedInfo == nullptr || linkedInfo->HasAura(SPELL_AURA_MOD_STUN) == false)
+                    continue;
+                EverQuest->SpellDataBySpellID[uint32(linkedSpellID)].MaxCreatureTargetLevel = DIVINE_STUN_MAX_CREATURE_LEVEL;
+                isRaised = true;
+            }
+        if (isRaised == false)
+            LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Divine Stun, spell {}, chains no stun, so its level limit stays as it is", Catalog.DivineStunSpellID);
+    }
+
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
 }
 

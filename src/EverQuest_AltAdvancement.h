@@ -91,6 +91,7 @@ struct MWProgressionSummary;
 #define EQ_AA_ELEMENTAL_FORM_EARTH          174
 #define EQ_AA_ELEMENTAL_FORM_AIR            177
 #define EQ_AA_ELEMENTAL_FORM_RANKS          3
+#define EQ_AA_DIVINE_STUN                   188
 #define EQ_AA_PARAGON_OF_SPIRIT             291
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
@@ -283,6 +284,7 @@ struct EverQuestAACatalog
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
     uint32 ShapedButtonCount = 0;
+    uint32 DivineStunSpellID = 0;
     std::vector<uint32> ElementalFormSpellIDs;
     std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
     std::unordered_set<uint32> FixedDurationSpellIDs;
