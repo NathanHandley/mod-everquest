@@ -161,6 +161,7 @@ void EverQuestAAMod::ApplyAASpellDamageScripts(Unit* target, Unit* attacker, int
     }
     if (EverQuest->IsPiercingBackstabSpell(spellInfo->Id) == true && GetPlayerScriptValue(player, EQ_AA_SPA_SCRIPT_CHAOTIC_STAB) > 0)
         damage += int32((int64(damage) * CHAOTIC_STAB_DAMAGE_PERCENT) / 100);
+    damage = int32(GetPoisonMasteryDamage(player, uint32(damage), spellInfo));
 }
 
 // Dragon Punch (SPA 288): its damage percent (ApplyCombatSkillSpellDamageRules adds it to the skill's hit)
@@ -386,6 +387,26 @@ uint32 EverQuestAAMod::GetElementalPactDamage(Unit* attacker, uint32 damage)
     if (percent <= 0)
         return damage;
     return uint32(std::min<uint64>(uint64(damage) * uint64(100 + percent) / 100, uint64(std::numeric_limits<int32>::max())));
+}
+
+// Poison Mastery (AA 244, T1555): what an EverQuest poison on the weapon does, at once and over time, 15 / 30 / 45 % more.  Other games' poisons are not meant
+uint32 EverQuestAAMod::GetPoisonMasteryDamage(Unit* attacker, uint32 damage, SpellInfo const* spellInfo)
+{
+    if (Active == false || attacker == nullptr || spellInfo == nullptr || damage == 0 || attacker->IsPlayer() == false)
+        return damage;
+    if (EverQuest->IsSpellAnEQWeaponPoisonProc(spellInfo->Id) == false)
+        return damage;
+    uint32 const percent = uint32(GetPlayerState(attacker->ToPlayer())->PoisonMasteryRank) * EQ_AA_POISON_MASTERY_DAMAGE_PERCENT;
+    return uint32(std::min<uint64>((uint64(damage) * uint64(100 + percent) + 50) / 100, uint64(std::numeric_limits<int32>::max())));
+}
+
+// And putting one on takes 25 / 50 / 75 % less time (from 4 seconds: 3, 2, 1)
+void EverQuestAAMod::ApplyPoisonMasteryCastTime(Player* player, SpellInfo const* spellInfo, int32& castTime)
+{
+    if (Active == false || player == nullptr || spellInfo == nullptr || castTime <= 0 || EverQuest->IsSpellAnEQWeaponPoisonApply(spellInfo->Id) == false)
+        return;
+    int32 const percent = std::min<int32>(int32(GetPlayerState(player)->PoisonMasteryRank) * EQ_AA_POISON_MASTERY_FASTER_PERCENT, 100);
+    castTime = int32(int64(castTime) * (100 - percent) / 100);
 }
 
 // Endless Quiver (AA 205, SPA 251, T1555): a shot leaves the arrow in the bags.  Arrows only, no bullets, and the client wants one there to shoot at all.

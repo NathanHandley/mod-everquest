@@ -76,6 +76,9 @@ struct MWProgressionSummary;
 #define EQ_AA_WARCRY_RANKS                  3
 #define EQ_AA_MASS_GROUP_BUFF_WAITING_EFFECT 2
 #define EQ_AA_MASS_GROUP_BUFF               128                         // T1555: the same, for a button that waits for the next group buff
+#define EQ_AA_POISON_MASTERY                244                         // T1555: a passive ability with no effect row, its values are here
+#define EQ_AA_POISON_MASTERY_DAMAGE_PERCENT 15                          // per rank, what an EverQuest poison on the weapon does
+#define EQ_AA_POISON_MASTERY_FASTER_PERCENT 25                          // per rank, off the time to put one on
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
@@ -331,6 +334,7 @@ public:
     std::unordered_set<uint32> GrantedSpellIDs;      // 13.H3: the temporary spells this module granted (C4)
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
     std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
+    uint8 PoisonMasteryRank = 0;                     // T1555: the rank in effect, 0 none, by RefreshAAEffects
     std::map<uint16, int32> ScriptValues;            // 34-A5 (D1629): per handled SPA, the sum over the ranks in effect, rebuilt by RefreshAAEffects
     // 34-A5 group D: SPA 260 (Instrument Mastery, Singing Mastery) per instrument type (the row's base2: 23 wind, 24 string, 25 brass,
     // 26 percussion, 50 singing), never in ScriptValues, where the types would sum into a value no song has
@@ -569,10 +573,10 @@ public:
     // tests its own spell id first, so another spell's cast creates no AA state
     // LoadConfigurationSystemDataFromDB: true when the row is one of theirs (AAHandBuilt*, and Area Taunt's two)
     bool HandleSystemConfigRow(std::string const& key, std::string const& value);
-    // An active-script ability this module handles without an effect row (MarkUnhandledAbilities)
+    // An ability this module handles without an effect row (MarkUnhandledAbilities)
     bool IsHandBuiltScriptHandled(uint16 aaID) const
     {
-        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || aaID == EQ_AA_DIRE_CHARM || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
+        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || aaID == EQ_AA_DIRE_CHARM || aaID == EQ_AA_POISON_MASTERY || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
     }
     // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
     bool IsHandBuiltExemptSpell(uint32 spellID) const;
@@ -591,6 +595,9 @@ public:
     void HandleMassGroupBuffCast(Player* player, Spell const* spell);
     // OnAuraApply: the absorbs a player casts are 30 % bigger while the button's 20 seconds run (its damage and healing are the button spell's own auras)
     void HandleMassGroupBuffAbsorb(Unit* unit, Aura* aura) const;
+    // T1555, Poison Mastery: the owner's EverQuest poisons do more damage and are put on the weapon faster.  A spell that is no poison's stays as it is
+    uint32 GetPoisonMasteryDamage(Unit* attacker, uint32 damage, SpellInfo const* spellInfo);
+    void ApplyPoisonMasteryCastTime(Player* player, SpellInfo const* spellInfo, int32& castTime);
     static bool IsMassGroupBuffSpell(SpellInfo const* spellInfo);
     // T1555, Dire Charm (EverQuest_AltAdvancementDireCharm.cpp)
     bool ResolveDireCharmSpells();

@@ -205,6 +205,11 @@ void EverQuestAAMod::RefreshAAEffects(Player* player, char const* why)
         return std::tie(left->AAID, left->Block) < std::tie(right->AAID, right->Block);
     });
 
+    // T1555: Poison Mastery has no effect row.  One class has it, so its rank is the character's
+    auto poisonIt = effectiveRanks.find(EQ_AA_POISON_MASTERY);
+    EverQuestAAAbility const* poisonAbility = Catalog.GetAbility(EQ_AA_POISON_MASTERY);
+    state->PoisonMasteryRank = poisonIt != effectiveRanks.end() && poisonAbility != nullptr && poisonAbility->Live == true ? poisonIt->second : 0;
+
     // 34-A5 (D1629): the script values of the ranks that count, per handled SPA (each rank row holds its own total, as the carriers' do)
     std::map<uint16, int32> scriptValues;
     std::map<int32, int32> instrumentValues;

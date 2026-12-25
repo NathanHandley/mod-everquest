@@ -558,6 +558,7 @@ public:
             int32 focusedDamage = int32(damage);
             EverQuest->ApplyItemFocusToSpellAmount(attacker, EQ_ITEM_FOCUS_TYPE_DAMAGE, spellInfo, focusedDamage);
             damage = EverQuestAA->GetElementalPactDamage(attacker, uint32(focusedDamage));  // T1555: a Magician's pet
+            damage = EverQuestAA->GetPoisonMasteryDamage(attacker, damage, spellInfo);      // T1555: a poison on a Rogue's weapon
         }
 
         // Per creature hand tuned spell damage (bosses mostly).  This hook also carries periodic heal ticks, which must not scale, so the spell has to be a periodic damage one landing on a non-friendly target

@@ -364,6 +364,14 @@ public:
         targetInfo.effectMask = targetInfo.effectMask & ~stunEffectMask;
     }
 
+    // T1555: Poison Mastery.  After the core and every other rule of ours worked the time out
+    void OnSpellCalcCastTime(Spell* spell, int32& castTime) override
+    {
+        if (EverQuest->IsEnabled == false || spell == nullptr || spell->GetCaster() == nullptr || spell->GetCaster()->IsPlayer() == false)
+            return;
+        EverQuestAA->ApplyPoisonMasteryCastTime(spell->GetCaster()->ToPlayer(), spell->GetSpellInfo(), castTime);
+    }
+
     void OnSpellPrepare(Spell* spell, Unit* caster, SpellInfo const* spellInfo) override
     {
         // EQ targeted area spells land around the target where it is when the cast completes, so a pack that follows the caster

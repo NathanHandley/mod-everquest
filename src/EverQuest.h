@@ -2358,6 +2358,7 @@ public:
     unordered_map<uint64, vector<EverQuestGearSwapCandidate>> GearSwapCandidatesByLookupKey;
     unordered_set<uint32> WornEffectSpellIDs;
     unordered_set<uint32> EQWeaponPoisonProcSpellIDs;
+    unordered_set<uint32> EQWeaponPoisonApplySpellIDs;     // T1555: the spells of the poisons themselves, which put them on the weapon
     unordered_map<uint32, SpellInfo*> LoadedEQSpellInfosBySpellID;
     unordered_set<uint32> PerCasterDoTSpellIDs; // Every converted spell that keeps one copy per caster so each caster's damage over time lands, built once at startup, read-only after
     unordered_map<uint32, EverQuestSpell> SpellDataBySpellID;
@@ -2599,6 +2600,7 @@ public:
     void RestoreRememberedItemEnchantForLootedItem(Player* player, Item* item, ObjectGuid lootGUID);
     void RegisterEQWeaponPoisonProcSpells(SpellInfo* spellInfo);
     bool IsSpellAnEQWeaponPoisonProc(uint32 spellID);
+    bool IsSpellAnEQWeaponPoisonApply(uint32 spellID);
     void LoadSpellData();
     bool IsHarmfulPeriodicAuraType(uint32 auraType);
     void RememberLoadedEQSpellInfo(SpellInfo* spellInfo);

@@ -1054,6 +1054,7 @@ void EverQuestMod::RegisterEQWeaponPoisonProcSpells(SpellInfo* spellInfo)
             if (enchantEntry->spellid[enchantEffectIndex] == 0)
                 continue;
             EQWeaponPoisonProcSpellIDs.insert(enchantEntry->spellid[enchantEffectIndex]);
+            EQWeaponPoisonApplySpellIDs.insert(spellInfo->Id);
         }
     }
 }
@@ -1061,6 +1062,11 @@ void EverQuestMod::RegisterEQWeaponPoisonProcSpells(SpellInfo* spellInfo)
 bool EverQuestMod::IsSpellAnEQWeaponPoisonProc(uint32 spellID)
 {
     return EQWeaponPoisonProcSpellIDs.find(spellID) != EQWeaponPoisonProcSpellIDs.end();
+}
+
+bool EverQuestMod::IsSpellAnEQWeaponPoisonApply(uint32 spellID)
+{
+    return EQWeaponPoisonApplySpellIDs.find(spellID) != EQWeaponPoisonApplySpellIDs.end();
 }
 
 // The core's world (MWWorlds.h, from MWWorldIDRange.dbc): lock free, and right from when the DBC stores load
