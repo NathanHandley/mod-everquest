@@ -93,6 +93,8 @@ struct MWProgressionSummary;
 #define EQ_AA_ELEMENTAL_FORM_AIR            177
 #define EQ_AA_ELEMENTAL_FORM_RANKS          3
 #define EQ_AA_DIVINE_STUN                   188
+#define EQ_AA_PURIFY_BODY                   233
+#define EQ_AA_FRENZY_OF_SPIRIT              290
 #define EQ_AA_PARAGON_OF_SPIRIT             291
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
 #define EQ_AA_BUDGET_ALL                    0xFFFF                      // D1982: every held rank in effect
@@ -285,7 +287,9 @@ struct EverQuestAACatalog
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
     uint32 ShapedButtonCount = 0;
+    uint32 JamFestSongCount = 0;
     uint32 CannibalizationSpellID = 0;
+    uint32 PurifyBodySpellID = 0;
     uint32 DivineStunSpellID = 0;
     std::vector<uint32> ElementalFormSpellIDs;
     std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
@@ -607,10 +611,12 @@ public:
     void ResolveRepairedButtons();
     void HandleRepairedButtonCast(Player* player, uint32 spellID);
     bool HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const;
+    void RemoveHarmfulEffects(Player* player);
     bool IsCannibalizationSpell(uint32 spellID) const;
     int32 GetCannibalizationHealthCost(Unit const* caster) const;
     int32 GetCannibalizationManaGain(Unit const* caster) const;
     int32 GetButtonManaPerTick(Player const* player) const;
+    int32 GetJamFestHastePercent(Unit* caster);
     uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health
     void HandleWarcryAuraApply(Unit* unit, Aura const* aura) const;

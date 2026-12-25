@@ -49,6 +49,8 @@ namespace
 
     constexpr int32 CANNIBALIZATION_HEALTH_PERCENT = 20;
     constexpr int32 CANNIBALIZATION_MANA_PERCENT = 30;
+    constexpr int32 JAM_FEST_HASTE_PERCENT_PER_RANK = 2;
+    constexpr int32 JAM_FEST_RANKS = 3;
     constexpr uint32 DIVINE_STUN_MAX_CREATURE_LEVEL = 70;
 
     struct OldEffect
@@ -110,6 +112,7 @@ namespace
         std::vector<OldEffect> OldEffects;
         std::vector<NewEffect> NewEffects;
         uint32 DurationInMS = 0;            // 0: as it is
+        bool IsOverHaste = false;           // Its attack speed is EverQuest's over haste: at most 25 %, on top of the limit, and only the strongest counts
         bool IsDurationFixed = false;       // Nothing makes it last longer (Spell Casting Reinforcement, a worn focus)
         int32 ManaPerTickInHundredths = 0;  // Hundredths of a percent of maximum mana every 5 seconds while it is on
     };
@@ -220,6 +223,28 @@ namespace
                 SetToAura(SPELL_AURA_MOD_INVISIBILITY_DETECT, 1001, 0, TARGET_UNIT_CASTER) })
             .ManaPerTickInHundredths = 20;
 
+        // Frenzy of Spirit: over haste and 10 % more damage
+        {
+            ButtonShape& shape = add(EQ_AA_FRENZY_OF_SPIRIT, 1,
+                { { AURA, SPELL_AURA_MOD_MELEE_HASTE, 99, 0 }, { AURA, SPELL_AURA_MOD_RANGED_HASTE, 99, 0 }, { AURA, SPELL_AURA_MOD_ATTACK_POWER, 732, 0 },
+                    { AURA, SPELL_AURA_MOD_RANGED_ATTACK_POWER, 732, 0 } },
+                { SetToAura(SPELL_AURA_MOD_MELEE_HASTE, 25, 0, TARGET_UNIT_CASTER), SetToAura(SPELL_AURA_MOD_RANGED_HASTE, 25, 0, TARGET_UNIT_CASTER),
+                    SetToAura(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, 10, SPELL_SCHOOL_MASK_ALL, TARGET_UNIT_CASTER) });
+            shape.DurationInMS = 45000;
+            shape.IsOverHaste = true;
+            shape.IsDurationFixed = true;
+        }
+
+        // Purify Body: over haste.  RemoveHarmfulEffects does the cleansing, of which the old row only had some poisons, diseases and curses
+        {
+            ButtonShape& shape = add(EQ_AA_PURIFY_BODY, 1,
+                { { SPELL_EFFECT_DISPEL, 0, 6, DISPEL_POISON }, { SPELL_EFFECT_DISPEL, 0, 6, DISPEL_DISEASE }, { SPELL_EFFECT_DISPEL, 0, 2, DISPEL_CURSE } },
+                { SetToAura(SPELL_AURA_MOD_MELEE_HASTE, 25, 0, TARGET_UNIT_CASTER), SetToAura(SPELL_AURA_MOD_RANGED_HASTE, 25, 0, TARGET_UNIT_CASTER) });
+            shape.DurationInMS = 20000;
+            shape.IsOverHaste = true;
+            shape.IsDurationFixed = true;
+        }
+
         // Divine Stun: the stun itself is a spell of its own that this one chains (ResolveRepairedButtons raises its level limit)
         {
             ButtonShape& shape = add(EQ_AA_DIVINE_STUN, 1,
@@ -288,11 +313,52 @@ namespace
         return aaID == EQ_AA_ELEMENTAL_FORM_FIRE || aaID == EQ_AA_ELEMENTAL_FORM_WATER || aaID == EQ_AA_ELEMENTAL_FORM_EARTH || aaID == EQ_AA_ELEMENTAL_FORM_AIR;
     }
 
+    // What Purify Body takes off.  A curse, disease, poison or magic always goes.  Anything else goes only when an enemy put it on: what a friend's or the player's
+    // own spell leaves behind (Weakened Soul, Recently Bandaged) stays, and so do a boss's own marks, what outlasts death (resurrection sickness), fear and charm
+    bool IsRemovedByPurifyBody(Player* player, Aura const* aura, EverQuestAACatalog const& catalog)
+    {
+        SpellInfo const* spellInfo = aura->GetSpellInfo();
+        if (spellInfo->IsPositive() == true || spellInfo->IsPassive() == true || aura->GetType() != UNIT_AURA_TYPE)
+            return false;
+        if (catalog.CarrierSpellIDs.count(aura->GetId()) != 0 || MWMetaMechanics::IsMechanicSpell(aura->GetId()) == true)
+            return false;
+        if (spellInfo->HasAttribute(SPELL_ATTR3_ALLOW_AURA_WHILE_DEAD) == true)
+            return false;
+        if (spellInfo->HasAura(SPELL_AURA_MOD_FEAR) == true || spellInfo->HasAura(SPELL_AURA_MOD_CHARM) == true || spellInfo->HasAura(SPELL_AURA_AOE_CHARM) == true)
+            return false;
+        if (spellInfo->Dispel == DISPEL_MAGIC || spellInfo->Dispel == DISPEL_CURSE || spellInfo->Dispel == DISPEL_DISEASE || spellInfo->Dispel == DISPEL_POISON)
+            return true;
+        if (spellInfo->HasAttribute(SPELL_ATTR0_NO_IMMUNITIES) == true || aura->IsPermanent() == true || spellInfo->HasAreaAuraEffect() == true)
+            return false;
+        Unit* caster = aura->GetCaster();
+        if (caster == nullptr)
+            return aura->GetCasterGUID().IsPlayer() == false;
+        if (caster == player || caster->IsFriendlyTo(player) == true)
+            return false;
+        Creature const* creature = caster->ToCreature();
+        return creature == nullptr || (creature->isWorldBoss() == false && creature->IsDungeonBoss() == false);
+    }
 }
 
 // ShapeButtonSpell, for every spell as the store loads.  LoadSpellData and LoadCatalog have both run
 void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
 {
+    // Jam Fest: every bard song gives its own bard attack speed while it plays (EverQuest_BardSongAuraScript works out the amount), so it ends with the last
+    // song by itself.  A song only uses its first effect
+    if (EverQuest->IsSpellAnEQBardSong(spellInfo->Id) == true)
+    {
+        if (spellInfo->Effects[1].Effect != 0 || spellInfo->Effects[2].Effect != 0)
+        {
+            LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: bard song {} has more than one effect, so Jam Fest gives no attack speed with it", spellInfo->Id);
+            return;
+        }
+        WriteEffect(spellInfo->Effects[1], SetToAura(SPELL_AURA_MOD_MELEE_HASTE, 0, 0, TARGET_UNIT_CASTER), nullptr);
+        WriteEffect(spellInfo->Effects[2], SetToAura(SPELL_AURA_MOD_RANGED_HASTE, 0, 0, TARGET_UNIT_CASTER), nullptr);
+        EverQuest->SpellDataBySpellID[spellInfo->Id].HasteType = EQ_HASTE_TYPE_SPELL_V3;
+        ++Catalog.JamFestSongCount;
+        return;
+    }
+
     ButtonShape const* shape = nullptr;
     for (ButtonShape const& candidate : GetButtonShapes())
         if (GetShapeSpellID(Catalog, candidate) == spellInfo->Id)
@@ -340,6 +406,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         spellData.AuraDurationAddPerLevelInMS = 0;
         spellData.AuraDurationMaxInMS = shape->DurationInMS;
     }
+    if (shape->IsOverHaste == true)
+        spellData.HasteType = EQ_HASTE_TYPE_SPELL_V3;
     if (shape->IsDurationFixed == true)
         Catalog.FixedDurationSpellIDs.insert(spellInfo->Id);
     if (shape->ManaPerTickInHundredths != 0)
@@ -351,6 +419,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         spellInfo->AttributesEx4 |= SPELL_ATTR4_NOT_IN_ARENA_OR_RATED_BATTLEGROUND;    // As Rebirth
     if (shape->AAID == EQ_AA_CANNIBALIZATION)
         Catalog.CannibalizationSpellID = spellInfo->Id;
+    if (shape->AAID == EQ_AA_PURIFY_BODY)
+        Catalog.PurifyBodySpellID = spellInfo->Id;
     if (shape->AAID == EQ_AA_DIVINE_STUN)
         Catalog.DivineStunSpellID = spellInfo->Id;
     spellInfo->_InitializeExplicitTargetMask();
@@ -385,11 +455,17 @@ void EverQuestAAMod::ResolveRepairedButtons()
     }
 
     LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: {} of {} buttons shaped", Catalog.ShapedButtonCount, GetButtonShapes().size());
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Jam Fest gives attack speed with {} songs", Catalog.JamFestSongCount);
 }
 
 // OnSpellCast, through HandleHandBuiltCast
 void EverQuestAAMod::HandleRepairedButtonCast(Player* player, uint32 spellID)
 {
+    if (Catalog.PurifyBodySpellID != 0 && spellID == Catalog.PurifyBodySpellID)
+    {
+        RemoveHarmfulEffects(player);
+        return;
+    }
     if (std::find(Catalog.ElementalFormSpellIDs.begin(), Catalog.ElementalFormSpellIDs.end(), spellID) == Catalog.ElementalFormSpellIDs.end())
         return;
     // One elemental form at a time, and only one rank of it.  Its look is a spell of its own
@@ -402,6 +478,20 @@ void EverQuestAAMod::HandleRepairedButtonCast(Player* player, uint32 spellID)
             if (auraSpellID != 0)
                 player->RemoveAurasDueToSpell(auraSpellID);
     }
+}
+
+void EverQuestAAMod::RemoveHarmfulEffects(Player* player)
+{
+    // Gathered first: taking one aura off can take off others, or put new ones on
+    std::vector<std::pair<uint32, ObjectGuid>> aurasToRemove;
+    for (auto const& auraPair : player->GetAppliedAuras())
+    {
+        Aura const* aura = auraPair.second != nullptr ? auraPair.second->GetBase() : nullptr;
+        if (aura != nullptr && aura->GetSpellInfo() != nullptr && IsRemovedByPurifyBody(player, aura, Catalog) == true)
+            aurasToRemove.emplace_back(aura->GetId(), aura->GetCasterGUID());
+    }
+    for (auto const& auraToRemove : aurasToRemove)
+        player->RemoveAura(auraToRemove.first, auraToRemove.second);
 }
 
 // OnSpellCheckCast, through HandleHandBuiltCheckCast: Cannibalization never kills, and does nothing for a character without mana
@@ -439,6 +529,15 @@ int32 EverQuestAAMod::GetButtonManaPerTick(Player const* player) const
         if (player->HasAura(manaPair.first) == true)
             hundredths += manaPair.second;
     return hundredths;
+}
+
+// EverQuest_BardSongAuraScript: the attack speed a song's own bard gets while it plays
+int32 EverQuestAAMod::GetJamFestHastePercent(Unit* caster)
+{
+    if (Active == false || caster == nullptr || caster->IsPlayer() == false)
+        return 0;
+    int32 rank = GetPlayerScriptValue(caster->ToPlayer(), EQ_AA_SPA_SCRIPT_SONG_LEVELS);
+    return std::clamp<int32>(rank, 0, JAM_FEST_RANKS) * JAM_FEST_HASTE_PERCENT_PER_RANK;
 }
 
 // OnCalcMaxDuration: how much longer a player's spell lasts, in percent
