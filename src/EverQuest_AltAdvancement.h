@@ -602,6 +602,8 @@ public:
     // T1555, Dire Charm (EverQuest_AltAdvancementDireCharm.cpp)
     bool ResolveDireCharmSpells();
     void LoadDireCharmRareCreatures();
+    // A boss in any world, a dungeon's for five players too.  One rule for every ability that spares bosses (Dire Charm, T1627's Turn Undead and its like)
+    static bool IsBossCreature(Creature* creature);
     std::string GetDireCharmRefusal(Creature* creature) const;
     uint32 GetDireCharmSpell(Player* player, SpellCastResult& res, std::string& refusal);
     bool HandleDireCharmCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
