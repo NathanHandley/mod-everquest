@@ -79,6 +79,7 @@ struct MWProgressionSummary;
 #define EQ_AA_POISON_MASTERY                244                         // T1555: a passive ability with no effect row, its values are here
 #define EQ_AA_POISON_MASTERY_DAMAGE_PERCENT 15                          // per rank, what an EverQuest poison on the weapon does
 #define EQ_AA_POISON_MASTERY_FASTER_PERCENT 25                          // per rank, off the time to put one on
+#define EQ_AA_PET_DISCIPLINE                288                         // T1555: "/pet hold", a passive ability that allows a command
 #define EQ_AA_DIRE_CHARM                    145                         // T1555: a button that casts the class's own charm on the selected creature
 #define EQ_AA_DIRE_CHARM_CLASSES            3
 #define EQ_AA_GOSSIP_SENDER_RESET           1002                        // C3 (13.M8): the guildmaster's paid reset item (EQ_GOSSIP_SENDER_VENDOR is 1001)
@@ -335,6 +336,7 @@ public:
     std::unordered_set<uint32> SkippedSpellsLogged;  // 13.H3: a spell not granted (known, or a class gate owns it) is logged once a login
     std::vector<EverQuestAAFocus const*> Focuses;    // 34-A4: the focus blocks of the ranks in effect (into the catalog), rebuilt by RefreshAAEffects
     uint8 PoisonMasteryRank = 0;                     // T1555: the rank in effect, 0 none, by RefreshAAEffects
+    std::map<uint64, uint8> HeldPetStances;          // T1555, Pet Discipline: the pets that hold, each with its stance from before
     std::map<uint16, int32> ScriptValues;            // 34-A5 (D1629): per handled SPA, the sum over the ranks in effect, rebuilt by RefreshAAEffects
     // 34-A5 group D: SPA 260 (Instrument Mastery, Singing Mastery) per instrument type (the row's base2: 23 wind, 24 string, 25 brass,
     // 26 percussion, 50 singing), never in ScriptValues, where the types would sum into a value no song has
@@ -576,7 +578,8 @@ public:
     // An ability this module handles without an effect row (MarkUnhandledAbilities)
     bool IsHandBuiltScriptHandled(uint16 aaID) const
     {
-        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || aaID == EQ_AA_DIRE_CHARM || aaID == EQ_AA_POISON_MASTERY || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
+        return aaID == EQ_AA_HAND_BUILT_SHADOW_EXCHANGE || aaID == EQ_AA_DIRE_CHARM || aaID == EQ_AA_POISON_MASTERY || aaID == EQ_AA_PET_DISCIPLINE
+            || (aaID == EQ_AA_AREA_TAUNT && AreaTauntSpellID != 0 && AreaTauntGuardSpellID != 0);
     }
     // Ruling Q6: the hand-built spells are exempt from the EQ haste cap and the per caster damage over time scans
     bool IsHandBuiltExemptSpell(uint32 spellID) const;
@@ -606,6 +609,9 @@ public:
     uint32 GetDireCharmSpell(Player* player, SpellCastResult& res, std::string& refusal);
     bool HandleDireCharmCheckCast(Player* player, Spell const* spell, SpellCastResult& res);
     bool HandleDireCharmCast(Player* player);
+    // T1555, Pet Discipline (EverQuest_AltAdvancementPetHold.cpp)
+    void HandlePetHold(Player* player);
+    void EndPetHold(Player* player);
     bool IsDireCharmSpell(uint32 spellID) const // One of the charms, not the button
     {
         for (uint32 charmSpellID : Catalog.DireCharmSpellIDs)

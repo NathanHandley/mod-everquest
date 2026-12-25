@@ -168,6 +168,7 @@ public:
             { "eqmentorship", HandleEQMentorshipCommand,        SEC_PLAYER, Console::No },
             { "eqtether", HandleEQTetherCommand,                SEC_PLAYER, Console::No },
             { "eqdiscipline", HandleEQDisciplineCommand,        SEC_PLAYER, Console::No },
+            { "eqpethold", HandleEQPetHoldCommand,              SEC_PLAYER, Console::No },   // T1555: "/pet hold"
             { "eqidentitylook", HandleEQIdentityLookCommand,    SEC_GAMEMASTER, Console::No },
             { "class",  classCommandTable                                               },
             { "track",  trackCommandTable                                               },
@@ -1287,6 +1288,14 @@ public:
         if (EverQuest->IsEnabled == false)
             return true;
         EverQuest->SendDisciplineReusesToPlayer(handler->GetPlayer());
+        return true;
+    }
+
+    // T1555: Pet Discipline, sent by the client for "/pet hold" and "/pethold"
+    static bool HandleEQPetHoldCommand(ChatHandler* handler, const char* /*args*/)
+    {
+        if (EverQuest->IsEnabled == true)
+            EverQuestAA->HandlePetHold(handler->GetPlayer());
         return true;
     }
 

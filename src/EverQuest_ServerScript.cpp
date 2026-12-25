@@ -25,6 +25,7 @@
 #include "WorldSession.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -233,7 +234,10 @@ static bool HandlePetActionPacketReceive(WorldSession* session, WorldPacket cons
     Unit* target = ObjectAccessor::GetUnit(*player, targetGUID);
     if (target == nullptr)
         return true;
-    return player->IsValidAttackTarget(target);
+    if (player->IsValidAttackTarget(target) == false)
+        return false;
+    EverQuestAA->EndPetHold(player); // Before the order itself: the pets fight on with the stance they had
+    return true;
 }
 
 // Answers the client's mirror image data request for players rendering as a dressed EQ character model. The mod puts UNIT_FLAG2_MIRROR_IMAGE on players whose illusion form has a character model version,

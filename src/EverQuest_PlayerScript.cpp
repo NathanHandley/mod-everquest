@@ -1915,6 +1915,9 @@ public:
         // This runs before the logout save, which is the only window where a borrowed level can be handed back without the character ever being written to the database standing at it
         EverQuest->EndMentorshipForPlayer(player, "you logged out", true);
 
+        // The pets are saved with their stance, and nobody would end the hold after the login
+        EverQuestAA->EndPetHold(player);
+
         // Any pending equipment storage commit must have executed before the logout save is queued
         EverQuest->WaitForPendingEquipmentStorageCommitForPlayer(player->GetGUID());
     }
