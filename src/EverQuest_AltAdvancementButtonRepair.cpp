@@ -47,6 +47,8 @@ namespace
     constexpr int32 SPELL_SCHOOL_MASK_EVERY_MAGIC = SPELL_SCHOOL_MASK_ALL & ~SPELL_SCHOOL_MASK_NORMAL;
     constexpr int32 RATING_MASK_DODGE = 1 << CR_DODGE;
 
+    constexpr int32 CANNIBALIZATION_HEALTH_PERCENT = 20;
+    constexpr int32 CANNIBALIZATION_MANA_PERCENT = 30;
     constexpr uint32 DIVINE_STUN_MAX_CREATURE_LEVEL = 70;
 
     struct OldEffect
@@ -228,6 +230,9 @@ namespace
             shape.IsDurationFixed = true;
         }
 
+        // Cannibalization keeps its row: its two scripts ask GetCannibalizationHealthCost and GetCannibalizationManaGain for the amounts
+        add(EQ_AA_CANNIBALIZATION, 1, { { SPELL_EFFECT_SCHOOL_DAMAGE, 0, 2047, 0 }, { SPELL_EFFECT_ENERGIZE, 0, 1066, POWER_MANA } }, { Keep(), Keep() });
+
         return shapes;
     }
 
@@ -344,6 +349,8 @@ void EverQuestAAMod::ShapeRepairedButtonSpell(SpellInfo* spellInfo)
         Catalog.ElementalFormSpellIDs.push_back(spellInfo->Id);
     if (shape->AAID == EQ_AA_DIVINE_RESURRECTION)
         spellInfo->AttributesEx4 |= SPELL_ATTR4_NOT_IN_ARENA_OR_RATED_BATTLEGROUND;    // As Rebirth
+    if (shape->AAID == EQ_AA_CANNIBALIZATION)
+        Catalog.CannibalizationSpellID = spellInfo->Id;
     if (shape->AAID == EQ_AA_DIVINE_STUN)
         Catalog.DivineStunSpellID = spellInfo->Id;
     spellInfo->_InitializeExplicitTargetMask();
@@ -395,6 +402,33 @@ void EverQuestAAMod::HandleRepairedButtonCast(Player* player, uint32 spellID)
             if (auraSpellID != 0)
                 player->RemoveAurasDueToSpell(auraSpellID);
     }
+}
+
+// OnSpellCheckCast, through HandleHandBuiltCheckCast: Cannibalization never kills, and does nothing for a character without mana
+bool EverQuestAAMod::HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const
+{
+    if (Catalog.CannibalizationSpellID == 0 || spellID != Catalog.CannibalizationSpellID)
+        return false;
+    if (player->GetMaxPower(POWER_MANA) != 0 && player->HasActivePowerType(POWER_MANA) == true && player->GetHealth() > player->CountPctFromMaxHealth(CANNIBALIZATION_HEALTH_PERCENT))
+        return false;
+    res = SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
+    return true;
+}
+
+bool EverQuestAAMod::IsCannibalizationSpell(uint32 spellID) const
+{
+    return spellID != 0 && spellID == Catalog.CannibalizationSpellID;
+}
+
+// The health can have fallen since the cast was allowed, so one point always stays
+int32 EverQuestAAMod::GetCannibalizationHealthCost(Unit const* caster) const
+{
+    return std::min<int32>(int32(caster->CountPctFromMaxHealth(CANNIBALIZATION_HEALTH_PERCENT)), int32(caster->GetHealth()) - 1);
+}
+
+int32 EverQuestAAMod::GetCannibalizationManaGain(Unit const* caster) const
+{
+    return int32(CalculatePct(caster->GetMaxPower(POWER_MANA), CANNIBALIZATION_MANA_PERCENT));
 }
 
 // The regeneration tick (UpdateAAScriptsForPlayer): Elemental Form: Water and Improved Familiar, both when both are on

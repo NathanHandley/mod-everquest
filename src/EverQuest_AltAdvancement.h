@@ -84,6 +84,7 @@ struct MWProgressionSummary;
 // T1627 (EverQuest_AltAdvancementButtonRepair.cpp): the abilities whose spell rows get what their texts promise
 #define EQ_AA_DIVINE_RESURRECTION           129
 #define EQ_AA_CELESTIAL_REGENERATION        131
+#define EQ_AA_CANNIBALIZATION               146
 #define EQ_AA_IMPROVED_FAMILIAR             155
 #define EQ_AA_FRENZIED_BURNOUT              167
 #define EQ_AA_ELEMENTAL_FORM_FIRE           168
@@ -284,6 +285,7 @@ struct EverQuestAACatalog
     uint32 DireCharmSpellIDs[EQ_AA_DIRE_CHARM_CLASSES] = { };
     std::unordered_set<uint32> DireCharmRareCreatureTemplateIDs;
     uint32 ShapedButtonCount = 0;
+    uint32 CannibalizationSpellID = 0;
     uint32 DivineStunSpellID = 0;
     std::vector<uint32> ElementalFormSpellIDs;
     std::map<uint32, int32> ManaPerTickBySpellID;       // Hundredths of a percent of maximum mana every 5 seconds
@@ -604,6 +606,10 @@ public:
     void ShapeRepairedButtonSpell(SpellInfo* spellInfo);
     void ResolveRepairedButtons();
     void HandleRepairedButtonCast(Player* player, uint32 spellID);
+    bool HandleRepairedButtonCheckCast(Player* player, uint32 spellID, SpellCastResult& res) const;
+    bool IsCannibalizationSpell(uint32 spellID) const;
+    int32 GetCannibalizationHealthCost(Unit const* caster) const;
+    int32 GetCannibalizationManaGain(Unit const* caster) const;
     int32 GetButtonManaPerTick(Player const* player) const;
     uint32 GetDurationFocusPercent(Player* player, SpellInfo const* spellInfo);
     // OnAuraApply: Warcry's extra health ends before its fear immunity at ranks 2 and 3, and only the strongest Warcry on a unit gives health

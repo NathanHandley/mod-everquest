@@ -386,6 +386,9 @@ bool EverQuestAAMod::HandleHandBuiltCheckCast(Player* player, Spell const* spell
         return false;
     uint32 spellID = spell->GetSpellInfo()->Id;
 
+    if (HandleRepairedButtonCheckCast(player, spellID, res) == true)
+        return true;
+
     if (Catalog.ToggleSpellIDs.count(spellID) != 0 && spell->IsTriggered() == false)
     {
         // Cast while it is up: taken off right here, and the cast is refused without a message.  The core asks this before its cooldown test, so a toggle can

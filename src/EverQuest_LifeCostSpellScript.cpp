@@ -21,6 +21,7 @@
 #include "Unit.h"
 
 #include "EverQuest.h"
+#include "EverQuest_AltAdvancement.h"
 
 using namespace std;
 
@@ -62,7 +63,8 @@ class EverQuest_LifeCostSpellScript : public SpellScript
         if (caster->IsImmunedToDamage(caster, GetSpellInfo()) == true)
             return;
 
-        LifeCostOwed += GetEffectValue();
+        // T1627: the ability Cannibalization takes a share of the caster's health
+        LifeCostOwed += EverQuestAA->IsCannibalizationSpell(GetSpellInfo()->Id) == true ? EverQuestAA->GetCannibalizationHealthCost(caster) : GetEffectValue();
         PreventHitDefaultEffect(effIndex);
     }
 
