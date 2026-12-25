@@ -22,8 +22,9 @@
 //   boss         the core's isWorldBoss (type flag) and IsDungeonBoss (the core sets it from instance_encounters, so a dungeon's bosses count whatever their
 //                rank is), rank 3 (Midgard's MVPs have it too), EverQuest's raid bosses and minibosses (DifficultyType)
 //   rare         rank 2 (rare elite) or 4 (rare), Midgard's bosses below the MVPs among them.  EverQuest's data marks none, so there: a name of which no
-//                more than DIRE_CHARM_RARE_MAX_ALIVE are alive in the whole world as a rule, or a spawn limit of 1 on a creature with a name of its own
-//                ("a skeleton" has one too, in some zone) (LoadDireCharmRareCreatures)
+//                more than DIRE_CHARM_RARE_MAX_ALIVE are alive in the whole world as a rule (a zone's raid and dungeon copies count once, T1630), or a
+//                spawn limit of 1 on a creature with a name of its own ("a skeleton" has one too, in some zone) (LoadDireCharmRareCreatures).  Without
+//                that list the button refuses everybody
 //   quest giver  the quest giver flag, on the creature or its template.  Midgard's people have no such flag, only that one can talk to them, so
 //                there the gossip flag counts
 //   trader       every service flag (DIRE_CHARM_SERVICE_FLAGS): vendors, trainers, repair, flight masters, innkeepers, bankers, auctioneers and so on
@@ -51,6 +52,7 @@
 #include "SpellAuraDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "Timer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -156,25 +158,40 @@ bool EverQuestAAMod::ResolveDireCharmSpells()
         // Nobody learns these, so the core can't tell whose they are: as for the class's other charms, only that class's own pet is in the way
         EverQuest->PetEQOwnerClassMaskBySpellID[Catalog.DireCharmSpellIDs[i]] = 1u << (DIRE_CHARM_CLASSES[i].EQClass - 1);
     }
-    LoadDireCharmRareCreatures();
+    // Set without the list of rare creatures too: whoever has the ability already gets a refusal that costs no reuse time (GetDireCharmRefusal)
     Catalog.DireCharmButtonSpellID = rank->SpellID;
-    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Dire Charm ({}) casts {} (Enchanter), {} (Druid) and {} (Necromancer); {} of EverQuest's creatures count as rare", EQ_AA_DIRE_CHARM,
-        Catalog.DireCharmSpellIDs[0], Catalog.DireCharmSpellIDs[1], Catalog.DireCharmSpellIDs[2], Catalog.DireCharmRareCreatureTemplateIDs.size());
+    uint32 const oldMSTime = getMSTime();
+    LoadDireCharmRareCreatures();
+    if (Catalog.DireCharmRareCreatureTemplateIDs.empty() == true)
+    {
+        LOG_ERROR(EQ_AA_LOG_CATEGORY, "EverQuest AA: Dire Charm ({}) is not yet available and refuses every creature, as no rare creature of EverQuest's was found", EQ_AA_DIRE_CHARM);
+        return false;
+    }
+    LOG_INFO(EQ_AA_LOG_CATEGORY, ">> EverQuest AA: Dire Charm ({}) casts {} (Enchanter), {} (Druid) and {} (Necromancer); {} of EverQuest's creatures count as rare, found in {} ms",
+        EQ_AA_DIRE_CHARM, Catalog.DireCharmSpellIDs[0], Catalog.DireCharmSpellIDs[1], Catalog.DireCharmSpellIDs[2], Catalog.DireCharmRareCreatureTemplateIDs.size(),
+        GetMSTimeDiffToNow(oldMSTime));
     return true;
 }
 
 // How many of a name are alive as a rule: every spawn place counts with its chance in its pool (places of a pool without a chance share what they have
-// evenly).  By name and not by template, as the same kind of creature has a template of its own in every zone
+// evenly).  By name and not by template, as the same kind of creature has a template of its own in every zone.  T1630: a zone with a raid and a dungeon copy
+// has the same people in each, so of these maps only the one with the most of a name counts.  Empty when the query fails, and then nobody can be charmed
 void EverQuestAAMod::LoadDireCharmRareCreatures()
 {
     Catalog.DireCharmRareCreatureTemplateIDs.clear();
     QueryResult result = WorldDatabase.Query("SELECT t.`entry`, IF(m.`SpawnLimit` = 1 AND t.`name` NOT REGEXP '^(a|an|the) ', 1, 0), CAST(n.`alive` AS DOUBLE) FROM `creature_template` t "
         "JOIN `mod_everquest_creature` m ON m.`CreatureTemplateID` = t.`entry` "
-        "JOIN (SELECT LOWER(t2.`name`) `name`, SUM(IF(pc.`guid` IS NULL, 1, IF(pc.`chance` > 0, pc.`chance` / 100, 1 / z.`places`))) `alive` "
-            "FROM `creature` c JOIN `creature_template` t2 ON t2.`entry` = c.`id` JOIN `mod_everquest_creature` m2 ON m2.`CreatureTemplateID` = c.`id` "
-            "LEFT JOIN `pool_creature` pc ON pc.`guid` = c.`guid` "
-            "LEFT JOIN (SELECT `pool_entry`, GREATEST(SUM(`chance` = 0), 1) `places` FROM `pool_creature` GROUP BY `pool_entry`) z ON z.`pool_entry` = pc.`pool_entry` "
-            "GROUP BY LOWER(t2.`name`)) n ON n.`name` = LOWER(t.`name`)");
+        "JOIN (SELECT b.`name`, SUM(b.`alive`) `alive` FROM ("
+            "SELECT a.`name`, IFNULL(h.`home`, a.`map`) `zone`, MAX(a.`alive`) `alive` FROM ("
+                "SELECT LOWER(t2.`name`) `name`, c.`map`, SUM(IF(pc.`guid` IS NULL, 1, IF(pc.`chance` > 0, pc.`chance` / 100, 1 / z.`places`))) `alive` "
+                "FROM `creature` c JOIN `creature_template` t2 ON t2.`entry` = c.`id` JOIN `mod_everquest_creature` m2 ON m2.`CreatureTemplateID` = c.`id` "
+                "LEFT JOIN `pool_creature` pc ON pc.`guid` = c.`guid` "
+                "LEFT JOIN (SELECT `pool_entry`, GREATEST(SUM(`chance` = 0), 1) `places` FROM `pool_creature` GROUP BY `pool_entry`) z ON z.`pool_entry` = pc.`pool_entry` "
+                "GROUP BY LOWER(t2.`name`), c.`map`) a "
+            "LEFT JOIN (SELECT i.`copy`, MIN(i.`home`) `home` FROM ("
+                "SELECT `InstanceRaidLowMapID` `copy`, `MapID` `home` FROM `mod_everquest_zone` WHERE `InstanceRaidLowMapID` <> 0 "
+                "UNION ALL SELECT `InstanceDungeonMapID`, `MapID` FROM `mod_everquest_zone` WHERE `InstanceDungeonMapID` <> 0) i GROUP BY i.`copy`) h ON h.`copy` = a.`map` "
+            "GROUP BY a.`name`, `zone`) b GROUP BY b.`name`) n ON n.`name` = LOWER(t.`name`)");
     if (result == nullptr)
         return;
     do
@@ -197,6 +214,8 @@ bool EverQuestAAMod::IsBossCreature(Creature* creature)
 std::string EverQuestAAMod::GetDireCharmRefusal(Creature* creature) const
 {
     CreatureTemplate const* creatureTemplate = creature->GetCreatureTemplate();
+    if (Catalog.DireCharmRareCreatureTemplateIDs.empty() == true)
+        return "Dire Charm is not available at the moment.";
     if (IsParagonCityEntry(creature->GetEntry()) == true)
         return "Dire Charm doesn't work on anyone from Paragon City.";
     if (IsBossCreature(creature) == true)
