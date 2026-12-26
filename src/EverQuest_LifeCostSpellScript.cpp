@@ -66,6 +66,8 @@ class EverQuest_LifeCostSpellScript : public SpellScript
         // T1627: the ability Cannibalization takes a share of the caster's health
         LifeCostOwed += EverQuestAA->IsCannibalizationSpell(GetSpellInfo()->Id) == true ? EverQuestAA->GetCannibalizationHealthCost(caster) : GetEffectValue();
         PreventHitDefaultEffect(effIndex);
+        // The core worked the damage out at the launch and has it ready by now: without this the caster pays the cost and takes the damage too
+        PreventHitDamage();
     }
 
     // Paid once the hit is done, which is where the damage would have landed (after the mana gain, and with no effects of this spell left to run on a caster it killed)
